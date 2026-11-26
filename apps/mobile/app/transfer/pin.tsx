@@ -1,0 +1,228 @@
+import React, { useMemo, useState } from 'react';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import * as LocalAuthentication from 'expo-local-authentication';
+import { useQueryClient } from '@tanstack/react-query';
+import { ArrowRight, Fingerprint, WarningCircle } from 'phosphor-react-native';
+import {
+  AccessibleButton,
+  useFinSight,
+  useScreenContext,
+} from '@finsight/accessibility-react-native';
+import { TYPOGRAPHY } from '@finsight/design-system';
+import { FinSightError, formatNaira, koboToSpokenNaira } from '@finsight/shared-types';
+import { bankingSimulator } from '../../src/lib/bankingClient.ts';
+import { useAppStore } from '../../src/store/useAppStore.ts';
+import { ScreenShell } from '../../src/components/ScreenShell.tsx';
+import { NumericKeypad } from '../../src/components/NumericKeypad.tsx';
+
+export default function PinAuthoriseScreen() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const { sdk, palette } = useFinSight();
+
+  const preview = useAppStore((s) => s.transferDraft.preview);
+  const saveBeneficiary = useAppStore((s) => s.transferDraft.saveBeneficiary);
+  const biometricEnabled = useAppStore((s) => s.biometricEnabled);
+  const setLastResult = useAppStore((s) => s.setLastResult);
+  const setLastFailureReason = useAppStore((s) => s.setLastFailureReason);
+  const pushNotification = useAppStore((s) => s.pushNotification);
+
+  const [pin, setPin] = useState('');
+  const [error, setError] = useState('');
+  const [isProcessing, setIsProcessing] = useState(false);
+
+  // One stable idempotency key per confirmation session prevents double debits on retries/double-taps
+  const idempotencyKey = useMemo(
+    () => `idem_${preview?.confirmationSessionId ?? Date.now()}`,
+    [preview?.confirmationSessionId],
+  );
+
+  useScreenContext({
+    screenId: 'transfer_pin',
+    title: 'Authorise Transfer',
+    summary: 'Enter your 4-digit demo PIN (1234) or use biometrics to authorise this transfer.',
+    availableActions: ['Enter 4-digit PIN', 'Authorise transfer', 'Cancel transfer'],
+  });
+
+  if (!preview) {
+    return (
+      <ScreenShell title="Authorise transfer" subtitle="No pending transfer confirmation.">
+        <AccessibleButton label="Back home" onPress={() => router.replace('/(tabs)')} />
+      </ScreenShell>
+    );
+  }
+
+  const executeWithProof = async (method: 'pin' | 'biometric_plus_session', pinValue?: string) => {
+    if (isProcessing) return;
+    setIsProcessing(true);
+    setError('');
+    try {
+      const result = await bankingSimulator.executeTransfer({
+        confirmationSessionId: preview.confirmationSessionId,
+        snapshotHash: preview.snapshotHash,
+        idempotencyKey,
+        correlationId: `corr_${Date.now()}`,
+        saveBeneficiary,
+        authorization:
+          method === 'pin'
+            ? { method: 'pin', pin: pinValue }
+            : { method: 'biometric_plus_session', sessionChallengeToken: `bio_sess_${Date.now()}` },
+      });
+
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      await queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      await queryClient.invalidateQueries({ queryKey: ['beneficiaries'] });
+      await sdk.coordinator.triggerHaptic('completed');
+      await sdk.coordinator.announce({
+        text: `Transfer successful. ${koboToSpokenNaira(result.transaction.amountKobo)} sent to ${result.transaction.counterpartyName}. Your new balance is ${koboToSpokenNaira(result.updatedBalance.availableBalanceKobo)}.`,
+        priority: 'interrupt',
+      });
+      pushNotification({
+        category: 'outgoing',
+        title: `Sent ${formatNaira(result.transaction.amountKobo)}`,
+        body: `Transfer to ${result.transaction.counterpartyName} succeeded (${result.transaction.reference}).`,
+      });
+      setLastResult(result);
+      setLastFailureReason(null);
+      router.replace('/transfer/outcome?status=success');
+    } catch (err) {
+      await sdk.coordinator.triggerHaptic('error');
+      if (err instanceof FinSightError && err.code === 'PIN_INVALID') {
+        setError('Incorrect demo PIN. Use 1234 for the demo account. No money was debited.');
+        setPin('');
+        setIsProcessing(false);
+        return;
+      }
+      const msg = err instanceof Error ? err.message : 'Transfer could not be completed.';
+      setLastFailureReason(msg);
+      pushNotification({
+        category: 'failed',
+        title: 'Transfer not completed',
+        body: msg,
+      });
+      router.replace('/transfer/outcome?status=failed');
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleBiometric = async () => {
+    const bio = await LocalAuthentication.authenticateAsync({
+      promptMessage: `Authorise ${formatNaira(preview.totalDebitKobo)} to ${preview.recipientName}`,
+      cancelLabel: 'Use PIN instead',
+    });
+    if (bio.success) {
+      await executeWithProof('biometric_plus_session');
+    } else {
+      setError('Biometric verification cancelled. Enter your 4-digit PIN instead.');
+    }
+  };
+
+  return (
+    <ScreenShell
+      title="Authorise transfer"
+      subtitle="Enter demo PIN (1234). Never speak your PIN aloud."
+      footer={
+        <View style={styles.footerActions}>
+          <AccessibleButton
+            label={isProcessing ? 'Processing transfer…' : 'Authorise transfer'}
+            disabled={pin.length !== 4 || isProcessing}
+            onPress={() => executeWithProof('pin', pin)}
+            rightIcon={<ArrowRight size={20} color={palette.onBrand} weight="bold" />}
+          />
+          {biometricEnabled ? (
+            <AccessibleButton
+              label="Authorise with biometrics"
+              variant="secondary"
+              disabled={isProcessing}
+              onPress={handleBiometric}
+              leftIcon={<Fingerprint size={20} color={palette.ink} />}
+            />
+          ) : null}
+          <AccessibleButton
+            label="Cancel transfer"
+            variant="secondary"
+            disabled={isProcessing}
+            onPress={async () => {
+              await bankingSimulator.invalidateConfirmation(preview.confirmationSessionId);
+              router.replace('/(tabs)');
+            }}
+          />
+        </View>
+      }
+    >
+      <View
+        accessible
+        accessibilityLabel={`${pin.length} of 4 PIN digits entered`}
+        style={styles.pinRow}
+      >
+        {[0, 1, 2, 3].map((i) => (
+          <View
+            key={i}
+            style={[
+              styles.pinBox,
+              {
+                borderColor: pin.length === i ? palette.brand : palette.line,
+                borderWidth: palette.highContrast || pin.length === i ? 2 : 1,
+              },
+            ]}
+          >
+            <Text style={[styles.pinDot, { color: palette.ink }]}>{pin.length > i ? '•' : ''}</Text>
+          </View>
+        ))}
+      </View>
+
+      {isProcessing ? (
+        <View style={styles.processingBox} accessibilityLiveRegion="polite">
+          <ActivityIndicator size="small" color={palette.brand} />
+          <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }}>
+            Processing simulated transfer atomically…
+          </Text>
+        </View>
+      ) : (
+        <NumericKeypad value={pin} onChange={setPin} secure />
+      )}
+
+      {error ? (
+        <View accessibilityLiveRegion="assertive" style={[styles.errorBox, { backgroundColor: palette.errorBg }]}>
+          <WarningCircle size={20} color={palette.errorText} />
+          <Text style={{ color: palette.errorText, fontFamily: TYPOGRAPHY.uiMedium, flex: 1 }}>{error}</Text>
+        </View>
+      ) : null}
+    </ScreenShell>
+  );
+}
+
+const styles = StyleSheet.create({
+  pinRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 14,
+    marginVertical: 16,
+  },
+  pinBox: {
+    width: 56,
+    height: 62,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pinDot: { fontSize: 32 },
+  processingBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingVertical: 24,
+  },
+  footerActions: { gap: 10 },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 14,
+    borderRadius: 10,
+  },
+});
+

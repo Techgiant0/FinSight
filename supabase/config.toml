@@ -1,0 +1,14 @@
+project_id = "finsight-demo"
+
+[functions.gemini-assistant]
+verify_jwt = true
+
+[functions.transfer-execute]
+verify_jwt = true
+
+[functions.demo-reset]
+verify_jwt = true
+
+[functions.stt-transcribe]
+verify_jwt = true
+

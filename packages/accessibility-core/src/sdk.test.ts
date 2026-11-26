@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { FinSightBankingSimulator, NairaTrustMockAdapter } from '@finsight/banking-simulator';
+import { nairaToKobo } from '@finsight/shared-types';
+import { FinSightSDK } from './FinSightSDK.ts';
+
+function createTestSDK(preset: 'demo' | 'acceptance' = 'demo') {
+  const spoken: string[] = [];
+  const banking = new FinSightBankingSimulator({ preset });
+  const sdk = FinSightSDK.init({
+    bankingAdapter: banking,
+    ttsProvider: {
+      id: 'test-tts',
+      speak: async (text) => {
+        spoken.push(text);
+      },
+      stop: async () => {},
+      isSpeaking: async () => false,
+    },
+  });
+  return { sdk, banking, spoken };
+}
+
+test('SDK answers balance enquiry in spoken Naira and supports screen context commands', async () => {
+  const { sdk, spoken } = createTestSDK('acceptance');
+  const res = await sdk.processUserUtterance('How much remain for my account?');
+  assert.ok(res.replyText.includes('seventy-five thousand, five hundred naira'));
+  assert.equal(spoken.length, 1);
+
+  sdk.registerScreenContext({
+    screenId: 'transfer_review',
+    title: 'Review Transfer',
+    summary: 'Confirm recipient, amount and fee before entering PIN.',
+    availableActions: ['Read details aloud', 'Confirm transfer', 'Edit details'],
+  });
+  const where = await sdk.processUserUtterance('Where am I?');
+  assert.ok(where.replyText.includes('Review Transfer'));
+});
+
+test('SDK resolves ambiguous beneficiary "David", handles amount correction, and invalidates prior confirmation', async () => {
+  const { sdk } = createTestSDK('demo');
+
+  // "David" matches both David Adeyemi & David Okafor
+  const step1 = await sdk.processUserUtterance('Send five K to David');
+  assert.equal(step1.voiceState, 'awaiting_clarification');
+  assert.equal(step1.clarificationOptions?.length, 2);
+
+  // Pick David Adeyemi -> prepares ₦5,000 preview
+  const step2 = await sdk.processUserUtterance('David Adeyemi');
+  assert.equal(step2.voiceState, 'awaiting_confirmation');
+  if (!step2.preview) throw new Error('Expected step2.preview');
+  const oldSessionId = step2.preview.confirmationSessionId;
+  const oldSnapshotHash = step2.preview.snapshotHash;
+  assert.equal(step2.preview.amountKobo, nairaToKobo('5000'));
+
+  // User corrects amount: "Make it three thousand instead" -> invalidates old session & prepares new preview
+  const step3 = await sdk.processUserUtterance('Make it three thousand instead');
+  assert.equal(step3.voiceState, 'awaiting_confirmation');
+  if (!step3.preview) throw new Error('Expected step3.preview');
+  assert.notEqual(step3.preview.confirmationSessionId, oldSessionId);
+  assert.equal(step3.preview.amountKobo, nairaToKobo('3000'));
+
+  // Old session cannot execute anymore!
+  await assert.rejects(() =>
+    sdk.banking.executeTransfer({
+      confirmationSessionId: oldSessionId,
+      snapshotHash: oldSnapshotHash,
+      idempotencyKey: 'idem_stale',
+      correlationId: 'corr_stale',
+      authorization: { method: 'pin', pin: '1234' },
+    }),
+  );
+});
+
+test('SDK works with NairaTrustMockAdapter and refuses unsupported capabilities gracefully', async () => {
+  const nt = new NairaTrustMockAdapter();
+  const sdk = FinSightSDK.init({
+    bankingAdapter: nt,
+    ttsProvider: {
+      id: 'test-tts',
+      speak: async () => {},
+      stop: async () => {},
+      isSpeaking: async () => false,
+    },
+  });
+
+  const bal = await sdk.processUserUtterance('What is my balance?');
+  assert.ok(bal.replyText.includes('two hundred forty-five thousand naira'));
+
+  const unsupported = await sdk.processUserUtterance('How much did I spend this month?');
+  assert.equal(unsupported.voiceState, 'error');
+  assert.ok(unsupported.replyText.includes('does not support'));
+});

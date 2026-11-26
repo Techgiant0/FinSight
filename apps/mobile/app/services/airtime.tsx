@@ -1,0 +1,163 @@
+import React, { useState } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useQueryClient } from '@tanstack/react-query';
+import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
+import { TOUCH_TARGETS, TYPOGRAPHY } from '@finsight/design-system';
+import { formatNaira, nairaToKobo } from '@finsight/shared-types';
+import { bankingSimulator } from '../../src/lib/bankingClient.ts';
+import { useAppStore } from '../../src/store/useAppStore.ts';
+import { ScreenShell } from '../../src/components/ScreenShell.tsx';
+
+const NETWORKS = ['MTN', 'Airtel', 'Glo', '9mobile'];
+const DATA_PLANS = [
+  { label: 'Airtime (Custom)', kobo: 0 },
+  { label: 'Data: 1.5GB · ₦1,000', kobo: 100_000 },
+  { label: 'Data: 4.5GB · ₦2,500', kobo: 250_000 },
+];
+
+export default function AirtimeAndDataScreen() {
+  const queryClient = useQueryClient();
+  const { sdk, palette } = useFinSight();
+  const pushNotification = useAppStore((s) => s.pushNotification);
+
+  const [network, setNetwork] = useState('MTN');
+  const [phone, setPhone] = useState('08031234567');
+  const [amount, setAmount] = useState('1000');
+  const [selectedPlan, setSelectedPlan] = useState(0);
+  const [pin, setPin] = useState('');
+  const [status, setStatus] = useState('');
+  const [error, setError] = useState('');
+
+  useScreenContext({
+    screenId: 'airtime_data',
+    title: 'Airtime & Data Purchase',
+    summary: 'Buy simulated airtime or mobile data for Nigerian networks.',
+    availableActions: ['Select network', 'Enter phone number', 'Enter amount', 'Pay with PIN'],
+  });
+
+  const handlePay = async () => {
+    setError('');
+    setStatus('');
+    try {
+      const plan = DATA_PLANS[selectedPlan];
+      const amountKobo = plan && plan.kobo > 0 ? plan.kobo : nairaToKobo(amount);
+      const isData = Boolean(plan && plan.kobo > 0);
+      const res = await bankingSimulator.payBill({
+        accountId: 'acc_demo_ngn',
+        serviceType: isData ? 'data' : 'airtime',
+        providerName: network,
+        customerIdentifier: phone,
+        amountKobo,
+        planName: isData ? plan?.label : `${network} Airtime`,
+        idempotencyKey: `bill_air_${Date.now()}`,
+        authorization: { method: 'pin', pin },
+      });
+      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      await queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      pushNotification({
+        category: 'outgoing',
+        title: `${network} ${isData ? 'data' : 'airtime'} succeeded`,
+        body: `${formatNaira(amountKobo)} for ${phone}.`,
+      });
+      setPin('');
+      setStatus(res.receiptSummaryText);
+      await sdk.coordinator.announce({ text: res.receiptSummaryText, priority: 'interrupt' });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to complete purchase');
+    }
+  };
+
+  return (
+    <ScreenShell title="Airtime & mobile data" subtitle="Simulated Nigerian telco recharge (Demo PIN: 1234).">
+      <View style={styles.row}>
+        {NETWORKS.map((net) => {
+          const active = network === net;
+          return (
+            <Pressable
+              key={net}
+              onPress={() => setNetwork(net)}
+              style={[
+                styles.chip,
+                { borderColor: active ? palette.brand : palette.line, backgroundColor: active ? palette.brand : 'transparent' },
+              ]}
+            >
+              <Text style={{ color: active ? palette.onBrand : palette.ink, fontFamily: TYPOGRAPHY.uiSemiBold }}>{net}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <View style={styles.planList}>
+        {DATA_PLANS.map((p, idx) => (
+          <Pressable
+            key={p.label}
+            onPress={() => setSelectedPlan(idx)}
+            style={[
+              styles.planChip,
+              { borderColor: selectedPlan === idx ? palette.brand : palette.line, backgroundColor: selectedPlan === idx ? palette.soft : 'transparent' },
+            ]}
+          >
+            <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }}>{p.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+
+      <TextInput
+        value={phone}
+        onChangeText={setPhone}
+        keyboardType="phone-pad"
+        placeholder="0803 123 4567"
+        accessibilityLabel="Nigerian phone number"
+        style={[styles.input, { color: palette.ink, borderColor: palette.line }]}
+      />
+
+      {selectedPlan === 0 ? (
+        <TextInput
+          value={amount}
+          onChangeText={setAmount}
+          keyboardType="number-pad"
+          placeholder="Amount in Naira"
+          accessibilityLabel="Airtime amount in Naira"
+          style={[styles.input, { color: palette.ink, borderColor: palette.line }]}
+        />
+      ) : null}
+
+      <TextInput
+        value={pin}
+        onChangeText={(t) => setPin(t.replace(/\D/g, '').slice(0, 4))}
+        keyboardType="number-pad"
+        secureTextEntry
+        placeholder="Enter 4-digit demo PIN (1234)"
+        accessibilityLabel="4-digit transaction PIN"
+        style={[styles.input, { color: palette.ink, borderColor: palette.line }]}
+      />
+
+      {error ? <Text style={{ color: palette.errorText }}>{error}</Text> : null}
+      {status ? <Text style={{ color: palette.brand, fontFamily: TYPOGRAPHY.uiSemiBold }}>{status}</Text> : null}
+
+      <AccessibleButton label="Authorise purchase" onPress={handlePay} />
+    </ScreenShell>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: { flexDirection: 'row', gap: 8 },
+  chip: {
+    flex: 1,
+    minHeight: TOUCH_TARGETS.minControlHeight,
+    borderWidth: 1,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  planList: { gap: 8 },
+  planChip: {
+    paddingHorizontal: 14,
+    minHeight: TOUCH_TARGETS.minControlHeight,
+    borderWidth: 1,
+    borderRadius: 10,
+    justifyContent: 'center',
+  },
+  input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 14, minHeight: 52, fontSize: 16 },
+});
+

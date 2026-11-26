@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "FinSight",
+    "slug": "finsight",
+    "scheme": "finsight",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "android": {
+      "package": "ng.finsight.mobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#073B3A"
+      },
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow FinSight to verify your identity for simulated transfers."
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow FinSight to listen to your voice commands when you tap Talk to FinSight."
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Allow FinSight to use your microphone for voice banking.",
+          "speechRecognitionPermission": "Allow FinSight to transcribe your spoken banking commands."
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
+

@@ -1,0 +1,27 @@
+{
+  "name": "finsight-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "FinSight — Accessible AI-powered Nigerian financial platform and bank-agnostic Accessibility SDK",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "test:acceptance": "node --experimental-strip-types tests/acceptance.test.ts",
+    "test:security": "node --experimental-strip-types tests/security-ledger.test.ts",
+    "mobile": "npm --workspace=@finsight/mobile run start",
+    "mobile:android": "npm --workspace=@finsight/mobile run android",
+    "partner-demo": "npm --workspace=@finsight/partner-demo run start"
+  },
+  "engines": {
+    "node": ">=22.13.0",
+    "npm": ">=10.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}

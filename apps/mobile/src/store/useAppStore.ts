@@ -1,0 +1,203 @@
+import { create } from 'zustand';
+import type {
+  BankInfo,
+  ResolvedBeneficiary,
+  Transaction,
+  TransferPreview,
+  TransferResult,
+} from '@finsight/banking-contracts';
+import { NIGERIAN_BANKS, type DemoPreset } from '@finsight/banking-simulator';
+import { bankingSimulator } from '../lib/bankingClient.ts';
+
+export interface AppNotification {
+  id: string;
+  category: 'incoming' | 'outgoing' | 'failed' | 'security' | 'budget' | 'savings' | 'insight';
+  title: string;
+  body: string;
+  createdAtLabel: string;
+  isRead: boolean;
+}
+
+interface TransferDraftState {
+  selectedBank: BankInfo;
+  accountNumber: string;
+  resolvedRecipient: ResolvedBeneficiary | null;
+  amountInput: string;
+  narration: string;
+  saveBeneficiary: boolean;
+  preview: TransferPreview | null;
+  lastResult: TransferResult | null;
+  lastFailureReason: string | null;
+}
+
+interface AppState {
+  isAuthenticated: boolean;
+  isDemoSession: boolean;
+  userFullName: string;
+  userEmail: string;
+  pinConfigured: boolean;
+  biometricEnabled: boolean;
+  simulateNextFailure: boolean;
+  demoPreset: DemoPreset;
+  selectedTransaction: Transaction | null;
+  transferDraft: TransferDraftState;
+  notifications: AppNotification[];
+
+  enterDemoAccount: (preset?: DemoPreset) => void;
+  signInUser: (fullName: string, email: string) => void;
+  signOutUser: () => void;
+  setPinConfigured: (configured: boolean) => void;
+  setBiometricEnabled: (enabled: boolean) => void;
+  setSimulateNextFailure: (fail: boolean) => void;
+  resetDemoData: (preset?: DemoPreset) => void;
+
+  setSelectedTransaction: (tx: Transaction | null) => void;
+  setSelectedBank: (bank: BankInfo) => void;
+  setAccountNumber: (acc: string) => void;
+  setResolvedRecipient: (rec: ResolvedBeneficiary | null) => void;
+  setAmountInput: (amount: string) => void;
+  setNarration: (note: string) => void;
+  setSaveBeneficiary: (save: boolean) => void;
+  setTransferPreview: (preview: TransferPreview | null) => void;
+  setLastResult: (result: TransferResult | null) => void;
+  setLastFailureReason: (reason: string | null) => void;
+  resetTransferDraft: () => void;
+
+  pushNotification: (n: Omit<AppNotification, 'id' | 'isRead' | 'createdAtLabel'>) => void;
+  markNotificationRead: (id: string) => void;
+}
+
+const INITIAL_NOTIFICATIONS: AppNotification[] = [
+  {
+    id: 'not_1',
+    category: 'incoming',
+    title: 'Incoming transfer received',
+    body: 'Chidi Okafor sent ₦20,000.00 for Project payment.',
+    createdAtLabel: 'Today, 09:20',
+    isRead: false,
+  },
+  {
+    id: 'not_2',
+    category: 'budget',
+    title: 'Food budget at 84%',
+    body: 'You have used ₦18,400.00 of your ₦22,000.00 Food budget for November 2026.',
+    createdAtLabel: 'Yesterday',
+    isRead: false,
+  },
+  {
+    id: 'not_3',
+    category: 'security',
+    title: 'Unusual activity safeguard active',
+    body: 'New-recipient checks and PIN confirmation protect every simulated transfer.',
+    createdAtLabel: '24 Nov 2026',
+    isRead: true,
+  },
+];
+
+const emptyDraft = (): TransferDraftState => ({
+  selectedBank: NIGERIAN_BANKS[0]!,
+  accountNumber: '',
+  resolvedRecipient: null,
+  amountInput: '5000',
+  narration: 'Food',
+  saveBeneficiary: false,
+  preview: null,
+  lastResult: null,
+  lastFailureReason: null,
+});
+
+export const useAppStore = create<AppState>((set) => ({
+  isAuthenticated: false,
+  isDemoSession: true,
+  userFullName: 'Simon Samuel',
+  userEmail: 'simon@finsight.demo',
+  pinConfigured: true,
+  biometricEnabled: false,
+  simulateNextFailure: false,
+  demoPreset: 'demo',
+  selectedTransaction: null,
+  transferDraft: emptyDraft(),
+  notifications: INITIAL_NOTIFICATIONS,
+
+  enterDemoAccount: (preset = 'demo') => {
+    bankingSimulator.reset(preset);
+    set({
+      isAuthenticated: true,
+      isDemoSession: true,
+      userFullName: 'Simon Samuel',
+      userEmail: 'simon@finsight.demo',
+      pinConfigured: true,
+      demoPreset: preset,
+      simulateNextFailure: false,
+      transferDraft: emptyDraft(),
+    });
+  },
+  signInUser: (fullName, email) =>
+    set({
+      isAuthenticated: true,
+      isDemoSession: true,
+      userFullName: fullName || 'Simon Samuel',
+      userEmail: email || 'simon@finsight.demo',
+    }),
+  signOutUser: () =>
+    set({
+      isAuthenticated: false,
+      transferDraft: emptyDraft(),
+    }),
+  setPinConfigured: (pinConfigured) => set({ pinConfigured }),
+  setBiometricEnabled: (biometricEnabled) => set({ biometricEnabled }),
+  setSimulateNextFailure: (fail) => {
+    bankingSimulator.setSimulateNextFailure(fail);
+    set({ simulateNextFailure: fail });
+  },
+  resetDemoData: (preset) =>
+    set((s) => {
+      const target = preset ?? s.demoPreset;
+      bankingSimulator.reset(target);
+      return {
+        demoPreset: target,
+        simulateNextFailure: false,
+        transferDraft: emptyDraft(),
+        notifications: INITIAL_NOTIFICATIONS,
+      };
+    }),
+
+  setSelectedTransaction: (selectedTransaction) => set({ selectedTransaction }),
+  setSelectedBank: (selectedBank) =>
+    set((s) => ({ transferDraft: { ...s.transferDraft, selectedBank, resolvedRecipient: null, preview: null } })),
+  setAccountNumber: (accountNumber) =>
+    set((s) => ({ transferDraft: { ...s.transferDraft, accountNumber, preview: null } })),
+  setResolvedRecipient: (resolvedRecipient) =>
+    set((s) => ({ transferDraft: { ...s.transferDraft, resolvedRecipient } })),
+  setAmountInput: (amountInput) =>
+    set((s) => ({ transferDraft: { ...s.transferDraft, amountInput, preview: null } })),
+  setNarration: (narration) =>
+    set((s) => ({ transferDraft: { ...s.transferDraft, narration, preview: null } })),
+  setSaveBeneficiary: (saveBeneficiary) =>
+    set((s) => ({ transferDraft: { ...s.transferDraft, saveBeneficiary } })),
+  setTransferPreview: (preview) =>
+    set((s) => ({ transferDraft: { ...s.transferDraft, preview } })),
+  setLastResult: (lastResult) =>
+    set((s) => ({ transferDraft: { ...s.transferDraft, lastResult } })),
+  setLastFailureReason: (lastFailureReason) =>
+    set((s) => ({ transferDraft: { ...s.transferDraft, lastFailureReason } })),
+  resetTransferDraft: () => set({ transferDraft: emptyDraft() }),
+
+  pushNotification: (n) =>
+    set((s) => ({
+      notifications: [
+        {
+          ...n,
+          id: `not_${Date.now()}`,
+          isRead: false,
+          createdAtLabel: 'Just now',
+        },
+        ...s.notifications,
+      ],
+    })),
+  markNotificationRead: (id) =>
+    set((s) => ({
+      notifications: s.notifications.map((n) => (n.id === id ? { ...n, isRead: true } : n)),
+    })),
+}));
+

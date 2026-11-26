@@ -1,0 +1,62 @@
+{
+  "name": "@finsight/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "main": "expo-router/entry",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "typecheck": "tsc --noEmit",
+    "test": "jest"
+  },
+  "dependencies": {
+    "@expo-google-fonts/atkinson-hyperlegible": "^0.4.0",
+    "@expo-google-fonts/dm-sans": "^0.4.0",
+    "@finsight/accessibility-core": "0.1.0",
+    "@finsight/accessibility-react-native": "0.1.0",
+    "@finsight/banking-contracts": "0.1.0",
+    "@finsight/banking-simulator": "0.1.0",
+    "@finsight/design-system": "0.1.0",
+    "@finsight/shared-types": "0.1.0",
+    "@finsight/voice-engine": "0.1.0",
+    "@hookform/resolvers": "^7.0.9",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "@supabase/supabase-js": "^2.119.2",
+    "@tanstack/react-query": "^5.108.4",
+    "expo": "~58.0.26",
+    "expo-audio": "~58.0.12",
+    "expo-clipboard": "*",
+    "expo-constants": "*",
+    "expo-font": "*",
+    "expo-haptics": "*",
+    "expo-local-authentication": "*",
+    "expo-router": "~58.0.32",
+    "expo-secure-store": "*",
+    "expo-speech": "~58.0.4",
+    "expo-speech-recognition": "~58.0.1",
+    "expo-splash-screen": "*",
+    "expo-status-bar": "*",
+    "phosphor-react-native": "^3.0.6",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-hook-form": "^7.92.0",
+    "react-native": "0.88.1",
+    "react-native-reanimated": "4.7.1",
+    "react-native-safe-area-context": "*",
+    "react-native-screens": "*",
+    "react-native-svg": "15.16.0",
+    "react-native-url-polyfill": "^3.0.0",
+    "zod": "^4.6.7",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@testing-library/react-native": "^14.1.0",
+    "@types/jest": "^30.0.0",
+    "@types/react": "~19.3.0",
+    "jest": "~30.5.2",
+    "jest-expo": "~58.0.15"
+  },
+  "jest": {
+    "preset": "jest-expo"
+  }
+}
