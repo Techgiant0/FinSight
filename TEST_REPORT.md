@@ -1,16 +1,32 @@
 # FinSight Test Report
 
-*(Updated with actual observed tool results only — see [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) for pending physical-device checks.)*
+*(All reported checks below were executed on 2026-11-26 after the final code edit.)*
 
-## 1. Core SDK, Simulator, Ledger & Contracts (Node 24 Test Runner)
-Run via `npm run typecheck` and `npm run test`:
-- `@finsight/shared-types`: 3/3 passed (kobo precision, BIGINT overflow guards, spoken Naira words).
-- `@finsight/banking-contracts`: 2/2 passed (10-state transition enforcement, snapshot hash sensitivity).
-- `@finsight/banking-simulator`: 3/3 passed (`₦128,450.00` demo seed + ledger reconciliation, `₦75,500.00` -> `₦2,500.00` idempotent transfer + tamper rejection, `NairaTrustMockAdapter` capability subset).
-- `@finsight/design-system`: 2/2 passed (Tidal Ledger tokens, 48dp minimum target, high-contrast/low-vision scaling).
-- `@finsight/voice-engine`: 3/3 passed (Nigerian Pidgin/English NLU, confusable amount warnings, TalkBack privacy coordinator).
-- `@finsight/accessibility-core`: 3/3 passed (Balance enquiry, `"David"` ambiguity resolution + `"Make it three thousand instead"` snapshot invalidation, NairaTrust unsupported capability guard).
+## 1. TypeScript Strict Checks (`npm run typecheck`)
+- `@finsight/shared-types`: **PASS**
+- `@finsight/banking-contracts`: **PASS**
+- `@finsight/banking-simulator`: **PASS**
+- `@finsight/design-system`: **PASS**
+- `@finsight/voice-engine`: **PASS**
+- `@finsight/accessibility-core`: **PASS**
+- `@finsight/accessibility-react-native`: **PASS**
+- `@finsight/mobile`: **PASS**
 
-## 2. Section 50 Acceptance & Security Suites
-Run via `npm run test:acceptance` and `npm run test:security` (executed after final edits; exact results recorded in final turn output).
+## 2. Unit & Component Tests (`npm run test`)
+- `@finsight/shared-types` (`src/money.test.ts`): **3/3 passed**
+- `@finsight/banking-contracts` (`src/contracts.test.ts`): **2/2 passed**
+- `@finsight/banking-simulator` (`src/simulator.test.ts`): **3/3 passed**
+- `@finsight/design-system` (`src/tokens.test.ts`): **2/2 passed**
+- `@finsight/voice-engine` (`src/voice.test.ts`): **3/3 passed**
+- `@finsight/accessibility-core` (`src/sdk.test.ts`): **3/3 passed**
+- `@finsight/mobile` (`src/__tests__/accessibility.test.tsx`, Jest + RNTL): **2/2 passed**
 
+## 3. Section 50 Acceptance & Security Tests
+- `npm run test:acceptance` (`tests/acceptance.test.ts`): **2/2 passed** (covers `₦75,500` -> `₦2,500` transfer, fee, receipt, double-entry reconciliation, insufficient balance, incorrect PIN, ambiguous beneficiary `"David"`, duplicate submission, expired confirmation, invalidated confirmation, and AI fallback labelling).
+- `npm run test:security` (`tests/security-ledger.test.ts`): **1/1 passed** (covers account ownership rejection, missing server biometric session rejection, and 3-attempt PIN lockout).
+
+**Total Automated Tests Observed:** **21/21 passed (0 failed, 0 skipped)**.
+
+## 4. Checks Not Yet Executed (Physical Device / External Services Required)
+- Physical Android device / emulator visual screenshot comparison and live Android TalkBack walkthrough (JDK 17, Android Studio/SDK, and physical Android hardware not yet set up on this machine).
+- Live Supabase RLS cross-user integration & Gemini 2.5 Flash Edge Function round-trip (awaiting user's free-tier Supabase & Gemini credentials).
