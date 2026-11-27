@@ -93,6 +93,12 @@ export default function TransactionDetailScreen() {
         leftIcon={<ShareNetwork size={18} color={palette.ink} />}
         onPress={() => Share.share({ message: receiptText, title: 'FinSight Receipt' })}
       />
+
+      <AccessibleButton
+        label="Back to activity"
+        variant="ghost"
+        onPress={() => router.replace('/(tabs)/activity')}
+      />
     </ScreenShell>
   );
 }

@@ -1,11 +1,14 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChartBar, House, ListBullets, UserCircle } from 'phosphor-react-native';
 import { useFinSight } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
 
 export default function TabsLayout() {
   const { palette } = useFinSight();
+  const insets = useSafeAreaInsets();
+  const bottomPad = Math.max(insets.bottom, 10);
 
   return (
     <Tabs
@@ -17,13 +20,14 @@ export default function TabsLayout() {
           backgroundColor: palette.paper,
           borderTopColor: palette.line,
           borderTopWidth: 1,
-          minHeight: 64,
-          paddingTop: 6,
-          paddingBottom: 8,
+          height: 62 + bottomPad,
+          paddingTop: 8,
+          paddingBottom: bottomPad,
         },
         tabBarLabelStyle: {
           fontFamily: TYPOGRAPHY.uiMedium,
           fontSize: 12,
+          marginTop: 2,
         },
       }}
     >

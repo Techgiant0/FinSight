@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -82,7 +82,7 @@ function NairaTrustHostApp() {
         </View>
       </View>
 
-      <View style={styles.body}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         <View style={styles.brandRow}>
           <Bank size={26} color="#1E293B" weight="fill" />
           <View>
@@ -174,7 +174,7 @@ function NairaTrustHostApp() {
             <Text>{formatNaira(t.amountKobo)}</Text>
           </View>
         ))}
-      </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -211,7 +211,7 @@ const styles = StyleSheet.create({
   backText: { color: '#FFFFFF', fontFamily: TYPOGRAPHY.uiSemiBold },
   partnerPill: { backgroundColor: '#DBEAFE', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6 },
   partnerPillText: { color: '#1E3A8A', fontSize: 11, fontFamily: TYPOGRAPHY.uiBold },
-  body: { flex: 1, padding: SPACING.lg, gap: 12 },
+  body: { flexGrow: 1, padding: SPACING.lg, gap: 12, paddingBottom: 28 },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   brandTitle: { fontSize: 20, fontFamily: TYPOGRAPHY.uiBold, color: '#0F172A' },
   brandSub: { fontSize: 12, color: '#475569' },

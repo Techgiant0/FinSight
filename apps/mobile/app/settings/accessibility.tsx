@@ -6,7 +6,7 @@ import type { InteractionMode } from '@finsight/shared-types';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 
 export default function AccessibilitySettingsScreen() {
-  const { palette, preferences, updatePreferences, toggleTheme } = useFinSight();
+  const { sdk, palette, preferences, updatePreferences, toggleTheme } = useFinSight();
 
   useScreenContext({
     screenId: 'accessibility_settings',
@@ -85,7 +85,12 @@ export default function AccessibilitySettingsScreen() {
       <AccessibleButton
         label="Test current speech speed"
         variant="secondary"
-        onPress={() => updatePreferences({ speechRate: preferences.speechRate })}
+        onPress={() =>
+          sdk.coordinator.announce({
+            text: `Testing your current speech speed at ${Math.round(preferences.speechRate * 100)} percent.`,
+            priority: 'interrupt',
+          })
+        }
       />
     </ScreenShell>
   );

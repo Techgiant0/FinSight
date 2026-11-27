@@ -187,6 +187,19 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
     this.simulateNextFailure = shouldFail;
   }
 
+  public setDemoPin(newPin: string): void {
+    if (!/^\d{4}$/.test(newPin)) {
+      throw new FinSightError({
+        code: 'INVALID_INPUT',
+        message: 'PIN must be 4 digits',
+        userMessage: 'Transaction PIN must be exactly 4 digits.',
+      });
+    }
+    this.demoPin = newPin;
+    this.pinFailedAttempts = 0;
+    this.pinLockedUntilMs = 0;
+  }
+
   public async getCurrentSession(): Promise<AuthSession | null> {
     return this.session;
   }

@@ -160,7 +160,7 @@ export default function HomeDashboardScreen() {
           source={require('../../assets/images/finsight-wave.png')}
           style={[styles.balanceCard, { backgroundColor: palette.balanceCardBg }]}
           imageStyle={styles.balanceWaveImage}
-          resizeMode="cover"
+          resizeMode="stretch"
         >
           <View style={[styles.balanceOverlay, { backgroundColor: palette.balanceCardOverlay }]} />
           <View style={styles.balanceTop}>

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { StyleSheet, Switch, Text, View } from 'react-native';
-import { Fingerprint, ShieldCheck } from 'phosphor-react-native';
+import { useRouter } from 'expo-router';
+import { Fingerprint, Key, ShieldCheck } from 'phosphor-react-native';
 import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
 import { TOUCH_TARGETS, TYPOGRAPHY } from '@finsight/design-system';
 import { bankingSimulator } from '../../src/lib/bankingClient.ts';
@@ -8,6 +9,7 @@ import { useAppStore } from '../../src/store/useAppStore.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 
 export default function SecuritySettingsScreen() {
+  const router = useRouter();
   const { palette } = useFinSight();
   const biometricEnabled = useAppStore((s) => s.biometricEnabled);
   const simulateNextFailure = useAppStore((s) => s.simulateNextFailure);
@@ -57,6 +59,13 @@ export default function SecuritySettingsScreen() {
         </View>
         <Switch value={simulateNextFailure} onValueChange={setSimulateNextFailure} />
       </View>
+
+      <AccessibleButton
+        label="Change transaction PIN"
+        variant="secondary"
+        leftIcon={<Key size={18} color={palette.ink} />}
+        onPress={() => router.push('/settings/change-pin')}
+      />
 
       <AccessibleButton
         label="Run double-entry ledger reconciliation"

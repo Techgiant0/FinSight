@@ -19,24 +19,45 @@ export class ExpoTTSProvider implements TTSProvider {
   public async speak(text: string, options?: TTSSpeakOptions): Promise<void> {
     await this.stop();
     return new Promise((resolve) => {
-      Speech.speak(text, {
-        language: options?.language === 'pcm-NG' ? 'en-NG' : (options?.language ?? 'en-NG'),
-        rate: options?.rate ?? 0.95,
-        pitch: options?.pitch ?? 1.0,
-        onStart: () => options?.onStart?.(),
-        onDone: () => {
-          options?.onDone?.();
+      let settled = false;
+      const done = () => {
+        if (!settled) {
+          settled = true;
           resolve();
-        },
-        onStopped: () => {
-          options?.onStopped?.();
-          resolve();
-        },
-        onError: (err) => {
-          options?.onError?.(err);
-          resolve();
-        },
-      });
+        }
+      };
+      // Resolve promptly so UI updates are never blocked by speech duration or headless web audio
+      const safetyTimer = setTimeout(done, 150);
+      try {
+        Speech.speak(text, {
+          language: options?.language === 'pcm-NG' ? 'en-NG' : (options?.language ?? 'en-NG'),
+          rate: options?.rate ?? 0.95,
+          pitch: options?.pitch ?? 1.0,
+          onStart: () => {
+            options?.onStart?.();
+            clearTimeout(safetyTimer);
+            done();
+          },
+          onDone: () => {
+            options?.onDone?.();
+            clearTimeout(safetyTimer);
+            done();
+          },
+          onStopped: () => {
+            options?.onStopped?.();
+            clearTimeout(safetyTimer);
+            done();
+          },
+          onError: (err) => {
+            options?.onError?.(err);
+            clearTimeout(safetyTimer);
+            done();
+          },
+        });
+      } catch {
+        clearTimeout(safetyTimer);
+        done();
+      }
     });
   }
 

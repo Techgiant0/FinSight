@@ -16,11 +16,14 @@
   - `apps/mobile`: Complete Expo SDK 58 app covering Welcome, Auth (Register, Login, Verify, Forgot Password, PIN Setup, Personalisation), Home Dashboard, Activity & Statements, Insights, Transfer Flow (Banks, Recipient, Amount, Review, PIN/Biometric, Outcome), Voice Assistant, Settings/Accessibility/Voice/Security/Help, Airtime/Data, Electricity, Budgets, Savings, Beneficiaries, Education, Notifications, and `NairaTrust` Partner SDK Demo.
   - `tests/`: Acceptance (`Section 50`) & Security/Ledger boundary test suites.
 
-## Remaining / Blocked on External Setup
-- Local JDK 17 / Android Studio installation (or EAS Cloud Build) for APK generation, screenshot capture, and physical TalkBack verification.
-- Wiring user's free-tier Supabase URL/Anon Key + Gemini API key when ready for live cloud backend testing.
-
-## Verified Results (2026-11-26)
+## Verified Results (2026-11-27)
 - `npm run typecheck`: 8/8 workspaces passed (`tsc --noEmit`).
-- `npm run test` + `test:acceptance` + `test:security`: 21/21 automated tests passed.
+- `npm run test` + `test:acceptance` + `test:integration` + `test:security`: 24/24 automated tests passed.
+- Headless Chrome E2E Visual QA (`427x952` Pixel 10 viewport): 14/14 core screens verified and visually compared against `Tidal-Ledger.png` with 0 page errors.
+- Expo LAN Dev Server live on port `8081` (`exp://10.202.37.100:8081`).
+
+## Remaining / Blocked on External Setup or User Action
+- Installing JDK 17 + Android Studio + Android SDK + Supabase CLI + Docker (not yet installed locally; `winget` package IDs verified).
+- Creating/linking user's free-tier Supabase project & Gemini API key for live backend + AI verification.
+- Physical Android device / emulator TalkBack walkthrough, native `expo-speech-recognition` test, and final APK build.
 

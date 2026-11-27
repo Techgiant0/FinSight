@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Keyboard as KeyboardIcon, Microphone, SpeakerHigh, Stop, X } from 'phosphor-react-native';
 import {
@@ -38,7 +38,6 @@ export default function AssistantScreen() {
     setMicWarning('');
     const result = await sendUtterance(cmd, true);
     if (result.preview) {
-      setTransferPreview(result.preview);
       setAccountNumber(result.preview.recipientAccountNumber);
       setAmountInput(String(result.preview.amountKobo / 100));
       setResolvedRecipient({
@@ -48,6 +47,8 @@ export default function AssistantScreen() {
         accountName: result.preview.recipientName,
         isKnownBeneficiary: true,
       });
+      // Set preview AFTER updating account/amount so draft setters do not clear it
+      setTransferPreview(result.preview);
     }
   };
 
@@ -113,7 +114,7 @@ export default function AssistantScreen() {
         </View>
       </View>
 
-      <View style={styles.content}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text
           accessibilityRole="header"
           style={[styles.h1, { color: palette.ink, fontSize: sizes.h1, fontFamily: TYPOGRAPHY.uiBold }]}
@@ -294,7 +295,7 @@ export default function AssistantScreen() {
             AI can misunderstand. Always review transfer details before entering your PIN.
           </Text>
         </View>
-      </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -319,7 +320,7 @@ const styles = StyleSheet.create({
   pill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6 },
   pillText: { fontSize: 11 },
   content: {
-    flex: 1,
+    flexGrow: 1,
     paddingHorizontal: SPACING.lg,
     paddingBottom: 20,
     gap: 12,
