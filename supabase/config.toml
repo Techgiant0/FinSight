@@ -1,5 +1,12 @@
 project_id = "nkhypqojdypulchugcuc"
 
+[auth.email]
+enable_confirmations = true
+
+[auth.email.template.confirmation]
+subject = "Your FinSight verification code"
+content_path = "./supabase/templates/confirm-signup.html"
+
 [functions.gemini-assistant]
 verify_jwt = false
 

@@ -32,6 +32,7 @@ export default function PinAuthoriseScreen() {
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [needsPin, setNeedsPin] = useState(false);
 
   // One stable idempotency key per confirmation session prevents double debits on retries/double-taps
   const idempotencyKey = useMemo(
@@ -59,6 +60,7 @@ export default function PinAuthoriseScreen() {
 
   const executeWithProof = async (method: 'pin' | 'biometric_plus_session', pinValue?: string) => {
     if (isProcessing) return;
+    const sessionRevision = useAppStore.getState().sessionRevision;
     setIsProcessing(true);
     setError('');
     try {
@@ -74,15 +76,18 @@ export default function PinAuthoriseScreen() {
             : { method: 'biometric_plus_session', sessionChallengeToken: `bio_sess_${Date.now()}` },
       });
 
-      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
-      await queryClient.invalidateQueries({ queryKey: ['transactions'] });
-      await queryClient.invalidateQueries({ queryKey: ['beneficiaries'] });
-      await sdk.coordinator.triggerHaptic('completed');
-      await sdk.coordinator.announce({
-        text: `Transfer successful. ${koboToSpokenNaira(result.transaction.amountKobo)} sent to ${result.transaction.counterpartyName}. Your new balance is ${koboToSpokenNaira(result.updatedBalance.availableBalanceKobo)}.`,
-        priority: 'interrupt',
-        containsSensitiveInfo: true,
-      });
+      if (useAppStore.getState().sessionRevision !== sessionRevision) return;
+      void Promise.allSettled([
+        queryClient.invalidateQueries({ queryKey: ['accounts'] }),
+        queryClient.invalidateQueries({ queryKey: ['transactions'] }),
+        queryClient.invalidateQueries({ queryKey: ['beneficiaries'] }),
+        sdk.coordinator.triggerHaptic('completed'),
+        sdk.coordinator.announce({
+          text: `Transfer successful. ${koboToSpokenNaira(result.transaction.amountKobo)} sent to ${result.transaction.counterpartyName}. Your new balance is ${koboToSpokenNaira(result.updatedBalance.availableBalanceKobo)}.`,
+          priority: 'interrupt',
+          containsSensitiveInfo: true,
+        }),
+      ]);
       pushNotification({
         category: 'outgoing',
         title: `Sent ${formatNaira(result.transaction.amountKobo)}`,
@@ -92,7 +97,14 @@ export default function PinAuthoriseScreen() {
       setLastFailureReason(null);
       router.replace('/transfer/outcome?status=success');
     } catch (err) {
-      await sdk.coordinator.triggerHaptic('error');
+      if (useAppStore.getState().sessionRevision !== sessionRevision) return;
+      void sdk.coordinator.triggerHaptic('error').catch(() => {});
+      if (err instanceof FinSightError && err.code === 'PIN_NOT_CONFIGURED') {
+        setPin('');
+        setNeedsPin(true);
+        setError('Set a transaction PIN, then review your transfer again.');
+        return;
+      }
       if (err instanceof FinSightError && err.code === 'PIN_INVALID') {
         setError('Incorrect transaction PIN. No money was debited.');
         setPin('');
@@ -145,12 +157,16 @@ export default function PinAuthoriseScreen() {
       subtitle="Enter your 4-digit transaction PIN using the keypad. Keep it private."
       footer={
         <View style={styles.footerActions}>
-          <AccessibleButton
-            label={isProcessing ? 'Processing transfer…' : 'Authorise transfer'}
-            disabled={pin.length !== 4 || isProcessing}
-            onPress={() => executeWithProof('pin', pin)}
-            rightIcon={<ArrowRight size={20} color={palette.onBrand} weight="bold" />}
-          />
+          {needsPin ? (
+            <AccessibleButton label="Set transaction PIN" onPress={() => router.replace('/auth/pin-setup')} />
+          ) : (
+            <AccessibleButton
+              label={isProcessing ? 'Processing transfer…' : 'Authorise transfer'}
+              disabled={pin.length !== 4 || isProcessing}
+              onPress={() => executeWithProof('pin', pin)}
+              rightIcon={<ArrowRight size={20} color={palette.onBrand} weight="bold" />}
+            />
+          )}
           {biometricEnabled && !cloud ? (
             <AccessibleButton
               label="Authorise with biometrics"

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FinSightBankingSimulator, NairaTrustMockAdapter } from '@finsight/banking-simulator';
 import { nairaToKobo } from '@finsight/shared-types';
+import type { STTCallbacks } from '@finsight/voice-engine';
 import { AccessibleOnboardingEngine, FinSightSDK } from './index.ts';
 
 function createTestSDK(preset: 'demo' | 'acceptance' = 'demo') {
@@ -81,6 +82,48 @@ test('suspending a voice session while permission is pending prevents capture', 
   resolvePermission(true);
   await listening;
   assert.equal(started, false);
+});
+
+test('a voice reply that finishes after suspension is silent and cannot rearm capture', async () => {
+  let callbacks!: STTCallbacks;
+  let finishReply!: () => void;
+  let generationStarted!: () => void;
+  const started = new Promise<void>((resolve) => { generationStarted = resolve; });
+  const spoken: string[] = [];
+  const results: string[] = [];
+  const sdk = FinSightSDK.init({
+    bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }),
+    sttProvider: {
+      id: 'test-stt',
+      isAvailable: async () => true,
+      requestPermission: async () => true,
+      startListening: async (_language, handlers) => { callbacks = handlers; },
+      stopListening: async () => {},
+      abort: async () => {},
+    },
+    llmProvider: {
+      id: 'test-llm',
+      isAvailable: async () => true,
+      interpret: async () => {
+        await new Promise<void>((resolve) => { finishReply = resolve; generationStarted(); });
+        return { replyText: 'A late reply', toolCalls: [], isFallback: false, providerLabel: 'test', latencyMs: 0 };
+      },
+    },
+    ttsProvider: {
+      id: 'test-tts',
+      speak: async (text) => { spoken.push(text); },
+      stop: async () => {},
+      isSpeaking: async () => false,
+    },
+  });
+  await sdk.startVoiceListening(undefined, (result) => { results.push(result.replyText); });
+  const transcript = callbacks.onFinalResult('Explain inflation');
+  await started;
+  await sdk.suspendVoiceInteraction();
+  finishReply();
+  await transcript;
+  assert.deepEqual(spoken, []);
+  assert.deepEqual(results, []);
 });
 
 test('SDK resolves ambiguous beneficiary "David", handles amount correction, and invalidates prior confirmation', async () => {

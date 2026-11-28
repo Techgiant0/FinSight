@@ -22,6 +22,8 @@ export default function AssistantScreen() {
     preferences,
     voiceState,
     lastTurn: lastTypedTurn,
+    pendingReview,
+    clearPendingReview,
     isScreenReaderActive,
     isNativeSpeechAvailable,
     updatePreferences,
@@ -32,8 +34,11 @@ export default function AssistantScreen() {
   const [inputText, setInputText] = useState('');
   const [partialTranscript, setPartialTranscript] = useState('');
   const [micWarning, setMicWarning] = useState('');
-  const [voiceTurn, setVoiceTurn] = useState<AssistantTurnResult | null>(null);
-  const lastTurn = voiceTurn ?? lastTypedTurn;
+  const [voiceTurn, setVoiceTurn] = useState<{ sdk: typeof sdk; result: AssistantTurnResult } | null>(null);
+  const lastTurn = voiceTurn?.sdk === sdk ? voiceTurn.result : lastTypedTurn;
+  const currentPreview = lastTurn?.preview?.confirmationSessionId === pendingReview?.confirmationSessionId
+    ? pendingReview
+    : null;
   const activeRef = useRef(false);
   const cancelledRef = useRef(false);
   const followUpTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -87,12 +92,13 @@ export default function AssistantScreen() {
   };
 
   const handleRunCommand = async (cmd: string) => {
+    const sessionRevision = useAppStore.getState().sessionRevision;
     stopFollowUp();
     await sdk.suspendVoiceInteraction();
     setVoiceTurn(null);
     setMicWarning('');
     const result = await sendUtterance(cmd, true);
-    if (result.preview) {
+    if (result.preview && useAppStore.getState().sessionRevision === sessionRevision) {
       syncPreviewToStore(result.preview);
     }
   };
@@ -115,7 +121,7 @@ export default function AssistantScreen() {
         (partial) => setPartialTranscript(partial),
         async (res) => {
           if (!activeRef.current) return;
-          setVoiceTurn(res);
+          setVoiceTurn({ sdk, result: res });
           setPartialTranscript('');
           if (res.preview) {
             syncPreviewToStore(res.preview);
@@ -133,6 +139,12 @@ export default function AssistantScreen() {
             void handlePushToTalk();
           };
           followUpTimer.current = setTimeout(waitForSpeech, 450);
+        },
+        (error) => {
+          if (!activeRef.current) return;
+          setPartialTranscript('');
+          setMicWarning(error.userMessage);
+          setTextMode(true);
         },
       );
     } catch (err) {
@@ -293,16 +305,16 @@ export default function AssistantScreen() {
         ) : null}
 
         {/* Preview Card */}
-        {lastTurn?.preview ? (
+        {currentPreview ? (
           <View style={[styles.previewCard, { backgroundColor: palette.soft }]}>
             <Text style={[styles.previewName, { color: palette.ink, fontFamily: TYPOGRAPHY.uiBold }]}>
-              {lastTurn.preview.recipientName}
+              {currentPreview.recipientName}
             </Text>
             <Text style={{ color: palette.muted, fontFamily: TYPOGRAPHY.uiRegular }}>
-              {lastTurn.preview.recipientBankName} · {lastTurn.preview.recipientAccountNumber}
+              {currentPreview.recipientBankName} · {currentPreview.recipientAccountNumber}
             </Text>
             <Text style={[styles.previewAmount, { color: palette.ink, fontFamily: TYPOGRAPHY.numericBold }]}>
-              {formatNaira(lastTurn.preview.amountKobo)} (+ {formatNaira(lastTurn.preview.feeKobo)} fee)
+              {formatNaira(currentPreview.amountKobo)} (+ {formatNaira(currentPreview.feeKobo)} fee)
             </Text>
             <View style={styles.previewActions}>
               <AccessibleButton
@@ -318,7 +330,8 @@ export default function AssistantScreen() {
                 label="Edit details manually"
                 variant="secondary"
                 onPress={async () => {
-                  await bankingSimulator.invalidateConfirmation(lastTurn.preview!.confirmationSessionId);
+                  await bankingSimulator.invalidateConfirmation(currentPreview.confirmationSessionId);
+                  clearPendingReview();
                   router.push('/transfer/banks');
                 }}
               />
@@ -327,7 +340,7 @@ export default function AssistantScreen() {
         ) : null}
 
         {/* Clearly labelled simulated sample phrases */}
-        {!lastTurn?.preview ? (
+        {!currentPreview ? (
           <View style={styles.suggestions}>
             <Text style={{ color: palette.muted, fontSize: 12, fontFamily: TYPOGRAPHY.uiSemiBold }}>
               Simulated sample phrases (tap to test without speaking):
@@ -407,6 +420,8 @@ export default function AssistantScreen() {
             variant="ghost"
             onPress={async () => {
               stopFollowUp();
+              clearPendingReview();
+              setTransferPreview(null);
               await sdk.cancelCurrentInteraction();
             }}
           />

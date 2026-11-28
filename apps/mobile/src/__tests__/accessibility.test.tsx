@@ -1,4 +1,5 @@
 import React from 'react';
+import { Text } from 'react-native';
 import { render, fireEvent, waitFor } from '@testing-library/react-native';
 import {
   AccessibleAmountText,
@@ -8,12 +9,46 @@ import {
   FirstLaunchAccessibilityCard,
   NativeSpeechRecognitionProvider,
   PersistentAssistantBar,
+  useFinSight,
   useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { FinSightBankingSimulator } from '@finsight/banking-simulator';
 import { nairaToKobo } from '@finsight/shared-types';
 
 describe('FinSight Accessibility RN Components', () => {
+  it('clears assistant replies and pending reviews on a session change while keeping preferences', async () => {
+    const config = {
+      bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }),
+      ttsProvider: {
+        id: 'session-test',
+        speak: async () => {},
+        stop: async () => {},
+        isSpeaking: async () => false,
+      },
+    };
+    function SessionProbe() {
+      const { lastTurn, pendingReview, preferences, sendUtterance, updatePreferences } = useFinSight();
+      return (
+        <>
+          <AccessibleButton label="Prepare demo transfer" onPress={async () => {
+            updatePreferences({ preferredLanguage: 'pcm-NG' });
+            await sendUtterance('Send five thousand to Amina', false);
+          }} />
+          <Text>{lastTurn ? 'Prior reply exists' : 'No prior reply'}</Text>
+          <Text>{pendingReview ? 'Transfer ready' : 'No pending transfer'}</Text>
+          <Text>{preferences.preferredLanguage}</Text>
+        </>
+      );
+    }
+    const view = await render(<FinSightProvider config={config} sessionKey={1}><SessionProbe /></FinSightProvider>);
+    await fireEvent.press(view.getByLabelText('Prepare demo transfer'));
+    await waitFor(() => expect(view.getByText('Transfer ready')).toBeTruthy());
+    await view.rerender(<FinSightProvider config={config} sessionKey={2}><SessionProbe /></FinSightProvider>);
+    expect(view.getByText('No prior reply')).toBeTruthy();
+    expect(view.getByText('No pending transfer')).toBeTruthy();
+    expect(view.getByText('pcm-NG')).toBeTruthy();
+  });
+
   it('keeps free text and banking context out of the cloud explanation request', async () => {
     const provider = new EdgeFunctionLLMProvider({
       endpointUrl: 'https://example.invalid/assistant',

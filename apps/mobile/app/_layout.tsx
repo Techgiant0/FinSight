@@ -19,7 +19,6 @@ import {
   bankingSimulator,
   hapticsProvider,
   llmProvider,
-  setCloudBackendActive,
   sttProvider,
   ttsProvider,
 } from '../src/lib/bankingClient.ts';
@@ -73,6 +72,7 @@ function ThemedStack() {
 
 export default function RootLayout() {
   const router = useRouter();
+  const sessionRevision = useAppStore((state) => state.sessionRevision);
   const [fontsLoaded, fontError] = useFonts({
     DMSans_400Regular,
     DMSans_500Medium,
@@ -83,6 +83,12 @@ export default function RootLayout() {
   });
 
   useEffect(() => {
+    return useAppStore.subscribe((state, previous) => {
+      if (state.sessionRevision !== previous.sessionRevision) queryClient.clear();
+    });
+  }, []);
+
+  useEffect(() => {
     if (fontsLoaded || fontError) {
       SplashScreen.hideAsync().catch(() => {});
     }
@@ -91,21 +97,20 @@ export default function RootLayout() {
   useEffect(() => {
     if (!supabase) return;
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'PASSWORD_RECOVERY') return;
       const state = useAppStore.getState();
+      if (event === 'PASSWORD_RECOVERY') {
+        state.clearSession();
+        return;
+      }
       if (state.isAuthenticated && state.isDemoSession) return;
       if (session?.user) {
-        if (!state.isAuthenticated || state.userEmail !== session.user.email) queryClient.clear();
         state.signInUser(
           String(session.user.user_metadata?.full_name ?? session.user.email?.split('@')[0] ?? 'FinSight User'),
           session.user.email ?? '',
           true,
         );
       } else if (event === 'SIGNED_OUT') {
-        setCloudBackendActive(false);
-        queryClient.clear();
-        state.resetTransferDraft();
-        useAppStore.setState({ isAuthenticated: false, isDemoSession: true, selectedTransaction: null });
+        state.clearSession();
       }
     });
     return () => sub.subscription.unsubscribe();
@@ -155,7 +160,7 @@ export default function RootLayout() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <FinSightProvider config={sdkConfig}>
+      <FinSightProvider config={sdkConfig} sessionKey={sessionRevision}>
         <ThemedStack />
       </FinSightProvider>
     </QueryClientProvider>

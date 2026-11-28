@@ -121,6 +121,10 @@ export default function LoginScreen() {
                 email: d.email.trim().toLowerCase(),
                 password: d.password,
               });
+              if (error?.code === 'email_not_confirmed') {
+                router.push({ pathname: '/auth/verify', params: { email: d.email.trim().toLowerCase() } });
+                return;
+              }
               if (error || !data.user) {
                 setBioMsg(error?.message ?? 'Invalid email or password.');
                 return;

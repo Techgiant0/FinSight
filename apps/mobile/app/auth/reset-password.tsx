@@ -18,10 +18,11 @@ export default function ResetPasswordScreen() {
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [checkingLink, setCheckingLink] = useState(Boolean(code));
-  const [recoveryReady, setRecoveryReady] = useState(false);
+  const [recoveryUserId, setRecoveryUserId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!supabase || typeof code !== 'string') {
+      setRecoveryUserId(null);
       setError('Request a recovery email and open its link on this device.');
       setCheckingLink(false);
       return;
@@ -29,17 +30,24 @@ export default function ResetPasswordScreen() {
     if (attemptedCode.current === code) return;
     attemptedCode.current = code;
     setCheckingLink(true);
-    setRecoveryReady(false);
+    setRecoveryUserId(null);
     const client = supabase;
     const checkLink = async () => {
+      let recoveredUserId: string | undefined;
+      const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
+        if (event === 'PASSWORD_RECOVERY') recoveredUserId = session?.user.id;
+      });
       try {
         const { data, error } = await client.auth.exchangeCodeForSession(code);
-        if (error || !data.session) throw new Error('Invalid recovery session');
+        if (error || !data.session || recoveredUserId !== data.session.user.id) {
+          throw new Error('Invalid recovery session');
+        }
         setError('');
-        setRecoveryReady(true);
+        setRecoveryUserId(data.session.user.id);
       } catch {
         setError('This recovery link is invalid or expired. Request a new link on this device.');
       } finally {
+        subscription.unsubscribe();
         setCheckingLink(false);
       }
     };
@@ -65,12 +73,18 @@ export default function ResetPasswordScreen() {
       return;
     }
     setError('');
-    if (!recoveryReady || !supabase) {
+    if (!recoveryUserId || !supabase) {
       setError('Open your password recovery link before choosing a new password.');
       return;
     }
     setBusy(true);
     try {
+      const { data, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError || data.session?.user.id !== recoveryUserId) {
+        setRecoveryUserId(null);
+        setError('The recovery session ended. Request a new password reset email.');
+        return;
+      }
       const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
       if (updateError) {
         setError(updateError.message);
@@ -125,7 +139,11 @@ export default function ResetPasswordScreen() {
       ) : null}
 
       {!done ? (
-        <AccessibleButton label={busy ? 'Updating…' : 'Update password'} disabled={busy} onPress={handleSave} />
+        <AccessibleButton
+          label={checkingLink ? 'Checking link…' : busy ? 'Updating…' : 'Update password'}
+          disabled={checkingLink || busy || !recoveryUserId}
+          onPress={handleSave}
+        />
       ) : (
         <AccessibleButton label="Back to sign in" onPress={() => router.replace('/auth/login')} />
       )}

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo } from 'react-native';
 import {
   type AssistantTurnResult,
@@ -31,29 +31,45 @@ const FinSightReactContext = createContext<FinSightContextValue | null>(null);
 
 export interface FinSightProviderProps {
   config: Omit<FinSightSDKConfig, 'screenReaderAnnounceFn'>;
+  sessionKey?: string | number;
   children: React.ReactNode;
 }
 
-export function FinSightProvider({ config, children }: FinSightProviderProps) {
+export function FinSightProvider({ config, sessionKey, children }: FinSightProviderProps) {
+  const preferencesRef = useRef<AccessibilityPreferences | undefined>(undefined);
   const sdk = useMemo(
     () =>
       FinSightSDK.init({
         ...config,
+        initialPreferences: preferencesRef.current ?? config.initialPreferences,
         screenReaderAnnounceFn: (text) => {
           AccessibilityInfo.announceForAccessibility(text);
         },
       }),
-    [config],
+    [config, sessionKey],
   );
+
+  const previousSDK = useRef(sdk);
+  useLayoutEffect(() => {
+    if (previousSDK.current !== sdk) {
+      void previousSDK.current.dispose();
+      previousSDK.current = sdk;
+    }
+  }, [sdk]);
 
   const [preferences, setPreferences] = useState<AccessibilityPreferences>(() => sdk.getPreferences());
   const [voiceState, setVoiceState] = useState<VoiceState>(() => sdk.voiceStateMachine.getState());
-  const [lastTurn, setLastTurn] = useState<AssistantTurnResult | null>(null);
-  const [pendingReview, setPendingReview] = useState<TransferPreview | null>(null);
+  const [sessionTurn, setLastTurn] = useState<{ sdk: FinSightSDK; result: AssistantTurnResult } | null>(null);
+  const [sessionReview, setPendingReview] = useState<{ sdk: FinSightSDK; preview: TransferPreview } | null>(null);
+  const lastTurn = sessionTurn?.sdk === sdk ? sessionTurn.result : null;
+  const pendingReview = sessionReview?.sdk === sdk ? sessionReview.preview : null;
   const [isScreenReaderActive, setIsScreenReaderActive] = useState(false);
   const [isNativeSpeechAvailable, setIsNativeSpeechAvailable] = useState(false);
 
   useEffect(() => {
+    setVoiceState(sdk.voiceStateMachine.getState());
+    setLastTurn(null);
+    setPendingReview(null);
     sdk.isNativeSpeechAvailable().then(setIsNativeSpeechAvailable).catch(() => setIsNativeSpeechAvailable(false));
     AccessibilityInfo.isScreenReaderEnabled()
       .then((enabled) => {
@@ -67,8 +83,11 @@ export function FinSightProvider({ config, children }: FinSightProviderProps) {
     });
     const unsubSdk = sdk.subscribe((evt) => {
       if (evt.type === 'voice_state_changed') setVoiceState(evt.state);
-      if (evt.type === 'preferences_updated') setPreferences(evt.preferences);
-      if (evt.type === 'transfer_review_ready') setPendingReview(evt.preview);
+      if (evt.type === 'preferences_updated') {
+        preferencesRef.current = evt.preferences;
+        setPreferences(evt.preferences);
+      }
+      if (evt.type === 'transfer_review_ready') setPendingReview({ sdk, preview: evt.preview });
     });
     return () => {
       sub.remove();
@@ -110,7 +129,7 @@ export function FinSightProvider({ config, children }: FinSightProviderProps) {
   const sendUtterance = useCallback(
     async (text: string, speakReply = true) => {
       const res = await sdk.processUserUtterance(text, { speakReply });
-      setLastTurn(res);
+      if (previousSDK.current === sdk) setLastTurn({ sdk, result: res });
       return res;
     },
     [sdk],
@@ -157,5 +176,5 @@ export function useScreenContext(context: ScreenContext): void {
   useEffect(() => {
     registerScreen(context);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [context.screenId, context.title, context.summary, context.validationError]);
+  }, [registerScreen, context.screenId, context.title, context.summary, context.validationError]);
 }

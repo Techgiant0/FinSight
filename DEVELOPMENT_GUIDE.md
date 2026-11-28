@@ -64,6 +64,7 @@ To test **live native Android Speech Recognition (`expo-speech-recognition`) and
    ```
 
 ## 5. Common Errors & Troubleshooting
+- **Signup sent a link to localhost instead of a code:** In the hosted Supabase project, open **Authentication → Email Templates → Confirm sign up**. Set the subject to `Your FinSight verification code` and paste [the confirmation template](supabase/templates/confirm-signup.html) into the HTML body. Save it with email confirmation enabled. On FinSight's verification screen, choose **Resend verification code** and use the newest email. If the earlier link already confirmed the address, sign in using the same account. The local Supabase stack reads this template from `supabase/config.toml`. Hosted projects require the template to be saved separately. [Supabase email templates](https://supabase.com/docs/guides/auth/auth-email-templates)
 - **Metro cannot find workspace package:** Run `npm install` from the repo root (`c:\Users\User\Desktop\Finsight`), not inside `apps/mobile`.
 - **Native speech recognition says unavailable in Expo Go:** Stock Expo Go does not include `expo-speech-recognition`. Use the built-in text composer or quick voice chips in Expo Go, or build an Android Dev Build (`expo run:android` / EAS preview APK) for full on-device Android `SpeechRecognizer`.
 - **Node version errors:** Ensure Node is `>= 22.13.0` or `>= 24.3.0`.

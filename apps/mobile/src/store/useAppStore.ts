@@ -34,6 +34,7 @@ interface TransferDraftState {
 interface AppState {
   isAuthenticated: boolean;
   isDemoSession: boolean;
+  sessionRevision: number;
   userFullName: string;
   userEmail: string;
   pinConfigured: boolean;
@@ -47,6 +48,7 @@ interface AppState {
   enterDemoAccount: (preset?: DemoPreset) => void;
   signInUser: (fullName: string, email: string, cloudSession?: boolean) => void;
   signOutUser: () => void;
+  clearSession: () => void;
   setPinConfigured: (configured: boolean) => void;
   setBiometricEnabled: (enabled: boolean) => void;
   setSimulateNextFailure: (fail: boolean) => void;
@@ -107,9 +109,10 @@ const emptyDraft = (): TransferDraftState => ({
   lastFailureReason: null,
 });
 
-export const useAppStore = create<AppState>((set) => ({
+export const useAppStore = create<AppState>((set, get) => ({
   isAuthenticated: false,
   isDemoSession: true,
+  sessionRevision: 0,
   userFullName: 'Simon Samuel',
   userEmail: 'simon@finsight.demo',
   pinConfigured: true,
@@ -126,30 +129,49 @@ export const useAppStore = create<AppState>((set) => ({
     set({
       isAuthenticated: true,
       isDemoSession: true,
+      sessionRevision: get().sessionRevision + 1,
       userFullName: 'Simon Samuel',
       userEmail: 'simon@finsight.demo',
       pinConfigured: true,
       demoPreset: preset,
       simulateNextFailure: false,
       transferDraft: emptyDraft(),
+      selectedTransaction: null,
+      notifications: INITIAL_NOTIFICATIONS,
     });
   },
   signInUser: (fullName, email, cloudSession = false) => {
+    const state = get();
+    const userEmail = email || 'simon@finsight.demo';
+    const sameSession = state.isAuthenticated && state.isDemoSession === !cloudSession && state.userEmail === userEmail;
     setCloudBackendActive(cloudSession);
     set({
       isAuthenticated: true,
       isDemoSession: !cloudSession,
       userFullName: fullName || 'Simon Samuel',
-      userEmail: email || 'simon@finsight.demo',
+      userEmail,
+      ...(sameSession ? {} : {
+        sessionRevision: state.sessionRevision + 1,
+        transferDraft: emptyDraft(),
+        selectedTransaction: null,
+        notifications: cloudSession ? [] : INITIAL_NOTIFICATIONS,
+      }),
     });
   },
   signOutUser: () => {
-    setCloudBackendActive(false);
+    get().clearSession();
     void supabase?.auth.signOut();
+  },
+  clearSession: () => {
+    if (!get().isAuthenticated) return;
+    setCloudBackendActive(false);
     set({
       isAuthenticated: false,
       isDemoSession: true,
+      sessionRevision: get().sessionRevision + 1,
       transferDraft: emptyDraft(),
+      selectedTransaction: null,
+      notifications: INITIAL_NOTIFICATIONS,
     });
   },
   setPinConfigured: (pinConfigured) => set({ pinConfigured }),

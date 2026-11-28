@@ -140,8 +140,8 @@ export default function GuidedRegisterScreen() {
           router.replace('/auth/pin-setup');
           return;
         }
-        speakPrompt('Account created. Check your email for the 6-digit verification code.');
-        router.push({ pathname: '/auth/verify', params: { email, fullName } });
+        speakPrompt('Check your email for the verification code.');
+        router.push({ pathname: '/auth/verify', params: { email } });
         return;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to register with Supabase.';
@@ -154,7 +154,7 @@ export default function GuidedRegisterScreen() {
     }
 
     signInUser(fullName, email, false);
-    router.push({ pathname: '/auth/verify', params: { email, fullName } });
+    router.push('/auth/verify');
   };
 
   return (

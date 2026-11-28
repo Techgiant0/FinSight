@@ -9,7 +9,7 @@ import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 
 export default function VerifyEmailScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ email?: string; fullName?: string }>();
+  const { email: emailParam } = useLocalSearchParams<{ email?: string }>();
   const { sdk, palette } = useFinSight();
   const signInUser = useAppStore((s) => s.signInUser);
   const cloudConfigured = isSupabaseConfigured();
@@ -17,85 +17,98 @@ export default function VerifyEmailScreen() {
   const [code, setCode] = useState(cloudConfigured ? '' : '482910');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [action, setAction] = useState<'verify' | 'resend' | null>(null);
 
-  const email = typeof params.email === 'string' ? params.email : '';
-  const fullName = typeof params.fullName === 'string' ? params.fullName : 'FinSight User';
+  const email = typeof emailParam === 'string' ? emailParam : '';
+  const canVerify = cloudConfigured ? Boolean(email) && code.length >= 6 : code === '482910';
+  const instructions = cloudConfigured
+    ? email
+      ? `Enter the verification code from the email sent to ${email}.`
+      : 'Return to sign in to continue verifying your email address.'
+    : 'Use the prefilled demo verification code.';
 
   useScreenContext({
     screenId: 'verify_email',
     title: 'Verify Email',
-    summary: cloudConfigured
-      ? `Enter the 6-digit verification code sent to ${email || 'your email'}.`
-      : 'Enter the 6-digit verification code (demo code prefilled: 482910).',
-    availableActions: ['Verify code', 'Resend code'],
+    summary: instructions,
+    availableActions: ['Verify code', 'Resend code', 'Sign in'],
     validationError: error,
-    nextStepHint: 'Enter the 6-digit code from your inbox, then tap Verify and continue.',
+    nextStepHint: 'Enter the code from your inbox, then tap Verify and continue.',
   });
 
   const handleVerify = async () => {
+    if (action || !canVerify) return;
     setError('');
     setNotice('');
-    if (!cloudConfigured || !supabase || !email) {
+    if (!supabase) {
       router.push('/auth/pin-setup');
       return;
     }
-    setBusy(true);
+    setAction('verify');
     try {
       const { data, error: verifyErr } = await supabase.auth.verifyOtp({
         email,
         token: code,
-        type: 'signup',
+        type: 'email',
       });
-      if (verifyErr || !data.user) {
+      if (verifyErr || !data.session) {
         const msg = verifyErr?.message ?? 'Invalid or expired verification code.';
         setError(msg);
         void sdk.coordinator.announce({ text: msg, priority: 'interrupt' });
         return;
       }
-      signInUser(fullName, data.user.email ?? email, true);
+      const user = data.session.user;
+      const fullName = String(user.user_metadata?.full_name ?? user.email?.split('@')[0] ?? 'FinSight User');
+      signInUser(fullName, user.email ?? email, true);
       router.replace('/auth/pin-setup');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Verification failed.');
     } finally {
-      setBusy(false);
+      setAction(null);
     }
   };
 
   const handleResend = async () => {
+    if (action || (cloudConfigured && !email)) return;
     setError('');
-    if (!cloudConfigured || !supabase || !email) {
-      setNotice('Demo verification code 482910 re-sent.');
+    setNotice('');
+    if (!supabase) {
+      setCode('482910');
+      setNotice('The demo code has been filled in.');
       return;
     }
-    const { error: resendErr } = await supabase.auth.resend({ type: 'signup', email });
-    if (resendErr) {
-      setError(resendErr.message);
-    } else {
-      setNotice(`Verification email re-sent to ${email}.`);
+    setAction('resend');
+    try {
+      const { error: resendErr } = await supabase.auth.resend({ type: 'signup', email });
+      if (resendErr) {
+        setError(resendErr.message);
+      } else {
+        setCode('');
+        setNotice('Resend request accepted. Check your inbox and spam folder. If you already opened a confirmation link, try signing in.');
+      }
+    } catch {
+      setError('Could not resend the verification email. Try again.');
+    } finally {
+      setAction(null);
     }
   };
 
   return (
     <ScreenShell showAssistantBar={false}
       title="Verify your email"
-      subtitle={
-        cloudConfigured
-          ? `Enter the 6-digit code sent to ${email || 'your inbox'}.`
-          : 'Enter the 6-digit code sent to your email (demo code: 482910).'
-      }
+      subtitle={instructions}
     >
       <View style={styles.field}>
         <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }}>Verification code</Text>
         <TextInput
           value={code}
-          onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 6))}
+          onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 10))}
           secureTextEntry
           textContentType="oneTimeCode"
           keyboardType="number-pad"
-          placeholder="6-digit code"
+          placeholder="Verification code"
           placeholderTextColor={palette.muted}
-          accessibilityLabel="6-digit email verification code"
+          accessibilityLabel="Email verification code"
           style={[styles.input, { color: palette.ink, borderColor: palette.line, fontFamily: TYPOGRAPHY.numericBold }]}
         />
       </View>
@@ -104,11 +117,19 @@ export default function VerifyEmailScreen() {
       {error ? <Text accessibilityLiveRegion="assertive" style={{ color: palette.errorText }}>{error}</Text> : null}
 
       <AccessibleButton
-        label={busy ? 'Verifying…' : 'Verify and continue'}
-        disabled={code.length !== 6 || busy}
+        label={action === 'verify' ? 'Verifying…' : 'Verify and continue'}
+        disabled={!canVerify || action !== null}
         onPress={handleVerify}
       />
-      <AccessibleButton label="Resend verification code" variant="secondary" onPress={handleResend} />
+      <AccessibleButton
+        label={action === 'resend' ? 'Resending…' : 'Resend verification code'}
+        variant="secondary"
+        disabled={action !== null || (cloudConfigured && !email)}
+        onPress={handleResend}
+      />
+      {cloudConfigured ? (
+        <AccessibleButton label="Back to sign in" variant="ghost" onPress={() => router.replace('/auth/login')} />
+      ) : null}
     </ScreenShell>
   );
 }

@@ -90,6 +90,7 @@ export interface AssistantTurnResult {
   providerLabel: string;
   latencyMs: number;
   shouldContinueListening: boolean;
+  containsSensitiveInfo?: boolean;
   preview?: TransferPreview;
   clarificationOptions?: Beneficiary[];
   transactions?: Transaction[];
@@ -140,6 +141,7 @@ export class FinSightSDK {
   private lastReply = '';
   private lastReplyIsSensitive = false;
   private listeningGeneration = 0;
+  private disposed = false;
 
   private constructor(config: FinSightSDKConfig) {
     if (!config.bankingAdapter) {
@@ -242,7 +244,9 @@ export class FinSightSDK {
   public async startVoiceListening(
     onPartial?: (text: string) => void,
     onResult?: (res: AssistantTurnResult) => void,
+    onError?: (error: FinSightError) => void,
   ): Promise<void> {
+    if (this.disposed) return;
     const generation = ++this.listeningGeneration;
     if (!this.stt || !(await this.stt.isAvailable())) {
       throw new FinSightError({
@@ -270,12 +274,20 @@ export class FinSightSDK {
     this.voiceStateMachine.transition('listening');
 
     await this.stt.startListening(this.preferences.preferredLanguage, {
-      onPartialResult: onPartial,
+      onPartialResult: (text) => {
+        if (generation === this.listeningGeneration) onPartial?.(text);
+      },
       onFinalResult: async (transcript) => {
         if (generation !== this.listeningGeneration) return;
         await this.stt?.abort();
         if (generation !== this.listeningGeneration) return;
-        const result = await this.processUserUtterance(transcript);
+        const result = await this.processUserUtterance(transcript, { speakReply: false });
+        if (generation !== this.listeningGeneration) return;
+        await this.coordinator.announce({
+          text: result.replyText,
+          priority: 'interrupt',
+          containsSensitiveInfo: result.containsSensitiveInfo,
+        });
         if (generation === this.listeningGeneration) onResult?.(result);
       },
       onError: (msg, code) => {
@@ -287,6 +299,7 @@ export class FinSightSDK {
           userMessage: msg || 'I did not catch that clearly. Try again or type your request.',
         });
         this.emit({ type: 'error', error: err });
+        onError?.(err);
       },
     });
   }
@@ -300,6 +313,15 @@ export class FinSightSDK {
     await this.stt?.abort();
     await this.stopSpeaking();
     if (this.voiceStateMachine.getState() === 'listening') this.voiceStateMachine.transition('idle');
+  }
+
+  public async dispose(): Promise<void> {
+    this.disposed = true;
+    this.draft = null;
+    this.lastCompletedTransfer = null;
+    this.lastReply = '';
+    this.listeners.clear();
+    await this.suspendVoiceInteraction();
   }
 
   public async cancelCurrentInteraction(): Promise<void> {
@@ -316,6 +338,7 @@ export class FinSightSDK {
     options?: { speakReply?: boolean },
   ): Promise<AssistantTurnResult> {
     const startMs = Date.now();
+    if (this.disposed) return this.endedSessionResult();
     const trimmed = utterance.trim();
     if (!trimmed) {
       this.voiceStateMachine.transition('idle');
@@ -330,6 +353,7 @@ export class FinSightSDK {
     }
 
     await this.coordinator.stopAllSpeech();
+    if (this.disposed) return this.endedSessionResult();
     this.voiceStateMachine.transition('processing');
 
     try {
@@ -386,6 +410,7 @@ export class FinSightSDK {
           supportedCapabilities: this.getSupportedCapabilities(),
           recentTurns: [],
         });
+        if (this.disposed) return this.endedSessionResult();
         return await this.handleValidatedLLMTools(llmRes, trimmed, startMs, options?.speakReply ?? true);
       }
 
@@ -402,6 +427,7 @@ export class FinSightSDK {
         speakReply: options?.speakReply ?? true,
       });
     } catch (err) {
+      if (this.disposed) return this.endedSessionResult();
       const fErr =
         err instanceof FinSightError
           ? err
@@ -1145,6 +1171,7 @@ export class FinSightSDK {
     clarificationOptions?: Beneficiary[];
     transactions?: Transaction[];
   }): Promise<AssistantTurnResult> {
+    if (this.disposed) return this.endedSessionResult();
     this.lastReply = params.replyText;
     this.lastReplyIsSensitive = params.containsSensitiveInfo ?? false;
     const latencyMs = Date.now() - params.startMs;
@@ -1181,9 +1208,21 @@ export class FinSightSDK {
       providerLabel: params.providerLabel,
       latencyMs,
       shouldContinueListening,
+      containsSensitiveInfo: params.containsSensitiveInfo,
       preview: params.preview,
       clarificationOptions: params.clarificationOptions,
       transactions: params.transactions,
+    };
+  }
+
+  private endedSessionResult(): AssistantTurnResult {
+    return {
+      replyText: 'This session has ended.',
+      voiceState: 'idle',
+      isFallback: false,
+      providerLabel: 'Deterministic Core',
+      latencyMs: 0,
+      shouldContinueListening: false,
     };
   }
 }
