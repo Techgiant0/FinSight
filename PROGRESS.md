@@ -1,23 +1,17 @@
 # FinSight Project Progress
 
 ## Completed
-- **Phase 1 & Core Implementation:** Audit of `FinSight_Prototype.zip` (`Tidal-Ledger`), 7 workspace packages (`shared-types`, `banking-contracts`, `banking-simulator`, `design-system`, `voice-engine`, `accessibility-core`, `accessibility-react-native`), `apps/mobile` Expo SDK 58 app, Supabase SQL migrations & Edge Functions, and `NairaTrust` partner SDK demo.
-- **Accessibility-First Experience Overhaul (2026-11-28):**
-  - Audited all 7 personas and documented root causes in [ACCESSIBILITY_GAP_REPORT.md](ACCESSIBILITY_GAP_REPORT.md).
-  - Fixed native crash (`Cannot find native module 'ExpoSpeechRecognition'`) in `rnProviders.ts` using `requireOptionalNativeModule('ExpoSpeechRecognition')` + Expo Go capability checks, and added hardware/error guards for `LocalAuthentication` (`login.tsx`, `transfer/pin.tsx`) and `Clipboard` (`(tabs)/index.tsx`, `receive.tsx`).
-  - Added `<FirstLaunchAccessibilityCard />` on `welcome.tsx` and `/partner-demo` (screen-reader detection, spoken orientation, pre-signup interaction mode selection).
-  - Built step-by-step `AccessibleOnboardingEngine` and rewrote `auth/register.tsx`; docked `<PersistentAssistantBar />` after content across `ScreenShell` and all 4 tabs (auto-expanding on `"Help"` so live-region responses are always announced and readable).
-  - Implemented genuinely distinct `Voice-first`, `Low-vision`, and `Standard` interaction modes on Home `(tabs)/index.tsx` while preserving Tidal Ledger visual fidelity in Standard mode.
-  - Added multi-turn conversational **new-beneficiary** transfers (`bank + 10-digit NUBAN`), Pidgin amount corrections (`"No be five thousand, na fifteen thousand"`), savings/budget/receipt queries, and `eas.json` for EAS Android Development/Preview APK builds.
-  - Documented architecture, journeys, voice spec, and 5-tier test plan in [ACCESSIBILITY_ARCHITECTURE.md](ACCESSIBILITY_ARCHITECTURE.md), [ACCESSIBLE_USER_JOURNEYS.md](ACCESSIBLE_USER_JOURNEYS.md), [VOICE_INTERACTION_SPEC.md](VOICE_INTERACTION_SPEC.md), [ACCESSIBILITY_TEST_PLAN.md](ACCESSIBILITY_TEST_PLAN.md).
+- **Phase 1–3 (Core Monorepo, SDK & Accessibility-First Overhaul):**
+  - Audited `FinSight_Prototype.zip` and built 7 independent SDK/core packages (`shared-types`, `banking-contracts`, `banking-simulator`, `design-system`, `voice-engine`, `accessibility-core`, `accessibility-react-native`) plus `apps/mobile` and `NairaTrust` partner demo.
+  - Resolved Expo Go `ExpoSpeechRecognition` native-module crash cleanly via `requireOptionalNativeModule`; guarded `LocalAuthentication` and `Clipboard`.
+  - Delivered `<FirstLaunchAccessibilityCard>`, step-by-step `AccessibleOnboardingEngine` (`auth/register.tsx`), docked `<PersistentAssistantBar>` after screen content, 3 distinct Home modes (`Voice-first`, `Low-vision`, `Standard`), multi-turn new-beneficiary voice flows, Nigerian pronunciation dictionary (`formatSpeechForNigerianLocale`), and architectural/testing docs.
+- **Phase 4 (Live Supabase + Gemini Cloud Backend Integration, 2026-11-28):**
+  - Configured [`apps/mobile/.env`](apps/mobile/.env) with `https://nkhypqojdypulchugcuc.supabase.co` and verified publishable key (`sb_publishable_...`) compatibility.
+  - Installed `supabase` CLI (`3.4.0`), linked project `nkhypqojdypulchugcuc`, audited & pushed migrations `202611260001` through `202611280005` (provisioning trigger, `prepare_confirmed_transfer`, `execute_confirmed_bill_payment`, balanced `reset_demo_account_ledger`, explicit `authenticated` vs `service_role` table grants + strict RLS isolation).
+  - Generated cryptographic `PIN_PEPPER` directly on Supabase secrets without logging plaintext, and deployed all 5 Edge Functions (`gemini-assistant`, `stt-transcribe`, `transfer-execute`, `demo-reset`, `pin-setup`) with `--use-api --no-verify-jwt`.
+  - Connected `apps/mobile` (`SupabaseBankingAdapter.ts`, `bankingClient.ts`, `auth/*.tsx`, `settings/change-pin.tsx`, `settings/security.tsx`) cleanly to Supabase Auth + cloud ledger while preserving Local Demo Mode (`₦128,450.00`) as fallback.
+  - Verified live cloud auth, RLS cross-user isolation, PIN lockout, atomic transfer + idempotency + reconciliation, `demo-reset`, live Gemini model listing, and live Nigerian English & Pidgin Gemini tool calls (`32/32` local tests + live E2E cloud pass).
 
-## Latest Verified Results (2026-11-28)
-- `npm run typecheck`: **8/8 workspaces passed**.
-- Automated tests (`test`, `test:acceptance`, `test:integration`, `test:security`): **31/31 tests passed** (0 failures, 0 skipped).
-- `npx expo-doctor`: **20/20 checks passed**.
-- `npx expo export --platform web`: **42 route bundles + 41 assets** exported cleanly.
-
-## Remaining / Requires User Action or Physical Hardware
-- Verify updated UI visually in Chrome (once remote debugging prompt is allowed) and confirm crash-free boot in stock Android Expo Go.
-- Run `eas build --profile development --platform android` (or local Android SDK) to test live native Android `SpeechRecognizer` and full TalkBack gestures (`ACCESSIBILITY_TEST_PLAN.md` Tier 4 & Tier 5).
-- Supply Supabase project + Gemini API key for live backend deployment ([DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md)).
+## Remaining / Requires User Auth or Physical Android Device
+- Test live cloud signup/transfers on Android Expo Go (`exp://10.202.37.100:8081`).
+- Run `npx eas-cli login` and `npx eas build --profile development --platform android` inside `apps/mobile` to install the native Android Dev Build APK with `ExpoSpeechRecognition` microphone support and execute physical **TalkBack** & participant evaluations ([`ACCESSIBILITY_TEST_PLAN.md`](ACCESSIBILITY_TEST_PLAN.md)).
