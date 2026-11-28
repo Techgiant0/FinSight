@@ -39,17 +39,41 @@ const queryClient = new QueryClient({
 
 function ThemedStack() {
   const { palette } = useFinSight();
+  const authenticated = useAppStore((state) => state.isAuthenticated);
   return (
     <>
       <StatusBar style={palette.mode === 'dark' ? 'light' : 'dark'} />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.paper } }} />
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.paper } }}>
+        <Stack.Protected guard={authenticated}>
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="auth/pin-setup" />
+          <Stack.Screen name="notifications" />
+          <Stack.Screen name="receive" />
+          <Stack.Screen name="services/airtime" />
+          <Stack.Screen name="services/beneficiaries" />
+          <Stack.Screen name="services/budgets" />
+          <Stack.Screen name="services/education" />
+          <Stack.Screen name="services/electricity" />
+          <Stack.Screen name="services/savings" />
+          <Stack.Screen name="settings/change-pin" />
+          <Stack.Screen name="settings/security" />
+          <Stack.Screen name="statements" />
+          <Stack.Screen name="transaction-detail" />
+          <Stack.Screen name="transfer/amount" />
+          <Stack.Screen name="transfer/banks" />
+          <Stack.Screen name="transfer/outcome" />
+          <Stack.Screen name="transfer/pin" />
+          <Stack.Screen name="transfer/recipient" />
+          <Stack.Screen name="transfer/review" />
+        </Stack.Protected>
+      </Stack>
     </>
   );
 }
 
 export default function RootLayout() {
   const router = useRouter();
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     DMSans_400Regular,
     DMSans_500Medium,
     DMSans_600SemiBold,
@@ -59,42 +83,33 @@ export default function RootLayout() {
   });
 
   useEffect(() => {
-    if (fontsLoaded) {
+    if (fontsLoaded || fontError) {
       SplashScreen.hideAsync().catch(() => {});
     }
-  }, [fontsLoaded]);
+  }, [fontsLoaded, fontError]);
 
   useEffect(() => {
     if (!supabase) return;
-    supabase.auth.getSession().then(({ data }) => {
-      const user = data.session?.user;
-      if (user) {
-        useAppStore
-          .getState()
-          .signInUser(
-            String(user.user_metadata?.full_name ?? user.email?.split('@')[0] ?? 'FinSight User'),
-            user.email ?? '',
-            true,
-          );
-      }
-    });
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'PASSWORD_RECOVERY') {
-        router.push('/auth/reset-password');
-      } else if (session?.user) {
-        useAppStore
-          .getState()
-          .signInUser(
-            String(session.user.user_metadata?.full_name ?? session.user.email?.split('@')[0] ?? 'FinSight User'),
-            session.user.email ?? '',
-            true,
-          );
+      if (event === 'PASSWORD_RECOVERY') return;
+      const state = useAppStore.getState();
+      if (state.isAuthenticated && state.isDemoSession) return;
+      if (session?.user) {
+        if (!state.isAuthenticated || state.userEmail !== session.user.email) queryClient.clear();
+        state.signInUser(
+          String(session.user.user_metadata?.full_name ?? session.user.email?.split('@')[0] ?? 'FinSight User'),
+          session.user.email ?? '',
+          true,
+        );
       } else if (event === 'SIGNED_OUT') {
         setCloudBackendActive(false);
+        queryClient.clear();
+        state.resetTransferDraft();
+        useAppStore.setState({ isAuthenticated: false, isDemoSession: true, selectedTransaction: null });
       }
     });
     return () => sub.subscription.unsubscribe();
-  }, [router]);
+  }, []);
 
   const sdkConfig = useMemo(
     () => ({
@@ -123,8 +138,7 @@ export default function RootLayout() {
             notifications: '/notifications',
             help: '/settings/help',
           };
-          const route = map[target] ?? '/(tabs)';
-          router.push(route as never);
+          if (Object.hasOwn(map, target)) router.push(map[target] as never);
         },
         goBack: () => {
           if (router.canGoBack()) router.back();
@@ -135,7 +149,7 @@ export default function RootLayout() {
     [router],
   );
 
-  if (!fontsLoaded) {
+  if (!fontsLoaded && !fontError) {
     return null;
   }
 

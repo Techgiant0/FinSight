@@ -15,3 +15,8 @@
 ## Remaining / Requires User Auth or Physical Android Device
 - Test live cloud signup/transfers on Android Expo Go (`exp://10.202.37.100:8081`).
 - Run `npx eas-cli login` and `npx eas build --profile development --platform android` inside `apps/mobile` to install the native Android Dev Build APK with `ExpoSpeechRecognition` microphone support and execute physical **TalkBack** & participant evaluations ([`ACCESSIBILITY_TEST_PLAN.md`](ACCESSIBILITY_TEST_PLAN.md)).
+
+
+## Audit branch
+
+The independent audit started at `3aeb3ac`. Migration 006, Edge Function changes, Android development dependency and accessibility fixes are in `finsight-audit`. See the [audit report](FINSIGHT_AUDIT_REPORT.md) and [remaining blockers](REMAINING_BLOCKERS.md) for release gates. Hosted rollout and physical Android evidence are pending.

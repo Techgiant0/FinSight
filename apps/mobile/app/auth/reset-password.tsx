@@ -1,20 +1,50 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { CheckCircle } from 'phosphor-react-native';
 import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
-import { isSupabaseConfigured, supabase } from '../../src/lib/supabase.ts';
+import { supabase } from '../../src/lib/supabase.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 
 export default function ResetPasswordScreen() {
   const router = useRouter();
+  const { code } = useLocalSearchParams<{ code?: string }>();
+  const attemptedCode = useRef<string | undefined>(undefined);
   const { palette } = useFinSight();
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [checkingLink, setCheckingLink] = useState(Boolean(code));
+  const [recoveryReady, setRecoveryReady] = useState(false);
+
+  useEffect(() => {
+    if (!supabase || typeof code !== 'string') {
+      setError('Request a recovery email and open its link on this device.');
+      setCheckingLink(false);
+      return;
+    }
+    if (attemptedCode.current === code) return;
+    attemptedCode.current = code;
+    setCheckingLink(true);
+    setRecoveryReady(false);
+    const client = supabase;
+    const checkLink = async () => {
+      try {
+        const { data, error } = await client.auth.exchangeCodeForSession(code);
+        if (error || !data.session) throw new Error('Invalid recovery session');
+        setError('');
+        setRecoveryReady(true);
+      } catch {
+        setError('This recovery link is invalid or expired. Request a new link on this device.');
+      } finally {
+        setCheckingLink(false);
+      }
+    };
+    void checkLink();
+  }, [code]);
 
   useScreenContext({
     screenId: 'reset_password',
@@ -35,29 +65,28 @@ export default function ResetPasswordScreen() {
       return;
     }
     setError('');
-    if (isSupabaseConfigured() && supabase) {
-      setBusy(true);
-      try {
-        const { data: sessionData } = await supabase.auth.getSession();
-        if (sessionData.session) {
-          const { error: updErr } = await supabase.auth.updateUser({ password: newPassword });
-          if (updErr) {
-            setError(updErr.message);
-            return;
-          }
-        }
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unable to update password.');
+    if (!recoveryReady || !supabase) {
+      setError('Open your password recovery link before choosing a new password.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
+      if (updateError) {
+        setError(updateError.message);
         return;
-      } finally {
-        setBusy(false);
       }
+    } catch {
+      setError('Unable to update the password. Try again.');
+      return;
+    } finally {
+      setBusy(false);
     }
     setDone(true);
   };
 
   return (
-    <ScreenShell title="Set new password" subtitle="Choose a strong password (at least 8 characters).">
+    <ScreenShell showAssistantBar={false} title="Set new password" subtitle="Choose a strong password (at least 8 characters).">
       <View style={styles.field}>
         <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }}>New password</Text>
         <TextInput
@@ -90,7 +119,7 @@ export default function ResetPasswordScreen() {
         <View style={[styles.successBox, { backgroundColor: palette.successBg }]} accessibilityLiveRegion="polite">
           <CheckCircle size={20} color={palette.successText} weight="fill" />
           <Text style={{ color: palette.successText, fontFamily: TYPOGRAPHY.uiMedium, flex: 1 }}>
-            Password updated cleanly. You can sign in now.
+            Your password was updated.
           </Text>
         </View>
       ) : null}

@@ -23,6 +23,7 @@ function createTestSDK(preset: 'demo' | 'acceptance' = 'demo') {
 
 test('SDK answers balance enquiry in spoken Naira and supports screen context commands', async () => {
   const { sdk, spoken } = createTestSDK('acceptance');
+  sdk.updatePreferences({ speakSensitiveInfo: true });
   const res = await sdk.processUserUtterance('How much remain for my account?');
   assert.ok(res.replyText.includes('seventy-five thousand, five hundred naira'));
   assert.equal(spoken.length, 1);
@@ -35,6 +36,51 @@ test('SDK answers balance enquiry in spoken Naira and supports screen context co
   });
   const where = await sdk.processUserUtterance('Where am I?');
   assert.ok(where.replyText.includes('Review Transfer'));
+});
+
+test('private financial replies and repeats stay out of app speech until explicitly enabled', async () => {
+  const { sdk, spoken } = createTestSDK('acceptance');
+  const balance = await sdk.processUserUtterance('Read my balance');
+  const repeated = await sdk.processUserUtterance('Repeat that');
+  assert.equal(repeated.replyText, balance.replyText);
+  assert.equal(spoken.length, 0);
+
+  sdk.updatePreferences({ speakSensitiveInfo: true });
+  await sdk.processUserUtterance('Repeat that');
+  assert.equal(spoken.length, 1);
+});
+
+test('suspending a voice session while permission is pending prevents capture', async () => {
+  let resolvePermission!: (allowed: boolean) => void;
+  let permissionRequested!: () => void;
+  const requested = new Promise<void>((resolve) => { permissionRequested = resolve; });
+  let started = false;
+  const sdk = FinSightSDK.init({
+    bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }),
+    sttProvider: {
+      id: 'test-stt',
+      isAvailable: async () => true,
+      requestPermission: () => new Promise<boolean>((resolve) => {
+        resolvePermission = resolve;
+        permissionRequested();
+      }),
+      startListening: async () => { started = true; },
+      stopListening: async () => {},
+      abort: async () => {},
+    },
+    ttsProvider: {
+      id: 'test-tts',
+      speak: async () => {},
+      stop: async () => {},
+      isSpeaking: async () => false,
+    },
+  });
+  const listening = sdk.startVoiceListening();
+  await requested;
+  await sdk.suspendVoiceInteraction();
+  resolvePermission(true);
+  await listening;
+  assert.equal(started, false);
 });
 
 test('SDK resolves ambiguous beneficiary "David", handles amount correction, and invalidates prior confirmation', async () => {

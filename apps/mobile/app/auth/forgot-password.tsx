@@ -3,7 +3,7 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
-import { isSupabaseConfigured, supabase } from '../../src/lib/supabase.ts';
+import { isSupabaseConfigured, PASSWORD_RECOVERY_REDIRECT, supabase } from '../../src/lib/supabase.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 
 export default function ForgotPasswordScreen() {
@@ -32,12 +32,12 @@ export default function ForgotPasswordScreen() {
       return;
     }
     if (!cloudConfigured || !supabase) {
-      setSent(true);
+      setError('Password recovery requires a cloud account.');
       return;
     }
     setBusy(true);
     try {
-      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(cleanEmail);
+      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(cleanEmail, { redirectTo: PASSWORD_RECOVERY_REDIRECT });
       if (resetErr) {
         setError(resetErr.message);
         return;

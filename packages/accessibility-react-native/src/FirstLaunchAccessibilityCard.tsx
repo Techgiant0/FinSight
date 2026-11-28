@@ -24,8 +24,6 @@ export function FirstLaunchAccessibilityCard({ onModeSelected }: FirstLaunchAcce
       interactionMode: mode,
       highContrast: mode === 'low_vision',
       fontScale: mode === 'low_vision' ? 1.2 : 1.0,
-      spokenGuidanceEnabled: mode === 'voice_first',
-      autoContinueListening: mode === 'voice_first',
       hasCompletedFirstLaunch: true,
     });
     onModeSelected?.(mode);

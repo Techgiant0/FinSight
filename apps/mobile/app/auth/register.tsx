@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { AppState, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { CheckCircle, Microphone, SpeakerHigh, WarningCircle } from 'phosphor-react-native';
 import { AccessibleOnboardingEngine } from '@finsight/accessibility-core';
 import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
@@ -23,6 +23,25 @@ export default function GuidedRegisterScreen() {
   const [passwordError, setPasswordError] = useState('');
   const [micNote, setMicNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const captureGeneration = useRef(0);
+  const captureActive = useRef(false);
+
+  const stopCapture = useCallback(async () => {
+    captureGeneration.current++;
+    if (!captureActive.current) return;
+    captureActive.current = false;
+    await sttProvider.abort();
+  }, []);
+
+  useFocusEffect(useCallback(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') void stopCapture();
+    });
+    return () => {
+      subscription.remove();
+      void stopCapture();
+    };
+  }, [stopCapture]));
 
   useScreenContext({
     screenId: 'register',
@@ -38,6 +57,7 @@ export default function GuidedRegisterScreen() {
   };
 
   const handleStepSubmit = (val: string) => {
+    void stopCapture();
     const next = engine.submitSpokenOrTypedStep(val);
     setOnboarding(next);
     setStepInput('');
@@ -45,20 +65,31 @@ export default function GuidedRegisterScreen() {
   };
 
   const handleVoiceForNonSensitiveField = async () => {
+    if (captureActive.current) {
+      await stopCapture();
+      return;
+    }
     setMicNote('');
     if (!isNativeSpeechAvailable) {
       setMicNote('Live mic requires an Android Dev Build / APK. Please type your answer below.');
       return;
     }
     try {
+      const generation = ++captureGeneration.current;
+      captureActive.current = true;
       const granted = await sttProvider.requestPermission();
+      if (captureGeneration.current !== generation) return;
       if (!granted) {
+        captureActive.current = false;
         setMicNote('Microphone permission denied. Type your answer below.');
         return;
       }
       await sttProvider.startListening(preferences.preferredLanguage, {
-        onPartialResult: (partial) => setStepInput(partial),
+        onPartialResult: (partial) => {
+          if (captureGeneration.current === generation) setStepInput(partial);
+        },
         onFinalResult: (finalTranscript) => {
+          if (captureGeneration.current !== generation) return;
           const trimmed = finalTranscript.trim();
           if (trimmed) {
             handleStepSubmit(trimmed);
@@ -66,9 +97,14 @@ export default function GuidedRegisterScreen() {
             setMicNote('Nothing heard clearly. Please speak again or type below.');
           }
         },
-        onError: (msg) => setMicNote(msg),
+        onError: (msg) => {
+          if (captureGeneration.current !== generation) return;
+          captureActive.current = false;
+          setMicNote(msg);
+        },
       });
     } catch (err) {
+      captureActive.current = false;
       setMicNote(err instanceof Error ? err.message : 'Microphone unavailable. Type your answer below.');
     }
   };
@@ -123,6 +159,7 @@ export default function GuidedRegisterScreen() {
 
   return (
     <ScreenShell
+      showAssistantBar={onboarding.step !== 'create_password'}
       title="Create your account"
       subtitle="Step-by-step accessible registration. Passwords and PINs are never spoken aloud."
     >

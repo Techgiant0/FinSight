@@ -3,6 +3,7 @@ import { render, fireEvent, waitFor } from '@testing-library/react-native';
 import {
   AccessibleAmountText,
   AccessibleButton,
+  EdgeFunctionLLMProvider,
   FinSightProvider,
   FirstLaunchAccessibilityCard,
   NativeSpeechRecognitionProvider,
@@ -13,6 +14,35 @@ import { FinSightBankingSimulator } from '@finsight/banking-simulator';
 import { nairaToKobo } from '@finsight/shared-types';
 
 describe('FinSight Accessibility RN Components', () => {
+  it('keeps free text and banking context out of the cloud explanation request', async () => {
+    const provider = new EdgeFunctionLLMProvider({
+      endpointUrl: 'https://example.invalid/assistant',
+      getAccessToken: async () => 'test-session',
+    });
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ replyText: 'Public explanation', toolCalls: [], isFallback: false }),
+    } as Response);
+    try {
+      const context = {
+        language: 'pcm-NG' as const,
+        currentScreenId: 'home',
+        currentScreenTitle: 'Private dashboard',
+        availableScreenActions: [],
+        supportedCapabilities: [],
+        recentTurns: [{ role: 'assistant' as const, text: 'Private balance' }],
+        pendingDraft: { recipientName: 'Private recipient' },
+      };
+      const fallback = await provider.interpret({ ...context, utterance: 'Private unstructured request' });
+      expect(fallback.isFallback).toBe(true);
+      expect(fetchMock).not.toHaveBeenCalled();
+      await provider.interpret({ ...context, utterance: 'Wetin be NUBAN?' });
+      expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ topic: 'nuban', language: 'pcm-NG' }));
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
   it('announces exact spoken Naira label on AccessibleAmountText and hides when masked', async () => {
     const sim = new FinSightBankingSimulator({ preset: 'acceptance' });
     const spoken: string[] = [];

@@ -41,7 +41,7 @@ export default function PinSetupScreen() {
   };
 
   return (
-    <ScreenShell
+    <ScreenShell showAssistantBar={false}
       title="Set transaction PIN"
       subtitle="Choose 4 demo digits (e.g. 1234). Never use a real bank PIN."
       footer={

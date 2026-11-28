@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { TYPOGRAPHY, TOUCH_TARGETS, getScaledFontSizes } from '@finsight/design-system';
 import { useFinSight } from './FinSightProvider.tsx';
 
@@ -33,33 +33,30 @@ export function PersistentAssistantBar({
   const [partialText, setPartialText] = useState('');
   const [micNote, setMicNote] = useState('');
   const mountedRef = useRef(true);
+  const ownsMic = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
+    const stopMic = () => {
+      if (!ownsMic.current) return;
+      ownsMic.current = false;
+      void sdk.suspendVoiceInteraction();
+    };
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') stopMic();
+    });
     return () => {
       mountedRef.current = false;
+      subscription.remove();
+      stopMic();
     };
-  }, []);
+  }, [sdk]);
 
   useEffect(() => {
     if (preferences.interactionMode === 'voice_first') {
       setExpanded(true);
     }
   }, [preferences.interactionMode]);
-
-  const handleTurnResult = async (res: Awaited<ReturnType<typeof sendUtterance>>) => {
-    if (!mountedRef.current) return;
-    if (res.voiceState === 'awaiting_confirmation' && onStartAuthForPreview && res.preview) {
-      // Host retains control over review/auth transitions
-    }
-    if (res.shouldContinueListening && isNativeSpeechAvailable) {
-      setTimeout(() => {
-        if (mountedRef.current && sdk.voiceStateMachine.getState() !== 'cancelled') {
-          void handleVoicePress();
-        }
-      }, 450);
-    }
-  };
 
   const handleVoicePress = async () => {
     setMicNote('');
@@ -69,18 +66,29 @@ export function PersistentAssistantBar({
       setMicNote('Live mic requires an Android Dev Build / APK. Type your request below or tap a quick command.');
       return;
     }
+    if (ownsMic.current) {
+      ownsMic.current = false;
+      await sdk.suspendVoiceInteraction();
+      return;
+    }
+    if (onOpenFullAssistant) {
+      onOpenFullAssistant();
+      return;
+    }
+    ownsMic.current = true;
     try {
       await sdk.startVoiceListening(
         (partial) => {
           if (mountedRef.current) setPartialText(partial);
         },
-        async (res) => {
-          if (!mountedRef.current) return;
-          setPartialText('');
-          await handleTurnResult(res);
+        () => {
+          ownsMic.current = false;
+          if (mountedRef.current) setPartialText('');
         },
       );
     } catch (err) {
+      ownsMic.current = false;
+      if (!mountedRef.current) return;
       setExpanded(true);
       setMicNote(err instanceof Error ? err.message : 'Microphone unavailable. Type your request below.');
     }
@@ -89,8 +97,7 @@ export function PersistentAssistantBar({
   const handleQuickSubmit = async (query: string) => {
     setMicNote('');
     setExpanded(true);
-    const res = await sendUtterance(query, true);
-    await handleTurnResult(res);
+    await sendUtterance(query, true);
   };
 
   const isLowVision = preferences.interactionMode === 'low_vision';
@@ -117,7 +124,7 @@ export function PersistentAssistantBar({
             voiceState === 'listening'
               ? 'Stop listening'
               : isNativeSpeechAvailable
-                ? 'Speak to assistant'
+                ? onOpenFullAssistant ? 'Open voice assistant' : 'Speak to assistant'
                 : 'Open voice or text assistant'
           }
           accessibilityHint="Ask where you are, check balance, navigate, or start a transfer"

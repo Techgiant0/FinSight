@@ -63,3 +63,8 @@ export function App() {
 
 ## 4. Reference Partner Integration
 See [partner-demo.tsx](apps/mobile/app/partner-demo.tsx) and [NairaTrustAdapter.ts](packages/banking-simulator/src/NairaTrustAdapter.ts) (`₦245,000.00`, `₦25.00` fee, subset capabilities) demonstrating full third-party host integration including `<FirstLaunchAccessibilityCard />`, `<PersistentAssistantBar />`, and `notifyTransferOutcome`.
+
+
+## Verification from the audit branch
+
+NairaTrust is an embedded fictional host at `/partner-demo`. Use the FinSight mobile app's welcome or profile entry instead of the stale root `partner-demo` npm script. The core accessibility, React Native bindings, voice engine and banking contracts contain no direct Supabase, Gemini SDK or application imports. The React Native layer has a generic network provider interface; the FinSight app supplies its endpoint and access-token callback. For a separate host, provide a banking adapter with owned data and explicit capabilities, supply speech providers, register the focused screen, and keep review, authorization and execution in host-controlled code. Exercise unsupported capabilities and recoverable errors before claiming external integration readiness.

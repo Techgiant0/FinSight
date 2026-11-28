@@ -67,7 +67,7 @@ export default function LoginScreen() {
   };
 
   return (
-    <ScreenShell title="Welcome back" subtitle="Sign in without visual CAPTCHA barriers.">
+    <ScreenShell showAssistantBar={false} title="Welcome back" subtitle="Sign in without visual CAPTCHA barriers.">
       <View style={styles.field}>
         <Text style={[styles.label, { color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }]}>Email address</Text>
         <Controller

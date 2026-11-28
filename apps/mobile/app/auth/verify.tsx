@@ -77,7 +77,7 @@ export default function VerifyEmailScreen() {
   };
 
   return (
-    <ScreenShell
+    <ScreenShell showAssistantBar={false}
       title="Verify your email"
       subtitle={
         cloudConfigured
@@ -90,6 +90,8 @@ export default function VerifyEmailScreen() {
         <TextInput
           value={code}
           onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 6))}
+          secureTextEntry
+          textContentType="oneTimeCode"
           keyboardType="number-pad"
           placeholder="6-digit code"
           placeholderTextColor={palette.muted}

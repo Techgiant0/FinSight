@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
 import { TOUCH_TARGETS, TYPOGRAPHY } from '@finsight/design-system';
 import { formatNaira, nairaToKobo } from '@finsight/shared-types';
-import { bankingSimulator } from '../../src/lib/bankingClient.ts';
+import { bankingSimulator, isCloudBackendActive } from '../../src/lib/bankingClient.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 
@@ -45,8 +45,10 @@ export default function AirtimeAndDataScreen() {
       const plan = DATA_PLANS[selectedPlan];
       const amountKobo = plan && plan.kobo > 0 ? plan.kobo : nairaToKobo(amount);
       const isData = Boolean(plan && plan.kobo > 0);
+      const [account] = await bankingSimulator.getAccounts();
+      if (!account) throw new Error('No active simulated account is available.');
       const res = await bankingSimulator.payBill({
-        accountId: 'acc_demo_ngn',
+        accountId: account.id,
         serviceType: isData ? 'data' : 'airtime',
         providerName: network,
         customerIdentifier: phone,
@@ -64,14 +66,14 @@ export default function AirtimeAndDataScreen() {
       });
       setPin('');
       setStatus(res.receiptSummaryText);
-      await sdk.coordinator.announce({ text: res.receiptSummaryText, priority: 'interrupt' });
+      await sdk.coordinator.announce({ text: res.receiptSummaryText, priority: 'interrupt', containsSensitiveInfo: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to complete purchase');
     }
   };
 
   return (
-    <ScreenShell title="Airtime & mobile data" subtitle="Simulated Nigerian telco recharge (Demo PIN: 1234).">
+    <ScreenShell showAssistantBar={false} title="Airtime & mobile data" subtitle="Simulated Nigerian telco recharge.">
       <View style={styles.row}>
         {NETWORKS.map((net) => {
           const active = network === net;
@@ -130,7 +132,7 @@ export default function AirtimeAndDataScreen() {
         onChangeText={(t) => setPin(t.replace(/\D/g, '').slice(0, 4))}
         keyboardType="number-pad"
         secureTextEntry
-        placeholder="Enter 4-digit demo PIN (1234)"
+        placeholder={isCloudBackendActive() ? "Enter your 4-digit PIN" : "Enter demo PIN"}
         accessibilityLabel="4-digit transaction PIN"
         style={[styles.input, { color: palette.ink, borderColor: palette.line }]}
       />

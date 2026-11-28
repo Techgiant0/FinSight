@@ -284,6 +284,8 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
     if (filters?.category) {
       list = list.filter((t) => t.category === filters.category);
     }
+    if (filters?.fromIso) list = list.filter((tx) => Date.parse(tx.createdAtIso) >= Date.parse(filters.fromIso!));
+    if (filters?.toIso) list = list.filter((tx) => Date.parse(tx.createdAtIso) <= Date.parse(filters.toIso!));
     if (filters?.searchQuery?.trim()) {
       const q = filters.searchQuery.trim().toLowerCase();
       list = list.filter(

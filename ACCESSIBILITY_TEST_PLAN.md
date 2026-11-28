@@ -41,3 +41,39 @@ Test Matrix (to execute on physical Android hardware with **TalkBack enabled**):
 ## Tier 5: Participant Usability Evaluation *(Not Yet Conducted)*
 - **Pass Criterion:** Blind and low-vision Nigerian testers independently launch FinSight, register, inspect balance, hear insights/history, and complete a simulated transfer using TalkBack or voice-first mode **without sighted prompts or intervention**.
 - Record completion rates, time-on-task, misrecognized Pidgin phrases, and TalkBack announcement collisions prior to public launch.
+
+
+## Audit protocol for the physical Android run
+
+Use a clean installed preview APK and an authorized development account with fictional data. Record APK commit/build ID, Android and TalkBack versions, language, TTS/STT engine and voice, screen size, font scale, theme, network, headset and mode. Include actual blind and low-vision Nigerian participants, with consent and with no real credentials. A sighted engineering run is a distinct evidence tier. Give a goal only and avoid revealing where the controls are. Record a failure before intervening.
+
+| No. | Journey | Pass evidence |
+|---|---|---|
+| 1 | Cold first launch | TalkBack announces app orientation and the first actionable element. |
+| 2 | Discover accessibility | Find mode and guidance controls without directions or visual landmarks. |
+| 3 | Select interaction mode | Identify the selected mode, change it, and keep in-progress work. |
+| 4 | Begin registration | Find guided registration from Welcome. |
+| 5 | Create account | Enter and correct fictional name and email, then enter password securely. |
+| 6 | Verify email | Retrieve and securely enter OTP from an accessible inbox; request another after expiry. |
+| 7 | Log in | Sign in using secure inputs; observe invalid credentials and complete PIN setup. |
+| 8 | Check balance | Obtain the same exact balance through screen navigation and the assistant; test private audio setting. |
+| 9 | Discover assistant | Open it without asking where the button is; explain listening and permission status. |
+| 10 | Continue conversation | Enter an ambiguous or incomplete request; follow up using the selected mode without TTS self-capture. |
+| 11 | Navigate by voice | Open activity and accessibility; verify title and expected focus after going back. |
+| 12 | Saved beneficiary | Prepare a transfer to a known recipient. |
+| 13 | New beneficiary | Enter spoken/typed NUBAN and bank and verify simulated directory result. |
+| 14 | Ambiguous beneficiary | Choose between people with the same first name using announced names and banks. |
+| 15 | Correct amount | Change five to fifteen thousand and hear/read the replacement amount, fee and total. |
+| 16 | Cancel transfer | Cancel before PIN and observe that the review can no longer be used. |
+| 17 | Review before authorization | Identify recipient, bank, amount, fee, total and warnings; focus order supports edit and continue. |
+| 18 | Authenticate securely | Enter PIN without speaking it; exercise incorrect PIN and biometric-unavailable fallback. |
+| 19 | Complete simulated transfer | Submit once and compare result and balance with the reviewed debit. |
+| 20 | Understand the outcome | Interpret success, failure and an interrupted network result; reconcile before restarting. |
+| 21 | Review transaction history | Find the ledger entry and its accessible receipt. |
+| 22 | Recover from error | Deny mic, reconnect after a network drop, and try a valid recovery email on the same device. |
+| 23 | Change preferences | Switch contrast and font scale; repeat the prior navigation, checking retained state. |
+| 24 | Switch language | Use equivalent English and Pidgin commands and record recognition, phrasing and audible pronunciation. |
+| 25 | Get help | Get contextual guidance from a banking screen and return to the same task. |
+| 26 | NairaTrust | Enter the fictional host, check a simulated balance, handle an unsupported feature and exit. |
+
+For every row record participant ID, pass/partial/fail, sighted assistance required, visual information required, whether TalkBack was sufficient, spoken guidance comprehension, error recovery, successful completion, count of unnecessary interactions, observed usability problems and build evidence. Repeat core flows with TalkBack off, large fonts, low vision, light/dark, airplane mode, microphone denied and backgrounded mid-session. Stop if a participant is about to reveal private data. [Android accessibility testing guidance](https://developer.android.com/guide/topics/ui/accessibility/testing)

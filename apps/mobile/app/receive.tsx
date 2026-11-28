@@ -10,7 +10,7 @@ import {
 } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
 import { nairaToKobo } from '@finsight/shared-types';
-import { bankingSimulator } from '../src/lib/bankingClient.ts';
+import { bankingSimulator, isCloudBackendActive } from '../src/lib/bankingClient.ts';
 import { useAppStore } from '../src/store/useAppStore.ts';
 import { ScreenShell } from '../src/components/ScreenShell.tsx';
 
@@ -26,13 +26,13 @@ export default function ReceiveMoneyScreen() {
     queryFn: () => bankingSimulator.getAccounts(),
   });
   const account = accounts?.[0];
+  const localDemo = !isCloudBackendActive();
 
   useScreenContext({
     screenId: 'receive',
     title: 'Receive Money',
-    summary: `Your demo account number is ${account?.accountNumber ?? '0123456789'}.`,
-    availableActions: ['Copy account details', 'Simulate incoming transfer'],
-    nextStepHint: 'Copy your demo account number to share it, or tap Simulate incoming transfer to test receiving money.',
+    summary: 'Review or copy your simulated account details.',
+    availableActions: localDemo ? ['Copy account details', 'Simulate incoming transfer'] : ['Copy account details'],
   });
 
   const handleCopy = async () => {
@@ -62,6 +62,7 @@ export default function ReceiveMoneyScreen() {
     await sdk.coordinator.announce({
       text: 'Incoming simulated transfer of fifteen thousand naira from Bola Ogunleye received.',
       priority: 'interrupt',
+      containsSensitiveInfo: true,
     });
   };
 
@@ -75,7 +76,7 @@ export default function ReceiveMoneyScreen() {
           selectable
           style={[styles.accountNum, { color: palette.ink, fontFamily: TYPOGRAPHY.numericBold }]}
         >
-          {account?.accountNumber ?? '0123456789'}
+          {account?.accountNumber ?? 'Account number unavailable'}
         </Text>
         <Text style={{ color: palette.ink, fontSize: 16, fontFamily: TYPOGRAPHY.uiMedium }}>
           {account?.accountName ?? 'Simon Samuel'} · FinSight Demo
@@ -86,15 +87,16 @@ export default function ReceiveMoneyScreen() {
         label="Copy account details"
         variant="secondary"
         leftIcon={<Copy size={18} color={palette.ink} />}
+        disabled={!account}
         onPress={handleCopy}
       />
 
-      <AccessibleButton
+      {localDemo ? <AccessibleButton
         label="Simulate incoming transfer (+₦15,000.00)"
         variant="accent"
         leftIcon={<ArrowDownLeft size={18} color={palette.onAccent} />}
         onPress={handleSimulateIncoming}
-      />
+      /> : null}
 
       {notice ? (
         <Text accessibilityLiveRegion="polite" style={{ color: palette.brand, fontFamily: TYPOGRAPHY.uiSemiBold }}>

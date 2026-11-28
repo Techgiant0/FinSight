@@ -12,7 +12,7 @@
     "test": "npm run test --workspaces --if-present",
     "test:acceptance": "node --experimental-strip-types tests/acceptance.test.ts",
     "test:integration": "node --experimental-strip-types tests/integration-flows.test.ts",
-    "test:security": "node --experimental-strip-types tests/security-ledger.test.ts",
+    "test:security": "node --experimental-strip-types --test tests/security-ledger.test.ts tests/transaction-pin.test.ts",
     "mobile": "npm --workspace=@finsight/mobile run start",
     "mobile:android": "npm --workspace=@finsight/mobile run android",
     "partner-demo": "npm --workspace=@finsight/partner-demo run start"

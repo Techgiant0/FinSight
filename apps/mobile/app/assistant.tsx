@@ -1,6 +1,7 @@
-import React, { useRef, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import React, { useCallback, useRef, useState } from 'react';
+import { AppState, Image, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
+import type { AssistantTurnResult } from '@finsight/accessibility-core';
 import { Keyboard as KeyboardIcon, Microphone, SpeakerHigh, Stop, X } from 'phosphor-react-native';
 import {
   AccessibleButton,
@@ -9,8 +10,8 @@ import {
 } from '@finsight/accessibility-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SPACING, TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
-import { formatNaira } from '@finsight/shared-types';
-import { bankingSimulator } from '../src/lib/bankingClient.ts';
+import { formatNaira, koboToNairaString } from '@finsight/shared-types';
+import { bankingSimulator, ttsProvider } from '../src/lib/bankingClient.ts';
 import { useAppStore } from '../src/store/useAppStore.ts';
 
 export default function AssistantScreen() {
@@ -20,7 +21,8 @@ export default function AssistantScreen() {
     palette,
     preferences,
     voiceState,
-    lastTurn,
+    lastTurn: lastTypedTurn,
+    isScreenReaderActive,
     isNativeSpeechAvailable,
     updatePreferences,
     sendUtterance,
@@ -30,7 +32,32 @@ export default function AssistantScreen() {
   const [inputText, setInputText] = useState('');
   const [partialTranscript, setPartialTranscript] = useState('');
   const [micWarning, setMicWarning] = useState('');
+  const [voiceTurn, setVoiceTurn] = useState<AssistantTurnResult | null>(null);
+  const lastTurn = voiceTurn ?? lastTypedTurn;
+  const activeRef = useRef(false);
   const cancelledRef = useRef(false);
+  const followUpTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const stopFollowUp = useCallback(() => {
+    cancelledRef.current = true;
+    clearTimeout(followUpTimer.current);
+  }, []);
+
+  useFocusEffect(useCallback(() => {
+    activeRef.current = AppState.currentState === null || AppState.currentState === "active";
+    const suspend = () => {
+      activeRef.current = false;
+      stopFollowUp();
+      void sdk.suspendVoiceInteraction();
+    };
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") activeRef.current = true;
+      else suspend();
+    });
+    return () => {
+      subscription.remove();
+      suspend();
+    };
+  }, [sdk, stopFollowUp]));
 
   const setTransferPreview = useAppStore((s) => s.setTransferPreview);
   const setAmountInput = useAppStore((s) => s.setAmountInput);
@@ -48,7 +75,7 @@ export default function AssistantScreen() {
   const syncPreviewToStore = (preview: NonNullable<typeof lastTurn>['preview']) => {
     if (!preview) return;
     setAccountNumber(preview.recipientAccountNumber);
-    setAmountInput(String(preview.amountKobo / 100));
+    setAmountInput(koboToNairaString(preview.amountKobo));
     setResolvedRecipient({
       accountNumber: preview.recipientAccountNumber,
       bankCode: preview.recipientBankCode,
@@ -60,25 +87,22 @@ export default function AssistantScreen() {
   };
 
   const handleRunCommand = async (cmd: string) => {
-    cancelledRef.current = false;
+    stopFollowUp();
+    await sdk.suspendVoiceInteraction();
+    setVoiceTurn(null);
     setMicWarning('');
     const result = await sendUtterance(cmd, true);
     if (result.preview) {
       syncPreviewToStore(result.preview);
     }
-    if (result.shouldContinueListening && isNativeSpeechAvailable && !cancelledRef.current) {
-      setTimeout(() => {
-        if (!cancelledRef.current) {
-          void handlePushToTalk();
-        }
-      }, 450);
-    }
   };
 
   const handlePushToTalk = async () => {
-    cancelledRef.current = false;
+    if (!activeRef.current) return;
+    stopFollowUp();
     setMicWarning('');
     setPartialTranscript('');
+    cancelledRef.current = false;
     if (!isNativeSpeechAvailable) {
       setMicWarning(
         'Live Android microphone recognition requires a custom Dev Build or APK (not available in stock Expo Go). Use the text box or clearly labelled simulated sample phrases below.',
@@ -90,20 +114,29 @@ export default function AssistantScreen() {
       await sdk.startVoiceListening(
         (partial) => setPartialTranscript(partial),
         async (res) => {
+          if (!activeRef.current) return;
+          setVoiceTurn(res);
           setPartialTranscript('');
           if (res.preview) {
             syncPreviewToStore(res.preview);
           }
-          if (res.shouldContinueListening && !cancelledRef.current) {
-            setTimeout(() => {
-              if (!cancelledRef.current) {
-                void handlePushToTalk();
-              }
-            }, 450);
-          }
+          if (!res.shouldContinueListening || isScreenReaderActive) return;
+          const deadline = Date.now() + 20_000;
+          const waitForSpeech = async () => {
+            if (cancelledRef.current || !activeRef.current || Date.now() >= deadline) return;
+            const speaking = await ttsProvider.isSpeaking();
+            if (cancelledRef.current || !activeRef.current) return;
+            if (speaking) {
+              followUpTimer.current = setTimeout(waitForSpeech, 250);
+              return;
+            }
+            void handlePushToTalk();
+          };
+          followUpTimer.current = setTimeout(waitForSpeech, 450);
         },
       );
     } catch (err) {
+      if (!activeRef.current) return;
       const msg =
         err instanceof Error
           ? err.message
@@ -126,13 +159,36 @@ export default function AssistantScreen() {
               ? 'Let’s try another way.'
               : 'Your money.\nYour words.';
 
+  const microphoneControls = (
+    <>
+    {voiceState === 'listening' ? (
+      <AccessibleButton
+        label="Stop listening"
+        variant="accent"
+        leftIcon={<Stop size={20} color={palette.onAccent} weight="fill" />}
+        onPress={() => {
+          stopFollowUp();
+          void sdk.stopVoiceListening();
+        }}
+      />
+    ) : (
+      <AccessibleButton
+        label={isNativeSpeechAvailable ? 'Start voice conversation' : 'Try live mic (Dev Build required)'}
+        leftIcon={<Microphone size={20} color={palette.onBrand} weight="fill" />}
+        disabled={voiceState === 'processing'}
+        onPress={handlePushToTalk}
+      />
+    )}
+    </>
+  );
+
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: palette.paper }]}>
       <View style={styles.toolbar}>
         <Pressable
           onPress={async () => {
-            cancelledRef.current = true;
-            await sdk.stopSpeaking();
+            stopFollowUp();
+            await sdk.suspendVoiceInteraction();
             router.back();
           }}
           accessible
@@ -169,6 +225,8 @@ export default function AssistantScreen() {
           State: {voiceState.replace('_', ' ')} · Push-to-talk (continuous follow-up optional)
         </Text>
 
+        {preferences.interactionMode === 'voice_first' ? microphoneControls : null}
+
         <View style={[styles.multiTurnRow, { borderColor: palette.line }]}>
           <Text style={{ color: palette.ink, flex: 1, fontSize: 13, fontFamily: TYPOGRAPHY.uiMedium }}>
             Auto-listen on follow-up questions (Dev Build/APK)
@@ -190,7 +248,7 @@ export default function AssistantScreen() {
         ) : null}
 
         {/* Live response & clarification region */}
-        <View style={styles.conversationBox} accessibilityLiveRegion="polite">
+        <View style={styles.conversationBox} accessibilityLiveRegion={preferences.speakSensitiveInfo && !preferences.assistantSpeechEnabled ? "polite" : "none"}>
           {partialTranscript ? (
             <Text style={[styles.transcript, { color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }]}>
               “{partialTranscript}”
@@ -323,23 +381,7 @@ export default function AssistantScreen() {
         ) : null}
 
         <View style={styles.bottomActions}>
-          {voiceState === 'listening' ? (
-            <AccessibleButton
-              label="Stop listening"
-              variant="accent"
-              leftIcon={<Stop size={20} color={palette.onAccent} weight="fill" />}
-              onPress={() => {
-                cancelledRef.current = true;
-                void sdk.stopVoiceListening();
-              }}
-            />
-          ) : (
-            <AccessibleButton
-              label={isNativeSpeechAvailable ? 'Push to talk' : 'Try live mic (Dev Build required)'}
-              leftIcon={<Microphone size={20} color={palette.onBrand} weight="fill" />}
-              onPress={handlePushToTalk}
-            />
-          )}
+          {preferences.interactionMode !== 'voice_first' ? microphoneControls : null}
 
           <View style={styles.rowBtns}>
             <View style={styles.half}>
@@ -364,7 +406,7 @@ export default function AssistantScreen() {
             label="Cancel / Stop speaking"
             variant="ghost"
             onPress={async () => {
-              cancelledRef.current = true;
+              stopFollowUp();
               await sdk.cancelCurrentInteraction();
             }}
           />

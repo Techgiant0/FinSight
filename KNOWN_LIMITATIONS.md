@@ -14,3 +14,8 @@
 1. Verify crash-free launch & first-launch accessibility in Android Expo Go on your phone.
 2. Build `eas build --profile development --platform android` to test live Android `SpeechRecognizer` + TalkBack across all user journeys (`ACCESSIBILITY_TEST_PLAN.md` Tier 4).
 3. Deploy Supabase schema + `gemini-assistant` Edge Function and conduct blind/low-vision Nigerian participant usability evaluation (Tier 5).
+
+
+## Audit branch update
+
+Supabase Auth settings are reachable with the mobile publishable configuration. Hosted authentication journeys, migrations, transaction controls, Gemini entitlement and device TTS were not repeated on this branch. Live AI is limited to public educational terminology. Device mic or text replaces the unused cloud audio endpoint. Cloud statements, notification parity and savings lifecycle remain partial. See [remaining blockers](REMAINING_BLOCKERS.md).

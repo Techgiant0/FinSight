@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import * as Speech from 'expo-speech';
 import * as Haptics from 'expo-haptics';
 import type { SupportedPrototypeLanguage } from '@finsight/shared-types';
+import { LANGUAGE_REGISTRY } from '@finsight/voice-engine';
 import type {
   HapticPattern,
   HapticsProvider,
@@ -233,6 +234,7 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
           const transcript = e.results?.[0]?.transcript ?? '';
           if (!transcript) return;
           if (e.isFinal) {
+            this.clearListeners();
             callbacks.onFinalResult(transcript);
           } else {
             callbacks.onPartialResult?.(transcript);
@@ -243,6 +245,7 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
       this.subs.push(
         mod.addListener('error', (event: unknown) => {
           const e = event as { error?: string; message?: string };
+          this.clearListeners();
           callbacks.onError(
             e.message ?? 'Speech recognition could not hear clearly. Try again or type instead.',
             e.error === 'not-allowed' ? 'PERMISSION_DENIED' : 'NO_SPEECH',
@@ -250,8 +253,13 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
         }),
       );
 
+      this.subs.push(mod.addListener('end', () => {
+        this.clearListeners();
+        callbacks.onError('No speech was captured. Try talking again or type your request.', 'NO_SPEECH');
+      }));
+
       mod.start({
-        lang: language === 'pcm-NG' ? 'en-NG' : 'en-NG',
+        lang: LANGUAGE_REGISTRY[language].sttLocale,
         interimResults: true,
       });
     } catch (err) {
@@ -271,12 +279,12 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
   }
 
   public async abort(): Promise<void> {
+    this.clearListeners();
     try {
       this.loadNativeModule()?.abort();
     } catch {
       // Ignore abort errors
     }
-    this.clearListeners();
   }
 
   private clearListeners(): void {
@@ -289,6 +297,11 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
     }
     this.subs = [];
   }
+}
+
+export function getPublicFinanceTopic(utterance: string): string | undefined {
+  const match = /^(?:(?:abeg,? )?(?:what (?:is|does)|wetin be|explain|define) )?(nuban|compound interest|inflation|deposit insurance)(?: mean)?[?.!]*$/i.exec(utterance.trim());
+  return match?.[1]?.toLowerCase();
 }
 
 export class EdgeFunctionLLMProvider implements LLMProvider {
@@ -315,6 +328,16 @@ export class EdgeFunctionLLMProvider implements LLMProvider {
 
   public async interpret(context: LLMRequestContext): Promise<LLMResponse> {
     const started = Date.now();
+    const topic = getPublicFinanceTopic(context.utterance);
+    if (!topic) {
+      return {
+        replyText: 'Use local assistant commands for your account. I can also explain NUBAN, compound interest, inflation, or deposit insurance.',
+        toolCalls: [],
+        isFallback: true,
+        providerLabel: 'Scripted Fallback (Private Command)',
+        latencyMs: Date.now() - started,
+      };
+    }
     const token = await this.getAccessToken();
     if (!token || !this.endpointUrl) {
       return {
@@ -338,12 +361,8 @@ export class EdgeFunctionLLMProvider implements LLMProvider {
         },
         signal: controller.signal,
         body: JSON.stringify({
-          utterance: context.utterance,
+          topic,
           language: context.language,
-          currentScreenId: context.currentScreenId,
-          currentScreenTitle: context.currentScreenTitle,
-          availableScreenActions: context.availableScreenActions,
-          supportedCapabilities: context.supportedCapabilities,
         }),
       });
       clearTimeout(timer);

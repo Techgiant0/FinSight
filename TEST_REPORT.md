@@ -38,3 +38,8 @@ Executed live end-to-end against `https://nkhypqojdypulchugcuc.supabase.co` usin
 - Post-overhaul Chrome DevTools visual QA timed out (`60s`) waiting for Chrome's `"Allow remote debugging?"` dialog.
 - Live stock **Expo Go** walkthrough of the updated app with `.env` loaded.
 - EAS Cloud **Android Development Build APK** (`eas build --profile development --platform android`) hardware microphone `SpeechRecognizer` testing + physical **TalkBack** audit + blind/low-vision Nigerian participant evaluation (Tier 4 & Tier 5 in [`ACCESSIBILITY_TEST_PLAN.md`](ACCESSIBILITY_TEST_PLAN.md)).
+
+
+## Independent audit rerun
+
+The earlier live records above describe the historical checkpoint. Current branch verification, including what was tested and where, is recorded in [REGRESSION_TEST_REPORT.md](REGRESSION_TEST_REPORT.md).

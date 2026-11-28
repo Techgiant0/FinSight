@@ -3,6 +3,7 @@
 // executes atomic ledger RPCs (transfer or bill payment), and optionally saves beneficiary.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { verifyTransactionPin } from '../_shared/transaction-pin.ts';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -17,19 +18,6 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-async function hashPin(pin: string, salt: string, pepper: string): Promise<string> {
-  const enc = new TextEncoder();
-  const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(`${pin}:${pepper}`), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt: enc.encode(salt), iterations: 100_000, hash: 'SHA-256' },
-    keyMaterial,
-    256,
-  );
-  return Array.from(new Uint8Array(bits))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: CORS_HEADERS });
@@ -39,7 +27,7 @@ Deno.serve(async (req) => {
   }
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
-  const apiKey = req.headers.get('apikey') ?? Deno.env.get('SUPABASE_ANON_KEY') ?? '';
+  const apiKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
   const pepper = Deno.env.get('PIN_PEPPER') ?? '';
   const authHeader = req.headers.get('Authorization') ?? '';
@@ -61,62 +49,34 @@ Deno.serve(async (req) => {
   }
 
   const adminClient = createClient(supabaseUrl, serviceKey);
-  const body = await req.json();
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return jsonResponse({ code: 'INVALID_INPUT', message: 'Expected a JSON object' }, 400);
+  }
   const { action = 'transfer', pin, idempotencyKey, correlationId } = body;
 
-  if (!idempotencyKey || !/^\d{4}$/.test(String(pin ?? ''))) {
+  if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > 128 ||
+      typeof pin !== 'string' || !/^\d{4}$/.test(pin) || !['bill', 'transfer'].includes(action)) {
     return jsonResponse({ code: 'INVALID_INPUT', message: 'Valid 4-digit PIN and idempotency key required' }, 400);
   }
 
   const userId = authData.user.id;
-  const { data: cred } = await adminClient
-    .from('transaction_pin_credentials')
-    .select('pin_hash, pin_salt, failed_attempts, locked_until')
-    .eq('user_id', userId)
-    .single();
-
-  if (!cred) {
-    return jsonResponse({ code: 'PIN_NOT_CONFIGURED', message: 'Please set up your 4-digit transaction PIN first' }, 403);
+  const verification = await verifyTransactionPin(adminClient, userId, pin, pepper);
+  if (!verification.ok) {
+    if (verification.code === 'PIN_INVALID' || verification.code === 'PIN_LOCKED') {
+      await adminClient.from('security_events').insert({
+        user_id: userId,
+        event_type: verification.code === 'PIN_LOCKED' ? 'PIN_LOCKED' : 'PIN_FAILED',
+        severity: verification.code === 'PIN_LOCKED' ? 'high' : 'warning',
+        correlation_id: typeof correlationId === 'string' ? correlationId.slice(0, 128) : null,
+      });
+    }
+    return jsonResponse({ code: verification.code, message: verification.message }, verification.status);
   }
-
-  if (cred.locked_until && new Date(cred.locked_until).getTime() > Date.now()) {
-    return jsonResponse({ code: 'PIN_LOCKED', message: 'PIN temporarily locked due to failed attempts' }, 423);
-  }
-
-  const candidateHash = await hashPin(String(pin), cred.pin_salt, pepper);
-  if (candidateHash !== cred.pin_hash) {
-    const nextAttempts = cred.failed_attempts + 1;
-    const lockedUntil = nextAttempts >= 3 ? new Date(Date.now() + 5 * 60 * 1000).toISOString() : null;
-    await adminClient
-      .from('transaction_pin_credentials')
-      .update({ failed_attempts: nextAttempts, locked_until: lockedUntil, updated_at: new Date().toISOString() })
-      .eq('user_id', userId);
-
-    await adminClient.from('security_events').insert({
-      user_id: userId,
-      event_type: lockedUntil ? 'PIN_LOCKED' : 'PIN_FAILED',
-      severity: lockedUntil ? 'high' : 'warning',
-      correlation_id: correlationId ?? null,
-    });
-
-    return jsonResponse(
-      {
-        code: lockedUntil ? 'PIN_LOCKED' : 'PIN_INVALID',
-        message: lockedUntil ? 'PIN locked for 5 minutes' : 'Incorrect transaction PIN',
-      },
-      lockedUntil ? 423 : 403,
-    );
-  }
-
-  // Reset failed attempts on valid PIN
-  await adminClient
-    .from('transaction_pin_credentials')
-    .update({ failed_attempts: 0, locked_until: null, updated_at: new Date().toISOString() })
-    .eq('user_id', userId);
 
   if (action === 'bill') {
     const { accountId, kind, providerName, customerIdentifier, amountKobo, narration } = body;
-    if (!accountId || !kind || !providerName || !customerIdentifier || !amountKobo) {
+    if (!accountId || !kind || !providerName || !customerIdentifier || !Number.isSafeInteger(amountKobo) || amountKobo <= 0) {
       return jsonResponse({ code: 'INVALID_INPUT', message: 'Missing bill payment fields' }, 400);
     }
 
@@ -126,7 +86,7 @@ Deno.serve(async (req) => {
       p_kind: kind,
       p_provider_name: providerName,
       p_customer_identifier: customerIdentifier,
-      p_amount_kobo: Number(amountKobo),
+      p_amount_kobo: amountKobo,
       p_narration: narration ?? `${providerName} payment`,
       p_idempotency_key: idempotencyKey,
       p_correlation_id: correlationId ?? null,

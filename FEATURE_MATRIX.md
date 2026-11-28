@@ -21,3 +21,8 @@
 | **Services & Bills** | Airtime, data, DISCO electricity, budgets, savings goals, financial education, statements | Simulated by design (Local + Cloud RPCs) | Backed by simulator & `execute_confirmed_bill_payment` cloud RPC with PIN checks |
 | **SDK** | Bank-agnostic `BankingAdapter`, `NairaTrustMockAdapter`, `/partner-demo` (`FirstLaunchAccessibilityCard` + `PersistentAssistantBar`) | Verified (Automated Suites + Typecheck) | Zero Supabase/Gemini imports in SDK packages; verified in `sdk.test.ts` & `integration-flows.test.ts` |
 | **Backend & AI** | Live Supabase Postgres migrations `202611260001`–`202611280005`, RLS, RPCs, `PIN_PEPPER`, 5 Edge Functions & Gemini AI (`gemini-3.1-flash-lite` / `gemini-3-flash-preview` / `gemini-2.5-flash`) | Verified (Live Cloud E2E) | Migrations pushed, 5 Edge Functions deployed without Docker (`--use-api`), live Auth/Transfer/RLS/Gemini verified (`TEST_REPORT.md`) |
+
+
+## Independent audit update
+
+The detailed [feature completeness report](FEATURE_COMPLETENESS_REPORT.md) supersedes the historical classifications above for this branch. Cloud deployment and historical tests remain prior evidence. Independent proof is limited to local code, automated tests, isolated database behavior, build exports and the read-only Supabase Auth settings response described in the [regression report](REGRESSION_TEST_REPORT.md).

@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
 import { TOUCH_TARGETS, TYPOGRAPHY } from '@finsight/design-system';
 import { nairaToKobo } from '@finsight/shared-types';
-import { bankingSimulator } from '../../src/lib/bankingClient.ts';
+import { bankingSimulator, isCloudBackendActive } from '../../src/lib/bankingClient.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 
 const DISCOS = ['EKEDC Prepaid', 'IKEDC Prepaid', 'AEDC Prepaid', 'IBEDC Prepaid'];
@@ -33,8 +33,10 @@ export default function ElectricityBillScreen() {
     setError('');
     setResultMsg('');
     try {
+      const [account] = await bankingSimulator.getAccounts();
+      if (!account) throw new Error('No active simulated account is available.');
       const res = await bankingSimulator.payBill({
-        accountId: 'acc_demo_ngn',
+        accountId: account.id,
         serviceType: 'electricity',
         providerName: disco,
         customerIdentifier: meter,
@@ -48,14 +50,14 @@ export default function ElectricityBillScreen() {
       setPin('');
       const msg = `${res.receiptSummaryText} Demo token: 4821-9034-1120-5582-3319.`;
       setResultMsg(msg);
-      await sdk.coordinator.announce({ text: msg, priority: 'interrupt' });
+      await sdk.coordinator.announce({ text: msg, priority: 'interrupt', containsSensitiveInfo: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Electricity payment failed');
     }
   };
 
   return (
-    <ScreenShell title="Electricity bills" subtitle="Simulated Nigerian DISCO payment (Demo PIN: 1234).">
+    <ScreenShell showAssistantBar={false} title="Electricity bills" subtitle="Simulated Nigerian DISCO payment.">
       <View style={styles.list}>
         {DISCOS.map((d) => {
           const active = disco === d;
@@ -95,7 +97,7 @@ export default function ElectricityBillScreen() {
         onChangeText={(t) => setPin(t.replace(/\D/g, '').slice(0, 4))}
         keyboardType="number-pad"
         secureTextEntry
-        placeholder="Enter 4-digit demo PIN (1234)"
+        placeholder={isCloudBackendActive() ? "Enter your 4-digit PIN" : "Enter demo PIN"}
         accessibilityLabel="4-digit transaction PIN"
         style={[styles.input, { color: palette.ink, borderColor: palette.line }]}
       />

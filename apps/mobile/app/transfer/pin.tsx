@@ -11,7 +11,7 @@ import {
 } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
 import { FinSightError, formatNaira, koboToSpokenNaira } from '@finsight/shared-types';
-import { bankingSimulator } from '../../src/lib/bankingClient.ts';
+import { bankingSimulator, isCloudBackendActive } from '../../src/lib/bankingClient.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 import { NumericKeypad } from '../../src/components/NumericKeypad.tsx';
@@ -20,6 +20,7 @@ export default function PinAuthoriseScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { sdk, palette } = useFinSight();
+  const cloud = isCloudBackendActive();
 
   const preview = useAppStore((s) => s.transferDraft.preview);
   const saveBeneficiary = useAppStore((s) => s.transferDraft.saveBeneficiary);
@@ -41,7 +42,7 @@ export default function PinAuthoriseScreen() {
   useScreenContext({
     screenId: 'transfer_pin',
     title: 'Authorise Transfer',
-    summary: 'Enter your 4-digit demo PIN (1234) or use biometrics to authorise this transfer.',
+    summary: cloud ? 'Enter your 4-digit transaction PIN.' : 'Enter your 4-digit PIN to authorise the simulated transfer.',
     availableActions: ['Enter 4-digit PIN', 'Authorise transfer', 'Cancel transfer'],
     nextStepHint: 'Use the secure on-screen keypad to enter your 4-digit PIN (never speak your PIN aloud), then tap Authorise transfer.',
     validationError: error,
@@ -50,7 +51,7 @@ export default function PinAuthoriseScreen() {
 
   if (!preview) {
     return (
-      <ScreenShell title="Authorise transfer" subtitle="No pending transfer confirmation.">
+      <ScreenShell showAssistantBar={false} title="Authorise transfer" subtitle="No pending transfer confirmation.">
         <AccessibleButton label="Back home" onPress={() => router.replace('/(tabs)')} />
       </ScreenShell>
     );
@@ -80,6 +81,7 @@ export default function PinAuthoriseScreen() {
       await sdk.coordinator.announce({
         text: `Transfer successful. ${koboToSpokenNaira(result.transaction.amountKobo)} sent to ${result.transaction.counterpartyName}. Your new balance is ${koboToSpokenNaira(result.updatedBalance.availableBalanceKobo)}.`,
         priority: 'interrupt',
+        containsSensitiveInfo: true,
       });
       pushNotification({
         category: 'outgoing',
@@ -92,12 +94,17 @@ export default function PinAuthoriseScreen() {
     } catch (err) {
       await sdk.coordinator.triggerHaptic('error');
       if (err instanceof FinSightError && err.code === 'PIN_INVALID') {
-        setError('Incorrect demo PIN. Use 1234 for the demo account. No money was debited.');
+        setError('Incorrect transaction PIN. No money was debited.');
         setPin('');
         setIsProcessing(false);
         return;
       }
-      const msg = err instanceof Error ? err.message : 'Transfer could not be completed.';
+      if (err instanceof FinSightError && err.code === 'NETWORK_TIMEOUT') {
+        setError(err.userMessage);
+        setPin('');
+        return;
+      }
+      const msg = err instanceof FinSightError ? err.userMessage : err instanceof Error ? err.message : 'Transfer could not be completed.';
       setLastFailureReason(msg);
       pushNotification({
         category: 'failed',
@@ -133,9 +140,9 @@ export default function PinAuthoriseScreen() {
   };
 
   return (
-    <ScreenShell
+    <ScreenShell showAssistantBar={false}
       title="Authorise transfer"
-      subtitle="Enter demo PIN (1234). Never speak your PIN aloud."
+      subtitle="Enter your 4-digit transaction PIN using the keypad. Keep it private."
       footer={
         <View style={styles.footerActions}>
           <AccessibleButton
@@ -144,7 +151,7 @@ export default function PinAuthoriseScreen() {
             onPress={() => executeWithProof('pin', pin)}
             rightIcon={<ArrowRight size={20} color={palette.onBrand} weight="bold" />}
           />
-          {biometricEnabled ? (
+          {biometricEnabled && !cloud ? (
             <AccessibleButton
               label="Authorise with biometrics"
               variant="secondary"

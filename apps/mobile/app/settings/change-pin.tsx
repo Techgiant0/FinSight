@@ -30,7 +30,7 @@ export default function ChangePinScreen() {
         if (!isCloudBackendActive()) {
           const ok = await bankingSimulator.verifyTransactionPin(currentPin);
           if (!ok) {
-            setError('Current demo PIN is incorrect (default is 1234).');
+            setError('Current transaction PIN is incorrect.');
             setCurrentPin('');
             return;
           }
@@ -47,6 +47,8 @@ export default function ChangePinScreen() {
     if (step === 'new') {
       try {
         await bankingSimulator.setupTransactionPin(newPin, currentPin);
+        setCurrentPin('');
+        setNewPin('');
         setStep('done');
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Could not update transaction PIN.');
@@ -57,14 +59,14 @@ export default function ChangePinScreen() {
   };
 
   return (
-    <ScreenShell
+    <ScreenShell showAssistantBar={false}
       title={step === 'current' ? 'Verify current PIN' : step === 'new' ? 'Enter new PIN' : 'PIN updated'}
       subtitle={
         step === 'current'
-          ? 'Enter your current 4-digit demo PIN (default: 1234).'
+          ? 'Enter your current 4-digit transaction PIN.'
           : step === 'new'
             ? 'Choose 4 new digits for simulated transfer authorisation.'
-            : 'Your demo transaction PIN has been updated.'
+            : 'Your transaction PIN has been updated.'
       }
     >
       {step === 'done' ? (

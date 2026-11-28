@@ -95,6 +95,16 @@ export interface AssistantTurnResult {
   transactions?: Transaction[];
 }
 
+function nigerianTransactionDateRange(timeframe: 'today' | 'yesterday' | 'week' | 'all' | undefined) {
+  if (!timeframe || timeframe === 'all') return {};
+  const dayMs = 86_400_000;
+  const lagosOffsetMs = 3_600_000;
+  const midnight = Math.floor((Date.now() + lagosOffsetMs) / dayMs) * dayMs - lagosOffsetMs;
+  const daysAgo = timeframe === 'week' ? 7 : timeframe === 'yesterday' ? 1 : 0;
+  const end = timeframe === 'today' ? midnight + dayMs : midnight;
+  return { fromIso: new Date(midnight - daysAgo * dayMs).toISOString(), toIso: new Date(end - 1).toISOString() };
+}
+
 const FINANCIAL_TERMS: Record<string, string> = {
   'available balance':
     'Available balance is the money you can spend or send right now. Ledger balance includes pending amounts that have not yet cleared.',
@@ -125,10 +135,11 @@ export class FinSightSDK {
     nextStepHint: 'You can ask for your balance, say "Send money", or open recent transactions.',
   };
   private listeners = new Set<(event: FinSightSDKEvent) => void>();
-  private recentTurns: Array<{ role: 'user' | 'assistant'; text: string }> = [];
   private draft: PendingTransferDraft | null = null;
   private lastCompletedTransfer: TransferResult | null = null;
   private lastReply = '';
+  private lastReplyIsSensitive = false;
+  private listeningGeneration = 0;
 
   private constructor(config: FinSightSDKConfig) {
     if (!config.bankingAdapter) {
@@ -207,6 +218,7 @@ export class FinSightSDK {
     await this.coordinator.triggerHaptic('completed');
     const msg = `Your simulated transfer of ${koboToSpokenNaira(result.transaction.amountKobo)} to ${result.transaction.counterpartyName} was successful. Would you like to hear your remaining balance or review your receipt?`;
     this.lastReply = msg;
+    this.lastReplyIsSensitive = false;
     await this.coordinator.announce({ text: msg, priority: 'interrupt' });
   }
 
@@ -231,6 +243,7 @@ export class FinSightSDK {
     onPartial?: (text: string) => void,
     onResult?: (res: AssistantTurnResult) => void,
   ): Promise<void> {
+    const generation = ++this.listeningGeneration;
     if (!this.stt || !(await this.stt.isAvailable())) {
       throw new FinSightError({
         code: 'SPEECH_RECOGNITION_FAILED',
@@ -240,7 +253,9 @@ export class FinSightSDK {
       });
     }
     await this.stopSpeaking();
+    if (generation !== this.listeningGeneration) return;
     const granted = await this.stt.requestPermission();
+    if (generation !== this.listeningGeneration) return;
     if (!granted) {
       this.voiceStateMachine.transition('error');
       throw new FinSightError({
@@ -251,15 +266,20 @@ export class FinSightSDK {
     }
 
     await this.coordinator.triggerHaptic('listening_start');
+    if (generation !== this.listeningGeneration) return;
     this.voiceStateMachine.transition('listening');
 
     await this.stt.startListening(this.preferences.preferredLanguage, {
       onPartialResult: onPartial,
       onFinalResult: async (transcript) => {
+        if (generation !== this.listeningGeneration) return;
+        await this.stt?.abort();
+        if (generation !== this.listeningGeneration) return;
         const result = await this.processUserUtterance(transcript);
-        onResult?.(result);
+        if (generation === this.listeningGeneration) onResult?.(result);
       },
       onError: (msg, code) => {
+        if (generation !== this.listeningGeneration) return;
         this.voiceStateMachine.transition('error');
         const err = new FinSightError({
           code: code === 'PERMISSION_DENIED' ? 'SPEECH_PERMISSION_DENIED' : 'SPEECH_RECOGNITION_FAILED',
@@ -275,9 +295,15 @@ export class FinSightSDK {
     await this.stt?.stopListening();
   }
 
-  public async cancelCurrentInteraction(): Promise<void> {
+  public async suspendVoiceInteraction(): Promise<void> {
+    this.listeningGeneration++;
     await this.stt?.abort();
-    await this.coordinator.stopAllSpeech();
+    await this.stopSpeaking();
+    if (this.voiceStateMachine.getState() === 'listening') this.voiceStateMachine.transition('idle');
+  }
+
+  public async cancelCurrentInteraction(): Promise<void> {
+    await this.suspendVoiceInteraction();
     if (this.draft?.preview && this.banking.invalidateConfirmation) {
       await this.banking.invalidateConfirmation(this.draft.preview.confirmationSessionId);
     }
@@ -358,14 +384,7 @@ export class FinSightSDK {
           currentScreenTitle: this.screenContext.title,
           availableScreenActions: this.screenContext.availableActions,
           supportedCapabilities: this.getSupportedCapabilities(),
-          recentTurns: this.recentTurns.slice(-4),
-          pendingDraft: this.draft?.beneficiary
-            ? {
-                recipientName: this.draft.beneficiary.name,
-                bankName: this.draft.beneficiary.bankName,
-                amountNaira: this.draft.amountKobo ? formatNaira(this.draft.amountKobo) : undefined,
-              }
-            : undefined,
+          recentTurns: [],
         });
         return await this.handleValidatedLLMTools(llmRes, trimmed, startMs, options?.speakReply ?? true);
       }
@@ -456,6 +475,7 @@ export class FinSightSDK {
         return await this.finishTurn({
           utterance,
           replyText: text,
+          containsSensitiveInfo: this.lastReplyIsSensitive,
           nextState: 'completed',
           isFallback: false,
           providerLabel: 'Deterministic Core',
@@ -584,7 +604,7 @@ export class FinSightSDK {
           providerLabel: 'Deterministic Core',
           startMs,
           speakReply,
-          containsSensitiveInfo: false,
+          containsSensitiveInfo: true,
         });
       }
       case 'hear_receipt': {
@@ -592,6 +612,7 @@ export class FinSightSDK {
           return await this.finishTurn({
             utterance,
             replyText: this.lastCompletedTransfer.receiptSummaryText,
+          containsSensitiveInfo: true,
             nextState: 'completed',
             isFallback: false,
             providerLabel: 'Deterministic Core',
@@ -606,6 +627,7 @@ export class FinSightSDK {
         return await this.finishTurn({
           utterance,
           replyText: msg,
+          containsSensitiveInfo: true,
           nextState: 'completed',
           isFallback: false,
           providerLabel: 'Deterministic Core',
@@ -618,6 +640,8 @@ export class FinSightSDK {
         const txs = await this.banking.getTransactions({
           direction: intent.direction ?? 'all',
           limit: intent.limit ?? 5,
+          searchQuery: intent.query,
+          ...nigerianTransactionDateRange(intent.timeframe),
         });
         if (txs.length === 0) {
           return await this.finishTurn({
@@ -637,6 +661,7 @@ export class FinSightSDK {
         return await this.finishTurn({
           utterance,
           replyText: `Here are your matching transactions: ${summaryLines.join('. ')}.`,
+          containsSensitiveInfo: true,
           nextState: 'completed',
           isFallback: false,
           providerLabel: 'Deterministic Core',
@@ -663,6 +688,7 @@ export class FinSightSDK {
         return await this.finishTurn({
           utterance,
           replyText: reply,
+          containsSensitiveInfo: true,
           nextState: 'completed',
           isFallback: false,
           providerLabel: 'Deterministic Core',
@@ -682,6 +708,7 @@ export class FinSightSDK {
           utterance,
           replyText: `You have saved ${koboToSpokenNaira(totalSaved)} across ${goals.length} goals. ${goalSummary}.`,
           nextState: 'completed',
+          containsSensitiveInfo: true,
           isFallback: false,
           providerLabel: 'Deterministic Core',
           startMs,
@@ -704,6 +731,7 @@ export class FinSightSDK {
         return await this.finishTurn({
           utterance,
           replyText: msg,
+          containsSensitiveInfo: true,
           nextState: 'completed',
           isFallback: false,
           providerLabel: 'Deterministic Core',
@@ -729,6 +757,7 @@ export class FinSightSDK {
         return await this.finishTurn({
           utterance,
           replyText: reply,
+          containsSensitiveInfo: true,
           nextState: 'completed',
           isFallback: false,
           providerLabel: 'Deterministic Core',
@@ -1068,13 +1097,17 @@ export class FinSightSDK {
         );
       }
       if (tool.name === 'prepareTransfer') {
-        const amountNaira = Number(tool.args.amountNaira);
+        const rawAmount = tool.args.amountNaira;
+        const amount = typeof rawAmount === 'number' || typeof rawAmount === 'string' ? String(rawAmount) : '';
+        const amountKobo = /^\d+(?:\.\d{1,2})?$/.test(amount)
+          ? parseSpokenNairaAmount(amount).amountKobo
+          : undefined;
         const recipientQuery = typeof tool.args.recipientName === 'string' ? tool.args.recipientName : undefined;
-        if (Number.isFinite(amountNaira) && amountNaira > 0 && recipientQuery) {
+        if (amountKobo && recipientQuery) {
           return await this.handleDeterministicIntent(
             {
               type: 'initiate_transfer',
-              amountKobo: Math.round(amountNaira * 100),
+              amountKobo,
               recipientQuery,
             },
             utterance,
@@ -1113,14 +1146,7 @@ export class FinSightSDK {
     transactions?: Transaction[];
   }): Promise<AssistantTurnResult> {
     this.lastReply = params.replyText;
-    if (params.utterance) {
-      this.recentTurns.push({ role: 'user', text: params.utterance });
-    }
-    this.recentTurns.push({ role: 'assistant', text: params.replyText });
-    if (this.recentTurns.length > 8) {
-      this.recentTurns = this.recentTurns.slice(-8);
-    }
-
+    this.lastReplyIsSensitive = params.containsSensitiveInfo ?? false;
     const latencyMs = Date.now() - params.startMs;
     this.voiceStateMachine.transition(params.nextState);
     this.emit({

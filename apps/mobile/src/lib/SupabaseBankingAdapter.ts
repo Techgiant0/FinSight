@@ -21,7 +21,6 @@ import type {
   TransferRequest,
   TransferResult,
 } from '@finsight/banking-contracts';
-import { computeConfirmationSnapshotHash } from '@finsight/banking-contracts';
 import { SIMULATED_DIRECTORY } from '@finsight/banking-simulator';
 import {
   FinSightError,
@@ -199,6 +198,8 @@ export class SupabaseBankingAdapter implements BankingAdapter {
     if (filters?.accountId) query = query.eq('account_id', filters.accountId);
     if (filters?.direction && filters.direction !== 'all') query = query.eq('direction', filters.direction);
     if (filters?.category) query = query.eq('category', filters.category);
+    if (filters?.fromIso) query = query.gte('created_at', filters.fromIso);
+    if (filters?.toIso) query = query.lte('created_at', filters.toIso);
     if (filters?.limit && filters.limit > 0) query = query.limit(filters.limit);
 
     const { data, error } = await query;
@@ -370,17 +371,6 @@ export class SupabaseBankingAdapter implements BankingAdapter {
     }
 
     const narration = (request.narration ?? 'Transfer').trim() || 'Transfer';
-    const snapshotHash = computeConfirmationSnapshotHash({
-      senderAccountId: request.senderAccountId,
-      recipientName,
-      recipientAccountNumber: resolved.accountNumber,
-      recipientBankCode: resolved.bankCode,
-      amountKobo,
-      feeKobo,
-      totalDebitKobo,
-      narration,
-    });
-
     const { data, error } = await this.client.rpc('prepare_confirmed_transfer', {
       p_account_id: request.senderAccountId,
       p_recipient_name: recipientName,
@@ -388,15 +378,15 @@ export class SupabaseBankingAdapter implements BankingAdapter {
       p_recipient_bank_code: resolved.bankCode,
       p_amount_kobo: amountKobo,
       p_fee_kobo: feeKobo,
-      p_snapshot_hash: snapshotHash,
+      p_snapshot_hash: null,
       p_narration: narration,
     });
 
-    if (error || !data?.confirmation_session_id) {
+    if (error || !data?.confirmation_session_id || typeof data.snapshot_hash !== 'string' || !data.payload) {
       throw new FinSightError({
         code: 'INVALID_INPUT',
         message: error?.message ?? 'Could not prepare cloud confirmation session',
-        userMessage: error?.message ?? 'Transfer could not be prepared.',
+        userMessage: error?.message ?? 'Cloud transfer review is currently unavailable.',
       });
     }
 
@@ -420,17 +410,17 @@ export class SupabaseBankingAdapter implements BankingAdapter {
 
     return {
       confirmationSessionId: String(data.confirmation_session_id),
-      snapshotHash,
+      snapshotHash: data.snapshot_hash,
       expiresAtIso: String(data.expires_at),
       senderAccountId: request.senderAccountId,
-      recipientName,
-      recipientAccountNumber: resolved.accountNumber,
-      recipientBankCode: resolved.bankCode,
-      recipientBankName: resolved.bankName,
-      amountKobo,
-      feeKobo,
-      totalDebitKobo,
-      narration,
+      recipientName: String(data.payload.recipient_name),
+      recipientAccountNumber: String(data.payload.recipient_account_number),
+      recipientBankCode: String(data.payload.recipient_bank_code),
+      recipientBankName: String(data.payload.recipient_bank_name),
+      amountKobo: parseBigIntKobo(data.payload.amount_kobo),
+      feeKobo: parseBigIntKobo(data.payload.fee_kobo),
+      totalDebitKobo: parseBigIntKobo(data.payload.total_debit_kobo),
+      narration: String(data.payload.narration),
       warnings,
       state: 'awaiting_confirmation',
     };
@@ -452,63 +442,62 @@ export class SupabaseBankingAdapter implements BankingAdapter {
       });
     }
 
-    const resp = await fetch(getEdgeFunctionUrl('transfer-execute'), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${session.access_token}`,
-        apikey: supabaseAnonKey,
-      },
-      body: JSON.stringify({
-        action: 'transfer',
-        confirmationSessionId: request.confirmationSessionId,
-        snapshotHash: request.snapshotHash,
-        idempotencyKey: request.idempotencyKey,
-        correlationId: request.correlationId,
-        saveBeneficiary: Boolean(request.saveBeneficiary),
-        pin: request.authorization.pin,
-      }),
-    });
+    try {
+      const resp = await fetch(getEdgeFunctionUrl('transfer-execute'), {
+        signal: AbortSignal.timeout(15_000),
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+          apikey: supabaseAnonKey,
+        },
+        body: JSON.stringify({
+          action: 'transfer',
+          confirmationSessionId: request.confirmationSessionId,
+          snapshotHash: request.snapshotHash,
+          idempotencyKey: request.idempotencyKey,
+          correlationId: request.correlationId,
+          saveBeneficiary: Boolean(request.saveBeneficiary),
+          pin: request.authorization.pin,
+        }),
+      });
 
-    const payload = (await resp.json()) as Record<string, unknown>;
-    if (!resp.ok) {
-      const code = (payload.code as FinSightError['code']) ?? 'INVALID_INPUT';
+      const payload = (await resp.json()) as Record<string, unknown>;
+      if (!resp.ok) {
+        if (resp.status >= 500) throw new Error('Cloud transfer result could not be confirmed');
+        const code = (payload.code as FinSightError['code']) ?? 'INVALID_INPUT';
+        throw new FinSightError({
+          code,
+          message: String(payload.message ?? 'Cloud transfer rejected'),
+          userMessage: String(payload.message ?? 'Transfer could not be completed.'),
+        });
+      }
+
+      const txId = String(payload.transaction_id);
+      const tx = await this.getTransactionStatus(txId);
+      if (!tx) {
+        throw new FinSightError({
+          code: 'NETWORK_TIMEOUT',
+          message: 'Cloud transfer returned without readable transaction details',
+        });
+      }
+      const updatedBalance = await this.getBalance(tx.accountId);
+
+      const receiptSummaryText = `FinSight Cloud Demo Receipt: Sent ${formatNaira(tx.amountKobo)} (${koboToSpokenNaira(tx.amountKobo)}) to ${tx.counterpartyName}. Fee ${formatNaira(tx.feeKobo)}. Reference ${tx.reference}.`;
+      return {
+        transaction: tx,
+        updatedBalance,
+        receiptSummaryText,
+        wasIdempotentReplay: Boolean(payload.was_idempotent_replay),
+      };
+    } catch (error) {
+      if (error instanceof FinSightError && error.code !== 'NETWORK_TIMEOUT') throw error;
       throw new FinSightError({
-        code,
-        message: String(payload.message ?? 'Cloud transfer rejected'),
-        userMessage: String(payload.message ?? 'Transfer could not be completed.'),
+        code: 'NETWORK_TIMEOUT',
+        message: 'Cloud transfer outcome could not be confirmed',
+        userMessage: 'The transfer outcome is unknown. Check recent activity or retry this same confirmation. Do not start another transfer yet.',
       });
     }
-
-    const txId = String(payload.transaction_id);
-    const tx = await this.getTransactionStatus(txId);
-    const accounts = await this.getAccounts();
-    const accountId = tx?.accountId ?? accounts[0]?.id ?? '';
-    const updatedBalance = await this.getBalance(accountId);
-
-    const safeTx: Transaction = tx ?? {
-      id: txId,
-      accountId,
-      reference: String(payload.reference ?? txId),
-      direction: 'debit',
-      kind: 'transfer_out',
-      state: 'successful',
-      amountKobo: 0,
-      feeKobo: TRANSFER_FEE_KOBO,
-      totalDebitKobo: TRANSFER_FEE_KOBO,
-      counterpartyName: 'Recipient',
-      narration: 'Transfer',
-      category: 'Transfers',
-      createdAtIso: new Date().toISOString(),
-    };
-
-    const receiptSummaryText = `FinSight Cloud Demo Receipt: Sent ${formatNaira(safeTx.amountKobo)} (${koboToSpokenNaira(safeTx.amountKobo)}) to ${safeTx.counterpartyName}. Fee ${formatNaira(safeTx.feeKobo)}. Reference ${safeTx.reference}.`;
-    return {
-      transaction: safeTx,
-      updatedBalance,
-      receiptSummaryText,
-      wasIdempotentReplay: Boolean(payload.was_idempotent_replay),
-    };
   }
 
   public async setupTransactionPin(pin: string, currentPin?: string): Promise<void> {
@@ -571,7 +560,7 @@ export class SupabaseBankingAdapter implements BankingAdapter {
     }
     const tx = await this.getTransactionStatus(String(payload.transaction_id));
     const updatedBalance = await this.getBalance(request.accountId);
-    const safeTx: Transaction = tx ?? {
+    const billTransaction: Transaction = tx ?? {
       id: String(payload.transaction_id),
       accountId: request.accountId,
       reference: String(payload.reference ?? ''),
@@ -587,9 +576,9 @@ export class SupabaseBankingAdapter implements BankingAdapter {
       createdAtIso: new Date().toISOString(),
     };
     return {
-      transaction: safeTx,
+      transaction: billTransaction,
       updatedBalance,
-      receiptSummaryText: `FinSight Bill Receipt: ${formatNaira(request.amountKobo)} for ${request.providerName} (${request.customerIdentifier}). Reference ${safeTx.reference}.`,
+      receiptSummaryText: `FinSight Bill Receipt: ${formatNaira(request.amountKobo)} for ${request.providerName} (${request.customerIdentifier}). Reference ${billTransaction.reference}.`,
       wasIdempotentReplay: Boolean(payload.was_idempotent_replay),
     };
   }
