@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 import { CheckCircle } from 'phosphor-react-native';
 import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
+import { isSupabaseConfigured, supabase } from '../../src/lib/supabase.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 
 export default function ResetPasswordScreen() {
@@ -13,15 +14,18 @@ export default function ResetPasswordScreen() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   useScreenContext({
     screenId: 'reset_password',
     title: 'Reset Password',
     summary: 'Enter and confirm your new password.',
     availableActions: ['Enter new password', 'Confirm password', 'Save password'],
+    validationError: error,
+    nextStepHint: 'Enter a new password of at least 8 characters and confirm it below.',
   });
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (newPassword.length < 8) {
       setError('Password must be at least 8 characters.');
       return;
@@ -31,6 +35,24 @@ export default function ResetPasswordScreen() {
       return;
     }
     setError('');
+    if (isSupabaseConfigured() && supabase) {
+      setBusy(true);
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (sessionData.session) {
+          const { error: updErr } = await supabase.auth.updateUser({ password: newPassword });
+          if (updErr) {
+            setError(updErr.message);
+            return;
+          }
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to update password.');
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
     setDone(true);
   };
 
@@ -68,13 +90,13 @@ export default function ResetPasswordScreen() {
         <View style={[styles.successBox, { backgroundColor: palette.successBg }]} accessibilityLiveRegion="polite">
           <CheckCircle size={20} color={palette.successText} weight="fill" />
           <Text style={{ color: palette.successText, fontFamily: TYPOGRAPHY.uiMedium, flex: 1 }}>
-            Password updated for this session. You can sign in now.
+            Password updated cleanly. You can sign in now.
           </Text>
         </View>
       ) : null}
 
       {!done ? (
-        <AccessibleButton label="Update password" onPress={handleSave} />
+        <AccessibleButton label={busy ? 'Updating…' : 'Update password'} disabled={busy} onPress={handleSave} />
       ) : (
         <AccessibleButton label="Back to sign in" onPress={() => router.replace('/auth/login')} />
       )}

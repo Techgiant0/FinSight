@@ -295,10 +295,16 @@ export class EdgeFunctionLLMProvider implements LLMProvider {
   public readonly id = 'supabase-gemini-edge';
   private endpointUrl: string;
   private getAccessToken: () => Promise<string | null>;
+  private apiKey?: string;
 
-  constructor(params: { endpointUrl: string; getAccessToken: () => Promise<string | null> }) {
+  constructor(params: {
+    endpointUrl: string;
+    getAccessToken: () => Promise<string | null>;
+    apiKey?: string;
+  }) {
     this.endpointUrl = params.endpointUrl;
     this.getAccessToken = params.getAccessToken;
+    this.apiKey = params.apiKey;
   }
 
   public async isAvailable(): Promise<boolean> {
@@ -328,6 +334,7 @@ export class EdgeFunctionLLMProvider implements LLMProvider {
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
+          ...(this.apiKey ? { apikey: this.apiKey } : {}),
         },
         signal: controller.signal,
         body: JSON.stringify({

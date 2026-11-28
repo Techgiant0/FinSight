@@ -3,6 +3,7 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
+import { isSupabaseConfigured, supabase } from '../../src/lib/supabase.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 
 export default function ForgotPasswordScreen() {
@@ -10,13 +11,44 @@ export default function ForgotPasswordScreen() {
   const { palette } = useFinSight();
   const [email, setEmail] = useState('');
   const [sent, setSent] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const cloudConfigured = isSupabaseConfigured();
 
   useScreenContext({
     screenId: 'forgot_password',
     title: 'Password Recovery',
     summary: 'Request an accessible password reset link without visual puzzles.',
     availableActions: ['Send reset link', 'Back to sign in'],
+    validationError: error,
+    nextStepHint: 'Enter your registered email address and tap Send reset link.',
   });
+
+  const handleSendReset = async () => {
+    setError('');
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail.includes('@')) {
+      setError('Enter a valid email address first.');
+      return;
+    }
+    if (!cloudConfigured || !supabase) {
+      setSent(true);
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(cleanEmail);
+      if (resetErr) {
+        setError(resetErr.message);
+        return;
+      }
+      setSent(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to request password reset.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <ScreenShell title="Recover password" subtitle="Enter your email address to receive an accessible reset link.">
@@ -34,15 +66,23 @@ export default function ForgotPasswordScreen() {
         />
       </View>
 
+      {error ? (
+        <Text accessibilityLiveRegion="assertive" style={{ color: palette.errorText, fontFamily: TYPOGRAPHY.uiMedium }}>
+          {error}
+        </Text>
+      ) : null}
+
       {sent ? (
         <View style={[styles.box, { backgroundColor: palette.successBg }]} accessibilityLiveRegion="polite">
           <Text style={{ color: palette.successText, fontFamily: TYPOGRAPHY.uiMedium }}>
-            Simulated reset instructions sent to {email || 'your email'}.
+            {cloudConfigured
+              ? `Password reset email sent to ${email}. Follow the link in your inbox or open reset below.`
+              : `Simulated reset instructions sent to ${email || 'your email'}.`}
           </Text>
         </View>
       ) : null}
 
-      <AccessibleButton label="Send reset link" onPress={() => setSent(true)} />
+      <AccessibleButton label={busy ? 'Sending…' : 'Send reset link'} disabled={busy} onPress={handleSendReset} />
       {sent ? (
         <AccessibleButton label="Open password reset" variant="accent" onPress={() => router.push('/auth/reset-password')} />
       ) : null}
@@ -56,4 +96,3 @@ const styles = StyleSheet.create({
   input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 14, minHeight: 52, fontSize: 16 },
   box: { padding: 14, borderRadius: 10 },
 });
-

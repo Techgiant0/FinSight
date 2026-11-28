@@ -7,7 +7,8 @@ import type {
   TransferResult,
 } from '@finsight/banking-contracts';
 import { NIGERIAN_BANKS, type DemoPreset } from '@finsight/banking-simulator';
-import { bankingSimulator } from '../lib/bankingClient.ts';
+import { bankingSimulator, setCloudBackendActive } from '../lib/bankingClient.ts';
+import { supabase } from '../lib/supabase.ts';
 
 export interface AppNotification {
   id: string;
@@ -44,12 +45,12 @@ interface AppState {
   notifications: AppNotification[];
 
   enterDemoAccount: (preset?: DemoPreset) => void;
-  signInUser: (fullName: string, email: string) => void;
+  signInUser: (fullName: string, email: string, cloudSession?: boolean) => void;
   signOutUser: () => void;
   setPinConfigured: (configured: boolean) => void;
   setBiometricEnabled: (enabled: boolean) => void;
   setSimulateNextFailure: (fail: boolean) => void;
-  resetDemoData: (preset?: DemoPreset) => void;
+  resetDemoData: (preset?: DemoPreset) => Promise<void>;
 
   setSelectedTransaction: (tx: Transaction | null) => void;
   setSelectedBank: (bank: BankInfo) => void;
@@ -120,7 +121,8 @@ export const useAppStore = create<AppState>((set) => ({
   notifications: INITIAL_NOTIFICATIONS,
 
   enterDemoAccount: (preset = 'demo') => {
-    bankingSimulator.reset(preset);
+    setCloudBackendActive(false);
+    void bankingSimulator.reset(preset);
     set({
       isAuthenticated: true,
       isDemoSession: true,
@@ -132,35 +134,40 @@ export const useAppStore = create<AppState>((set) => ({
       transferDraft: emptyDraft(),
     });
   },
-  signInUser: (fullName, email) =>
+  signInUser: (fullName, email, cloudSession = false) => {
+    setCloudBackendActive(cloudSession);
     set({
       isAuthenticated: true,
-      isDemoSession: true,
+      isDemoSession: !cloudSession,
       userFullName: fullName || 'Simon Samuel',
       userEmail: email || 'simon@finsight.demo',
-    }),
-  signOutUser: () =>
+    });
+  },
+  signOutUser: () => {
+    setCloudBackendActive(false);
+    void supabase?.auth.signOut();
     set({
       isAuthenticated: false,
+      isDemoSession: true,
       transferDraft: emptyDraft(),
-    }),
+    });
+  },
   setPinConfigured: (pinConfigured) => set({ pinConfigured }),
   setBiometricEnabled: (biometricEnabled) => set({ biometricEnabled }),
   setSimulateNextFailure: (fail) => {
     bankingSimulator.setSimulateNextFailure(fail);
     set({ simulateNextFailure: fail });
   },
-  resetDemoData: (preset) =>
-    set((s) => {
-      const target = preset ?? s.demoPreset;
-      bankingSimulator.reset(target);
-      return {
-        demoPreset: target,
-        simulateNextFailure: false,
-        transferDraft: emptyDraft(),
-        notifications: INITIAL_NOTIFICATIONS,
-      };
-    }),
+  resetDemoData: async (preset) => {
+    const target = preset ?? 'demo';
+    await bankingSimulator.reset(target);
+    set({
+      demoPreset: target,
+      simulateNextFailure: false,
+      transferDraft: emptyDraft(),
+      notifications: INITIAL_NOTIFICATIONS,
+    });
+  },
 
   setSelectedTransaction: (selectedTransaction) => set({ selectedTransaction }),
   setSelectedBank: (selectedBank) =>

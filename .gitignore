@@ -20,7 +20,11 @@ ios/
 .env
 .env.local
 .env.*.local
+apps/mobile/.env
+apps/mobile/.env.*
+!apps/mobile/.env.example
 supabase/.env
+supabase/.temp/
 
 # Logs & Temp
 npm-debug.*

@@ -71,13 +71,17 @@ export default function SecuritySettingsScreen() {
         label="Run double-entry ledger reconciliation"
         variant="secondary"
         leftIcon={<ShieldCheck size={18} color={palette.ink} />}
-        onPress={() => {
-          const rep = bankingSimulator.reconcile();
-          setReconcileMsg(
-            rep.isAccountBalanced && rep.isSystemDoubleEntryBalanced
-              ? `Balanced! Ledger verified (${rep.recordedLedgerBalanceKobo} kobo).`
-              : 'Reconciliation discrepancy detected!',
-          );
+        onPress={async () => {
+          try {
+            const rep = await bankingSimulator.reconcileActiveAccount();
+            setReconcileMsg(
+              rep.isBalanced
+                ? `Balanced (${rep.mode})! Ledger verified (${rep.recordedLedgerKobo} kobo).`
+                : 'Reconciliation discrepancy detected!',
+            );
+          } catch (err) {
+            setReconcileMsg(err instanceof Error ? err.message : 'Unable to reconcile right now.');
+          }
         }}
       />
 

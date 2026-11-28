@@ -34,3 +34,20 @@
 - Commands for unsupported bank features (`capabilities[cap] === false`, e.g., `NairaTrust`'s disabled `budgeting` or `statements`) politely inform the user rather than crashing or navigating to empty views.
 - Sensitive strings (PINs, OTPs, passwords) detected in LLM prompts or assistant text are redacted and blocked before any cloud request leaves the device.
 - Language models never hold `executeTransfer` tool definitions; only deterministic `BankingAdapter.prepareTransfer` draft preparation can be proposed.
+
+## 5. Nigerian Pronunciation Dictionary & Speech Provider Evaluation
+
+### Pronunciation Dictionary (`packages/voice-engine/src/pronunciation.ts`)
+`formatSpeechForNigerianLocale(text, language)` preprocesses outgoing announcements inside `AnnouncementCoordinator`:
+- Normalizes `₦128,450.00` -> `128,450 naira` and `₦2,500.50` -> `2,500 naira and 50 kobo` (eliminating `"point zero zero"` TTS noise).
+- Expands Nigerian institutions and utilities (`GTBank` -> `G T Bank`, `OPay` -> `O-Pay`, `UBA` -> `U B A`, `NIBSS` -> `Nibs`, `NUBAN` -> `new-bahn`, `NIP` -> `N I P instant payment`, `EKEDC` -> `Eko Electricity`, `IKEDC` -> `Ikeja Electricity`, `AEDC` -> `Abuja Electricity`, `IBEDC` -> `Ibadan Electricity`).
+- Smooths Pidgin terms (`abeg` -> `ah-beg`, `wetin` -> `weh-tin`, `dey` -> `day`, `una` -> `oo-na`) when speaking via standard Android/iOS TTS voices.
+
+### Nigerian-Accented Speech Provider Evaluation
+| Provider | Nigerian Accent & Pidgin Handling | Latency & Cost | Role in FinSight |
+|---|---|---|---|
+| **Android `SpeechRecognizer` (`en-NG`) via `expo-speech-recognition`** | Good accuracy for accented Nigerian English when online/downloaded; limited native Pidgin lexicon (compensated by FinSight's deterministic NLU). | `0` additional API cost; low latency inside Android Dev Build / APK. | **Primary on-device STT** in Android native build. |
+| **Expo Speech (`expo-speech` -> Android Google TTS `en-NG` / `en-GB`)** | Reliable zero-cost offline synthesis; lacks authentic Nigerian intonation on Pidgin/local bank names without preprocessing. | Instant (`<100ms`), free on-device. | **Primary TTS** paired with `formatSpeechForNigerianLocale`. |
+| **Gemini Multimodal Audio (`stt-transcribe` Edge Function)** | Strongest comprehension of accented Nigerian English, code-switching, and Pidgin phrasing (`"Abeg send five K"`). | Requires internet + Gemini quota; `~600–1200ms`. | **Cloud fallback STT** when native mic engine fails or in Expo Go. |
+| **Dedicated African Voice APIs (e.g., YarnGPT / Spitch / ElevenLabs custom)** | Authentic Nigerian Igbo/Yoruba/Hausa/Pidgin prosody (`YarnGPT` / `Spitch`), commercial quality for production TTS/STT. | Paid SaaS metering per character/minute (avoided in free prototype stage). | **Production Commercial Upgrade** (adapter-swappable via `TTSProvider`/`STTProvider` interfaces). |
+

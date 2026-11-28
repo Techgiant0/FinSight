@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { Fingerprint } from 'phosphor-react-native';
 import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
+import { isSupabaseConfigured, supabase } from '../../src/lib/supabase.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 
@@ -24,6 +25,7 @@ export default function LoginScreen() {
   const enterDemoAccount = useAppStore((s) => s.enterDemoAccount);
   const signInUser = useAppStore((s) => s.signInUser);
   const [bioMsg, setBioMsg] = useState('');
+  const [signingIn, setSigningIn] = useState(false);
 
   const {
     control,
@@ -108,9 +110,33 @@ export default function LoginScreen() {
       {bioMsg ? <Text accessibilityLiveRegion="polite" style={{ color: palette.errorText }}>{bioMsg}</Text> : null}
 
       <AccessibleButton
-        label="Sign in"
-        onPress={handleSubmit((d) => {
-          signInUser('Simon Samuel', d.email);
+        label={signingIn ? 'Signing in…' : 'Sign in'}
+        disabled={signingIn}
+        onPress={handleSubmit(async (d) => {
+          setBioMsg('');
+          if (isSupabaseConfigured() && supabase) {
+            setSigningIn(true);
+            try {
+              const { data, error } = await supabase.auth.signInWithPassword({
+                email: d.email.trim().toLowerCase(),
+                password: d.password,
+              });
+              if (error || !data.user) {
+                setBioMsg(error?.message ?? 'Invalid email or password.');
+                return;
+              }
+              const name = String(data.user.user_metadata?.full_name ?? data.user.email?.split('@')[0] ?? 'FinSight User');
+              signInUser(name, data.user.email ?? d.email, true);
+              router.replace('/(tabs)');
+              return;
+            } catch (err) {
+              setBioMsg(err instanceof Error ? err.message : 'Unable to reach Supabase authentication.');
+              return;
+            } finally {
+              setSigningIn(false);
+            }
+          }
+          signInUser('Simon Samuel', d.email, false);
           router.replace('/(tabs)');
         })}
       />

@@ -19,9 +19,12 @@ import {
   bankingSimulator,
   hapticsProvider,
   llmProvider,
+  setCloudBackendActive,
   sttProvider,
   ttsProvider,
 } from '../src/lib/bankingClient.ts';
+import { supabase } from '../src/lib/supabase.ts';
+import { useAppStore } from '../src/store/useAppStore.ts';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -61,6 +64,38 @@ export default function RootLayout() {
     }
   }, [fontsLoaded]);
 
+  useEffect(() => {
+    if (!supabase) return;
+    supabase.auth.getSession().then(({ data }) => {
+      const user = data.session?.user;
+      if (user) {
+        useAppStore
+          .getState()
+          .signInUser(
+            String(user.user_metadata?.full_name ?? user.email?.split('@')[0] ?? 'FinSight User'),
+            user.email ?? '',
+            true,
+          );
+      }
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        router.push('/auth/reset-password');
+      } else if (session?.user) {
+        useAppStore
+          .getState()
+          .signInUser(
+            String(session.user.user_metadata?.full_name ?? session.user.email?.split('@')[0] ?? 'FinSight User'),
+            session.user.email ?? '',
+            true,
+          );
+      } else if (event === 'SIGNED_OUT') {
+        setCloudBackendActive(false);
+      }
+    });
+    return () => sub.subscription.unsubscribe();
+  }, [router]);
+
   const sdkConfig = useMemo(
     () => ({
       bankingAdapter: bankingSimulator,
@@ -83,6 +118,8 @@ export default function RootLayout() {
             savings: '/services/savings',
             airtime: '/services/airtime',
             bills: '/services/electricity',
+            beneficiaries: '/services/beneficiaries',
+            receive: '/receive',
             notifications: '/notifications',
             help: '/settings/help',
           };

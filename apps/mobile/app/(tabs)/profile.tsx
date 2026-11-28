@@ -105,7 +105,7 @@ export default function ProfileScreen() {
             variant="secondary"
             leftIcon={<ArrowCounterClockwise size={18} color={palette.ink} />}
             onPress={async () => {
-              resetDemoData('demo');
+              await resetDemoData('demo');
               await queryClient.invalidateQueries();
             }}
           />
@@ -113,7 +113,7 @@ export default function ProfileScreen() {
             label="Load acceptance test fixture (₦75,500.00)"
             variant="secondary"
             onPress={async () => {
-              resetDemoData('acceptance');
+              await resetDemoData('acceptance');
               await queryClient.invalidateQueries();
             }}
           />

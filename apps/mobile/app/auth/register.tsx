@@ -6,6 +6,7 @@ import { AccessibleOnboardingEngine } from '@finsight/accessibility-core';
 import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
 import { bankingSimulator, sttProvider } from '../../src/lib/bankingClient.ts';
+import { isSupabaseConfigured, supabase } from '../../src/lib/supabase.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 
@@ -21,6 +22,7 @@ export default function GuidedRegisterScreen() {
   const [password, setPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [micNote, setMicNote] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   useScreenContext({
     screenId: 'register',
@@ -71,7 +73,8 @@ export default function GuidedRegisterScreen() {
     }
   };
 
-  const handleCreateAccount = () => {
+  const handleCreateAccount = async () => {
+    if (submitting) return;
     if (password.length < 8) {
       const msg = 'Password must be at least 8 characters.';
       setPasswordError(msg);
@@ -79,8 +82,43 @@ export default function GuidedRegisterScreen() {
       return;
     }
     setPasswordError('');
-    signInUser(onboarding.fullName || 'Simon Samuel', onboarding.email || 'user@finsight.demo');
-    router.push('/auth/verify');
+    const fullName = onboarding.fullName || 'Simon Samuel';
+    const email = (onboarding.email || 'user@finsight.demo').trim().toLowerCase();
+
+    if (isSupabaseConfigured() && supabase) {
+      setSubmitting(true);
+      try {
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: { data: { full_name: fullName } },
+        });
+        if (error) {
+          setPasswordError(error.message);
+          speakPrompt(error.message);
+          return;
+        }
+        if (data.session?.user) {
+          signInUser(fullName, email, true);
+          speakPrompt('Account created. Now set your 4-digit transaction PIN.');
+          router.replace('/auth/pin-setup');
+          return;
+        }
+        speakPrompt('Account created. Check your email for the 6-digit verification code.');
+        router.push({ pathname: '/auth/verify', params: { email, fullName } });
+        return;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to register with Supabase.';
+        setPasswordError(msg);
+        speakPrompt(msg);
+        return;
+      } finally {
+        setSubmitting(false);
+      }
+    }
+
+    signInUser(fullName, email, false);
+    router.push({ pathname: '/auth/verify', params: { email, fullName } });
   };
 
   return (
@@ -169,7 +207,11 @@ export default function GuidedRegisterScreen() {
             accessibilityLabel="Create password. At least 8 characters."
             style={[styles.input, { color: palette.ink, borderColor: palette.line, fontSize: sizes.body }]}
           />
-          <AccessibleButton label="Create account & verify email" onPress={handleCreateAccount} />
+          <AccessibleButton
+            label={submitting ? 'Creating account…' : 'Create account & verify email'}
+            disabled={submitting}
+            onPress={handleCreateAccount}
+          />
           <AccessibleButton label="Go back to email" variant="ghost" onPress={() => handleStepSubmit('go back')} />
         </View>
       ) : null}

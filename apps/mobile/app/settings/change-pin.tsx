@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { CheckCircle, WarningCircle } from 'phosphor-react-native';
 import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
-import { bankingSimulator } from '../../src/lib/bankingClient.ts';
+import { bankingSimulator, isCloudBackendActive } from '../../src/lib/bankingClient.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 import { NumericKeypad } from '../../src/components/NumericKeypad.tsx';
 
@@ -27,10 +27,15 @@ export default function ChangePinScreen() {
     setError('');
     if (step === 'current') {
       try {
-        const ok = await bankingSimulator.verifyTransactionPin(currentPin);
-        if (!ok) {
-          setError('Current demo PIN is incorrect (default is 1234).');
-          setCurrentPin('');
+        if (!isCloudBackendActive()) {
+          const ok = await bankingSimulator.verifyTransactionPin(currentPin);
+          if (!ok) {
+            setError('Current demo PIN is incorrect (default is 1234).');
+            setCurrentPin('');
+            return;
+          }
+        } else if (!/^\d{4}$/.test(currentPin)) {
+          setError('Enter your current 4-digit PIN.');
           return;
         }
         setStep('new');
@@ -40,8 +45,14 @@ export default function ChangePinScreen() {
       return;
     }
     if (step === 'new') {
-      bankingSimulator.setDemoPin(newPin);
-      setStep('done');
+      try {
+        await bankingSimulator.setupTransactionPin(newPin, currentPin);
+        setStep('done');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not update transaction PIN.');
+        setStep('current');
+        setCurrentPin('');
+      }
     }
   };
 

@@ -1,4 +1,5 @@
 import type { AccessibilityPreferences } from '@finsight/shared-types';
+import { formatSpeechForNigerianLocale } from './pronunciation.ts';
 import type { HapticsProvider, TTSProvider } from './providers.ts';
 
 export type AnnouncementPriority = 'polite' | 'assertive' | 'interrupt';
@@ -82,7 +83,8 @@ export class AnnouncementCoordinator {
       return;
     }
 
-    await this.tts.speak(request.text, {
+    const speechText = formatSpeechForNigerianLocale(request.text, this.preferences.preferredLanguage);
+    await this.tts.speak(speechText, {
       language: this.preferences.preferredLanguage,
       rate: this.preferences.speechRate,
       onDone: request.onDone,

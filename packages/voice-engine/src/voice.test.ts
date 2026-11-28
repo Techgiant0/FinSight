@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { DEFAULT_ACCESSIBILITY_PREFERENCES } from '@finsight/shared-types';
 import {
   AnnouncementCoordinator,
+  formatSpeechForNigerianLocale,
   parseDeterministicCommand,
   parseSpokenNairaAmount,
 } from './index.ts';
@@ -90,5 +91,19 @@ test('AnnouncementCoordinator avoids double-speaking over TalkBack and respects 
   coordinator.setScreenReaderEnabled(true);
   await coordinator.announce({ text: 'Saved', handledByScreenReader: true });
   assert.equal(spoken.length, 1);
+});
+
+test('formatSpeechForNigerianLocale normalizes naira symbols, banks, utilities, and Pidgin phrasing', () => {
+  const sample = formatSpeechForNigerianLocale(
+    'Your ₦128,450.00 balance covers ₦2,500.50 to GTBank via NIBSS NIP or EKEDC.',
+    'en-NG',
+  );
+  assert.equal(
+    sample,
+    'Your 128,450 naira balance covers 2,500 naira and 50 kobo to G T Bank via Nibs N I P instant payment or Eko Electricity.',
+  );
+
+  const pidgin = formatSpeechForNigerianLocale('Abeg wetin dey inside my OPay account?', 'pcm-NG');
+  assert.equal(pidgin, 'ah-beg weh-tin day inside my O-Pay account?');
 });
 
