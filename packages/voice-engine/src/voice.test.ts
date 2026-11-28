@@ -23,6 +23,7 @@ test('understands Nigerian English and Nigerian Pidgin financial commands', () =
     type: 'spending_summary',
     period: 'weekly',
     category: undefined,
+    askBiggest: false,
   });
   assert.deepEqual(parseDeterministicCommand('I wan buy airtime'), {
     type: 'buy_airtime',
@@ -37,12 +38,29 @@ test('understands Nigerian English and Nigerian Pidgin financial commands', () =
     assert.equal(transfer.recipientQuery, 'David');
   }
 
-  const pidginTransfer = parseDeterministicCommand('Transfer two thousand give my brother');
+  const pidginTransfer = parseDeterministicCommand('Abeg send two thousand give my brother');
   assert.equal(pidginTransfer.type, 'initiate_transfer');
   if (pidginTransfer.type === 'initiate_transfer') {
     assert.equal(pidginTransfer.amountKobo, 200_000);
     assert.equal(pidginTransfer.recipientQuery, 'brother');
   }
+
+  const pidginCorrection = parseDeterministicCommand('No be five thousand, na fifteen thousand');
+  assert.equal(pidginCorrection.type, 'update_draft_amount');
+  if (pidginCorrection.type === 'update_draft_amount') {
+    assert.equal(pidginCorrection.amountKobo, 1_500_000);
+    assert.ok(pidginCorrection.confusableWarning?.includes('15,000'));
+  }
+
+  assert.deepEqual(parseDeterministicCommand('Wetin be my last transaction?'), {
+    type: 'transaction_history',
+    direction: 'all',
+    limit: 1,
+    timeframe: 'all',
+  });
+  assert.deepEqual(parseDeterministicCommand('How much have I saved?'), { type: 'savings_status' });
+  assert.deepEqual(parseDeterministicCommand('Am I close to exceeding my budget?'), { type: 'budget_status' });
+  assert.deepEqual(parseDeterministicCommand('What should I do next?'), { type: 'what_next' });
 });
 
 test('AnnouncementCoordinator avoids double-speaking over TalkBack and respects privacy', async () => {

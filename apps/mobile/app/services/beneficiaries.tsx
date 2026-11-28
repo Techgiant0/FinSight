@@ -23,6 +23,7 @@ export default function BeneficiariesScreen() {
     title: 'Saved Beneficiaries',
     summary: `You have ${beneficiaries.length} saved Nigerian beneficiaries.`,
     availableActions: ['Add beneficiary', 'Remove beneficiary'],
+    nextStepHint: 'Review your saved recipients or add a new trusted 10-digit account below.',
   });
 
   const handleAdd = async () => {

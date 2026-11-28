@@ -19,7 +19,7 @@ export default function VerifyEmailScreen() {
   });
 
   return (
-    <ScreenShell title="Verify your email" subtitle="Enter the 6-digit code sent to your email (demo code: 482910)." showAssistantChip={false}>
+    <ScreenShell title="Verify your email" subtitle="Enter the 6-digit code sent to your email (demo code: 482910).">
       <View style={styles.field}>
         <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }}>Verification code</Text>
         <TextInput

@@ -16,6 +16,7 @@ export default function NotificationsScreen() {
     title: 'Notifications',
     summary: `You have ${notifications.filter((n) => !n.isRead).length} unread notifications.`,
     availableActions: ['Tap notification to mark as read'],
+    nextStepHint: 'Tap any unread notification to mark it as read, or go back home.',
   });
 
   return (

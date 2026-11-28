@@ -22,6 +22,7 @@ export default function BudgetsScreen() {
     title: 'Monthly Budgets',
     summary: `Tracking ${budgets.length} category budgets for November 2026.`,
     availableActions: ['Read budget progress aloud', 'Update Food budget'],
+    nextStepHint: 'Review each category budget bar or update your monthly Food limit below.',
   });
 
   const handleCreateOrUpdate = async () => {

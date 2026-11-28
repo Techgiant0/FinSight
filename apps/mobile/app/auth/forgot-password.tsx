@@ -19,7 +19,7 @@ export default function ForgotPasswordScreen() {
   });
 
   return (
-    <ScreenShell title="Recover password" subtitle="Enter your email address to receive an accessible reset link." showAssistantChip={false}>
+    <ScreenShell title="Recover password" subtitle="Enter your email address to receive an accessible reset link.">
       <View style={styles.field}>
         <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }}>Email address</Text>
         <TextInput

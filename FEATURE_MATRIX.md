@@ -1,29 +1,23 @@
 # FinSight Feature Verification Matrix
 
-*Status Legend:*
-- **Fully implemented and verified** — Executed and verified via live runtime/visual QA + automated tests.
-- **Implemented but untested** — Code/UI exists; awaiting physical Android / live Supabase / Gemini verification.
-- **Simulated by design** — Intentionally backed by deterministic simulator (no real money).
-- **Blocked by external dependencies** — Requires local JDK/Android SDK, physical Android device, or user's Supabase/Gemini credentials.
+*Verification Tiers & Legend:*
+- **Verified (Code + Unit/Component + Bundle):** Tested via automated unit/RNTL/integration/security tests and Metro bundle export.
+- **Implemented (Unverified in Live Chrome/Android):** Updated UI built and compiled; visual Chrome or physical Android Expo Go / Dev Build execution still pending.
+- **Simulated by design:** Intentionally backed by deterministic simulator (no real money or bank rails).
+- **Blocked by external dependencies:** Requires Android Dev Build APK + physical Android hardware, Chrome remote debugging approval, or user's Supabase/Gemini credentials.
 
 | Area | Feature | Classification | Evidence / Notes |
 |---|---|---|---|
-| **Auth & Onboarding** | Splash, Welcome, Explore Demo | Fully implemented and verified | Verified in live Expo bundle & Playwright (`01-welcome.png`, zero page errors) |
-| **Auth & Onboarding** | Register, Login, Email Verify, Forgot/Reset Password, PIN Setup, Onboarding | Implemented but untested | Zod + RHF validation & screens built; interactive browser/device sweep pending |
-| **Auth & Onboarding** | Biometric authentication | Blocked by external dependencies | Wired to `expo-local-authentication`; requires physical Android device |
-| **Auth & Onboarding** | Accessibility personalisation (3 modes, text size, contrast, speech, haptics, reduced motion) | Fully implemented and verified (UI + SDK) | Verified in `13-accessibility.png` + `sdk.test.ts` + `integration-flows.test.ts` |
-| **Core Banking** | Home dashboard (`₦128,450.00`, Ocean/Human Rhythm, wave card, Hide/Show, Speak balance) | Fully implemented and verified | Verified visually in `02-home-light.png` & `03-home-dark.png` against `Tidal-Ledger.png` |
-| **Core Banking** | Activity history, filters, search, transaction detail, receipt | Fully implemented and verified | Verified in `09-receipt.png` & `10-activity.png` |
-| **Core Banking** | Manual transfer flow (Banks, Recipient, Amount, Review, PIN, Outcome) | Implemented + logic verified | Core engine verified in `acceptance.test.ts`; manual bank-picker UI sweep pending |
-| **Core Banking** | Voice-assisted transfer (`Send five K to David` -> clarify -> review -> PIN `1234` -> `₦123,440.00`) | Fully implemented and verified | Verified end-to-end in live Playwright (`04`–`09` screenshots) & `acceptance.test.ts` |
-| **Core Banking** | Double-entry ledger, idempotency, reconciliation, PIN lockout | Fully implemented and verified | Verified in `simulator.test.ts`, `acceptance.test.ts`, `security-ledger.test.ts` |
-| **Core Banking** | Account statements & simulated incoming credit | Implemented but untested | Built in `statements.tsx` & `receive.tsx` |
-| **AI & Voice** | Deterministic Nigerian English & Pidgin NLU + confusable amount warnings | Fully implemented and verified | Verified in `voice.test.ts`, `sdk.test.ts`, and `04-assistant-clarify.png` |
-| **AI & Voice** | 9-state voice assistant + TalkBack `AnnouncementCoordinator` | Fully implemented and verified (logic/web) | Verified in `voice.test.ts`; physical Android TalkBack still required |
-| **AI & Voice** | Native Android Speech Recognition (`expo-speech-recognition`) | Blocked by external dependencies | Requires Android Dev Build / APK on physical Android hardware |
-| **AI & Voice** | Live Google Gemini (`gemini-assistant` Edge Function) | Blocked by external dependencies | Edge Function implemented; awaiting user's `GEMINI_API_KEY` + Supabase project |
-| **Financial Intelligence** | Insights (daily/weekly/monthly), category breakdown | Fully implemented and verified | Verified in `11-insights.png` (`₦47,800.00` post-transfer live update!) |
-| **Financial Intelligence** | Category budgets, savings goals, financial education | Simulated by design / UI untested | Wired to `FinSightBankingSimulator`; screen walkthrough pending |
-| **Services** | Airtime, data, electricity bills, notifications, beneficiaries | Simulated by design / UI untested | Telco/DISCO simulators wired with PIN + idempotency |
-| **SDK** | Bank-agnostic `BankingAdapter`, `NairaTrustMockAdapter`, `/partner-demo` | Fully implemented and verified | Verified in `14-partner-demo.png` (`₦245,000.00` balance enquiry) & `sdk.test.ts` |
-| **Backend** | Live Supabase Postgres migrations, RLS, RPCs, Edge Functions, `SupabaseBankingAdapter` | Blocked by external dependencies | Code complete; awaiting user's Supabase project creation & CLI push |
+| **Core Crash Fix** | Safe optional probing for `ExpoSpeechRecognition` inside Expo Go (`requireOptionalNativeModule`) | Verified (Unit + Jest + Bundle) | Verified in `accessibility-react-native` & `@finsight/mobile` Jest (`NativeSpeechRecognitionProvider` missing-module test) |
+| **First-Launch & Modes** | `<FirstLaunchAccessibilityCard>` screen-reader detection & `Voice-first`/`Low-vision`/`Standard` mode selection | Verified (Jest RNTL) / UI Device Pending | Tested in Jest RNTL (`FirstLaunchAccessibilityCard`); physical Android TalkBack still required |
+| **Auth & Onboarding** | Guided `AccessibleOnboardingEngine` (`register.tsx`) + `<PersistentAssistantBar>` across all auth screens | Verified (Core Unit) / UI Device Pending | Engine tested in `sdk.test.ts`; auth screen walkthrough on Android still pending |
+| **Auth & Security** | Guarded `LocalAuthentication` biometric capability checks (`login.tsx`, `transfer/pin.tsx`) & guarded Clipboard | Implemented (Unverified on Hardware) | Built with hardware/enrollment & error fallbacks; requires physical Android biometrics |
+| **Home Modes** | Mode-adaptive Home dashboard (`Voice-First` command deck, `Low-Vision` solid high-contrast/1.2x layout, `Standard` Tidal Ledger) | Implemented (Typechecked + Exported) | Exported cleanly in 42-route Metro web bundle; live Chrome visual check blocked by remote-debugging timeout |
+| **Assistant & Bar** | `<PersistentAssistantBar>` docked *after* content on tabs & `ScreenShell`; auto-expands reply banner on `"Help"` | Verified (Jest RNTL) / Device Pending | Tested in `accessibility.test.tsx` (`Help` -> context reply + typed `"Read my balance"`) |
+| **Voice & Conversational** | Nigerian English + Pidgin NLU (`"Abeg send two thousand give David"`, `"No be five thousand, na fifteen thousand"`, new beneficiary NUBAN + bank) | Verified (Core + Integration + Acceptance) | Verified across `voice.test.ts`, `sdk.test.ts`, `acceptance.test.ts`, `integration-flows.test.ts` |
+| **Voice Hardware** | Live native Android SpeechRecognizer (`expo-speech-recognition`) | Blocked by external dependencies | Requires EAS `development` or `preview` APK (`eas.json` configured) on Android device |
+| **TalkBack / Participants** | Physical Android TalkBack focus sweep + blind/low-vision user testing | Blocked by external dependencies | See Tier 4 & Tier 5 in [ACCESSIBILITY_TEST_PLAN.md](ACCESSIBILITY_TEST_PLAN.md) |
+| **Core Banking** | Double-entry ledger (`₦128,450.00` demo / `₦75,500.00` acceptance), immutable `snapshotHash`, PIN lockout, idempotency | Verified (Automated Suites) | Verified in `simulator.test.ts`, `acceptance.test.ts`, `security-ledger.test.ts` |
+| **Services & Bills** | Airtime, data, DISCO electricity, budgets, savings goals, financial education, statements | Simulated by design | Backed by deterministic simulators with `nextStepHint` & `requiresAuth` screen contexts |
+| **SDK** | Bank-agnostic `BankingAdapter`, `NairaTrustMockAdapter`, `/partner-demo` (`FirstLaunchAccessibilityCard` + `PersistentAssistantBar`) | Verified (Automated Suites + Typecheck) | Verified in `sdk.test.ts` & `integration-flows.test.ts`; UI screen compiled & exported |
+| **Backend & AI** | Supabase Postgres `BIGINT` schema, RLS, RPCs & Gemini Edge Functions | Blocked by external dependencies | Migrations & Edge Functions ready; awaiting user's Supabase project & `GEMINI_API_KEY` |

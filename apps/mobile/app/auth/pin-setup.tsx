@@ -24,7 +24,6 @@ export default function PinSetupScreen() {
     <ScreenShell
       title="Set transaction PIN"
       subtitle="Choose 4 demo digits (e.g. 1234). Never use a real bank PIN."
-      showAssistantChip={false}
       footer={
         <AccessibleButton
           label="Save PIN & personalise"

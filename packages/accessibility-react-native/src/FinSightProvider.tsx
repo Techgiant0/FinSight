@@ -19,6 +19,7 @@ interface FinSightContextValue {
   lastTurn: AssistantTurnResult | null;
   pendingReview: TransferPreview | null;
   isScreenReaderActive: boolean;
+  isNativeSpeechAvailable: boolean;
   updatePreferences: (patch: Partial<AccessibilityPreferences>) => void;
   registerScreen: (context: ScreenContext) => void;
   sendUtterance: (text: string, speakReply?: boolean) => Promise<AssistantTurnResult>;
@@ -50,12 +51,16 @@ export function FinSightProvider({ config, children }: FinSightProviderProps) {
   const [lastTurn, setLastTurn] = useState<AssistantTurnResult | null>(null);
   const [pendingReview, setPendingReview] = useState<TransferPreview | null>(null);
   const [isScreenReaderActive, setIsScreenReaderActive] = useState(false);
+  const [isNativeSpeechAvailable, setIsNativeSpeechAvailable] = useState(false);
 
   useEffect(() => {
-    AccessibilityInfo.isScreenReaderEnabled().then((enabled) => {
-      setIsScreenReaderActive(enabled);
-      sdk.coordinator.setScreenReaderEnabled(enabled);
-    });
+    sdk.isNativeSpeechAvailable().then(setIsNativeSpeechAvailable).catch(() => setIsNativeSpeechAvailable(false));
+    AccessibilityInfo.isScreenReaderEnabled()
+      .then((enabled) => {
+        setIsScreenReaderActive(enabled);
+        sdk.coordinator.setScreenReaderEnabled(enabled);
+      })
+      .catch(() => {});
     const sub = AccessibilityInfo.addEventListener('screenReaderChanged', (enabled) => {
       setIsScreenReaderActive(enabled);
       sdk.coordinator.setScreenReaderEnabled(enabled);
@@ -90,8 +95,16 @@ export function FinSightProvider({ config, children }: FinSightProviderProps) {
   const registerScreen = useCallback(
     (ctx: ScreenContext) => {
       sdk.registerScreenContext(ctx);
+      if (preferences.spokenGuidanceEnabled && !isScreenReaderActive) {
+        // Speak concise orientation when user opted into spoken guidance (without overlapping TalkBack)
+        void sdk.coordinator.announce({
+          text: `${ctx.title}. ${ctx.nextStepHint ?? ctx.summary}`,
+          priority: 'polite',
+          handledByScreenReader: false,
+        });
+      }
     },
-    [sdk],
+    [sdk, preferences.spokenGuidanceEnabled, isScreenReaderActive],
   );
 
   const sendUtterance = useCallback(
@@ -120,6 +133,7 @@ export function FinSightProvider({ config, children }: FinSightProviderProps) {
     lastTurn,
     pendingReview,
     isScreenReaderActive,
+    isNativeSpeechAvailable,
     updatePreferences,
     registerScreen,
     sendUtterance,
@@ -142,6 +156,6 @@ export function useScreenContext(context: ScreenContext): void {
   const { registerScreen } = useFinSight();
   useEffect(() => {
     registerScreen(context);
-  }, [registerScreen, context]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [context.screenId, context.title, context.summary, context.validationError]);
 }
-

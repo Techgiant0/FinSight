@@ -4,6 +4,10 @@ import {
   AccessibleAmountText,
   AccessibleButton,
   FinSightProvider,
+  FirstLaunchAccessibilityCard,
+  NativeSpeechRecognitionProvider,
+  PersistentAssistantBar,
+  useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { FinSightBankingSimulator } from '@finsight/banking-simulator';
 import { nairaToKobo } from '@finsight/shared-types';
@@ -65,6 +69,94 @@ describe('FinSight Accessibility RN Components', () => {
 
     fireEvent.press(btn);
     await waitFor(() => expect(onPress).toHaveBeenCalledTimes(1));
+  });
+
+  it('degrades NativeSpeechRecognitionProvider safely when ExpoSpeechRecognition native module is absent', async () => {
+    const nullProvider = new NativeSpeechRecognitionProvider(() => null);
+    expect(await nullProvider.isAvailable()).toBe(false);
+    expect(await nullProvider.requestPermission()).toBe(false);
+
+    let capturedCode: string | undefined;
+    let capturedMsg = '';
+    await nullProvider.startListening('en-NG', {
+      onFinalResult: () => {},
+      onError: (msg, code) => {
+        capturedMsg = msg;
+        capturedCode = code;
+      },
+    });
+    expect(capturedCode).toBe('UNAVAILABLE');
+    expect(capturedMsg).toContain('development build');
+
+    const throwingProbeProvider = new NativeSpeechRecognitionProvider(() => {
+      throw new Error("Cannot find native module 'ExpoSpeechRecognition'");
+    });
+    expect(await throwingProbeProvider.isAvailable()).toBe(false);
+    expect(await throwingProbeProvider.requestPermission()).toBe(false);
+  });
+
+  it('renders FirstLaunchAccessibilityCard and switches interaction mode before registration', async () => {
+    const sim = new FinSightBankingSimulator({ preset: 'demo' });
+    const selectedModes: string[] = [];
+    const config = {
+      bankingAdapter: sim,
+      ttsProvider: {
+        id: 'jest-tts',
+        speak: async () => {},
+        stop: async () => {},
+        isSpeaking: async () => false,
+      },
+      sttProvider: new NativeSpeechRecognitionProvider(() => null),
+    };
+
+    const { getByLabelText, getByText } = await render(
+      <FinSightProvider config={config}>
+        <FirstLaunchAccessibilityCard onModeSelected={(m) => selectedModes.push(m)} />
+      </FinSightProvider>,
+    );
+
+    expect(getByText(/Screen reader detected|Choose how FinSight works for you/)).toBeTruthy();
+    fireEvent.press(getByLabelText(/Voice-first/));
+    await waitFor(() => expect(selectedModes).toEqual(['voice_first']));
+  });
+
+  it('handles Help and typed commands inside PersistentAssistantBar using current screen context', async () => {
+    const sim = new FinSightBankingSimulator({ preset: 'acceptance' });
+    const config = {
+      bankingAdapter: sim,
+      ttsProvider: {
+        id: 'jest-tts',
+        speak: async () => {},
+        stop: async () => {},
+        isSpeaking: async () => false,
+      },
+      sttProvider: new NativeSpeechRecognitionProvider(() => null),
+    };
+
+    function MockHomeScreen() {
+      useScreenContext({
+        screenId: 'home',
+        title: 'Test Home',
+        summary: 'Available balance is ₦75,500.00.',
+        availableActions: ['Hear balance', 'Send money'],
+        nextStepHint: 'Tap Send money to start a transfer.',
+      });
+      return <PersistentAssistantBar />;
+    }
+
+    const { getByLabelText, getByText } = await render(
+      <FinSightProvider config={config}>
+        <MockHomeScreen />
+      </FinSightProvider>,
+    );
+
+    await fireEvent.press(getByLabelText('Help on this screen'));
+    await waitFor(() => expect(getByText(/On Test Home/)).toBeTruthy());
+
+    const input = getByLabelText('Type a command for FinSight assistant');
+    await fireEvent.changeText(input, 'Read my balance');
+    await fireEvent.press(getByLabelText('Send command'));
+    await waitFor(() => expect(getByText(/seventy-five thousand, five hundred naira/)).toBeTruthy());
   });
 });
 

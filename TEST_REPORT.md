@@ -1,26 +1,36 @@
-# FinSight Test Report
+# FinSight Test & Verification Report
 
-*(Updated 2026-11-27 after UI visual QA, state-order fix, and integration suite expansion.)*
+*(Updated 2026-11-28 following the Accessibility-First Overhaul and Expo Go native-module crash fix.)*
 
-## 1. Automated TypeScript & Test Suites
-- `npm run typecheck`: 8/8 workspaces (`shared-types`, `banking-contracts`, `banking-simulator`, `design-system`, `voice-engine`, `accessibility-core`, `accessibility-react-native`, `mobile`).
-- `npm run test` (Node 24 + Jest RNTL): 18/18 tests across 7 packages.
-- `npm run test:acceptance`: 2/2 passed (Section 50 `₦75,500` -> `₦2,500` + all edge cases).
-- `npm run test:integration`: 3/3 passed (AI tool validation, failure recovery, preference/navigation sync, NairaTrust SDK parity).
-- `npm run test:security`: 1/1 passed (ownership check, missing biometric session token check, PIN lockout).
+## 1. Automated TypeScript & Test Suites (Post-Overhaul Final Run)
+Executed across the full workspace after final code edits:
+- `npm run typecheck`: **8/8 workspaces passed** (`accessibility-core`, `accessibility-react-native`, `banking-contracts`, `banking-simulator`, `design-system`, `shared-types`, `voice-engine`, `mobile`).
+- `npm run test` (**24/24 passed**, 0 failed, 0 skipped):
+  - `@finsight/accessibility-core`: **5/5 passed** (balance enquiry, ambiguous beneficiary + snapshot invalidation, NairaTrust capability guard, conversational new-beneficiary + Pidgin corrections, `AccessibleOnboardingEngine`).
+  - `@finsight/accessibility-react-native`: **1/1 passed** (`NativeSpeechRecognitionProvider` safe degradation when module missing).
+  - `@finsight/banking-contracts`: **2/2 passed**.
+  - `@finsight/banking-simulator`: **3/3 passed**.
+  - `@finsight/design-system`: **2/2 passed**.
+  - `@finsight/shared-types`: **3/3 passed**.
+  - `@finsight/voice-engine`: **3/3 passed** (spoken Naira, English/Pidgin NLU including `"No be five thousand, na fifteen thousand"`, `"Wetin be my last transaction?"`, `"How much have I saved?"`, `"Am I close to exceeding my budget?"`, `"What should I do next?"`, `AnnouncementCoordinator`).
+  - `@finsight/mobile` (Jest + `@testing-library/react-native`): **5/5 passed** (`AccessibleAmountText`, `AccessibleButton`, real `NativeSpeechRecognitionProvider` missing/throwing probe regression, `<FirstLaunchAccessibilityCard>` mode switch, `<PersistentAssistantBar>` `Help` + typed balance command).
+- `npm run test:acceptance`: **2/2 passed** (`₦75,500.00` -> `₦2,500.00` primary scenario & edge cases).
+- `npm run test:integration`: **4/4 passed** (hallucinated LLM guard, failure recovery, navigation/preferences bridge, conversational new-beneficiary + Pidgin correction, NairaTrust end-to-end confirmation & `notifyTransferOutcome`).
+- `npm run test:security`: **1/1 passed** (ownership, PIN lockout, single-use confirmation guard).
+- **Grand Total Automated Tests:** **31/31 passed**, **0 failures**, **0 skipped**.
 
-## 2. Live Runtime & Visual QA (Headless Chrome @ 427×952 Pixel 10 Viewport)
-- Expo Metro Web bundle (`4203 modules`, `42` routes) exported cleanly with zero build errors.
-- E2E Playwright walkthrough (`01-welcome` through `14-partner-demo`) completed with **0 `pageerror`s**, **0 failed asset requests**, and **DM Sans + Atkinson Hyperlegible + `finsight-wave.png` verified loaded (HTTP 200)**.
-- Bugs caught & fixed during visual QA:
-  1. Bottom tab bar labels slightly clipped -> fixed `tabBarStyle` height & safe-area padding in `apps/mobile/app/(tabs)/_layout.tsx`.
-  2. TTS `speak()` promise stalled UI updates on headless/slow TTS -> fixed `ExpoTTSProvider.speak` in `rnProviders.ts` to resolve on `onStart` / 150ms safety timer.
-  3. `assistant.tsx` called `setAccountNumber`/`setAmountInput` after `setTransferPreview`, clearing `preview` -> reordered setters and added `ScrollView`.
-  4. `transaction-detail.tsx` lacked explicit return to Activity -> added `"Back to activity"` button.
+## 2. Expo Tooling & Metro Bundle Check
+- `npx expo-doctor`: **20/20 checks passed** (duplicate `react-native-reanimated` & `react-native-svg` resolved via workspace alignment).
+- `npx expo export --platform web`: **42 web route bundles** + **41 assets** exported cleanly without bundling errors.
 
-## 3. Physical Device & External Integration Status
-- **Expo LAN Dev Server:** Running on `http://localhost:8081` (`exp://10.202.37.100:8081`) ready for Android Expo Go preview.
-- **Not Yet Executed (Pending User Credentials / Hardware / Local Android SDK):**
-  - Physical Android Expo Go & Dev Build (`expo-speech-recognition`) voice test.
-  - Physical Android TalkBack walkthrough.
-  - Live Supabase Postgres migrations/RLS & Gemini Edge Function execution.
+## 3. Live Chrome Visual QA Status (Post-Overhaul)
+- **Attempted on freshly exported `web-dist` (`http://127.0.0.1:4173`) — Blocked / Timed Out:** Chrome DevTools MCP (`chrome_devtools`) timed out after `60s` awaiting Chrome's `"Allow remote debugging?"` approval dialog. Per safety/connection rules, automated retries were halted.
+- *(Note: Earlier pre-overhaul Playwright visual QA passed `14/14` screens, but post-overhaul visual confirmation on Welcome/First-Launch, Guided Register, Voice-First Home, and Low-Vision Home remains **unverified in Chrome** until remote debugging is approved or inspected visually.)*
+
+## 4. Real-Device, TalkBack & Participant Verification Status (Not Yet Executed)
+Unit and RNTL component tests do **not** validate physical device screen-reader behaviour or blind-user usability. The following tiers from [ACCESSIBILITY_TEST_PLAN.md](ACCESSIBILITY_TEST_PLAN.md) remain **untested**:
+1. Stock Android Expo Go verification (to confirm the resolved `ExpoSpeechRecognition` crash stays clear on device).
+2. EAS Android Development Build (`eas build --profile development --platform android`) hardware microphone `SpeechRecognizer` testing.
+3. Full eyes-free Android **TalkBack** focus-order & gesture walkthrough.
+4. Independent usability evaluation with blind and low-vision Nigerian participants.
+5. Live Supabase Postgres + Gemini Edge Function deployment.

@@ -26,6 +26,7 @@ export default function ReviewTransferScreen() {
       ? `Reviewing ${koboToSpokenNaira(preview.amountKobo)} to ${preview.recipientName} at ${preview.recipientBankName}. Total debit ${koboToSpokenNaira(preview.totalDebitKobo)}.`
       : 'No pending transfer review.',
     availableActions: ['Read details aloud', 'Edit details', 'Confirm transfer'],
+    nextStepHint: 'Listen carefully to the recipient, bank, amount, and warnings, then tap Confirm transfer to enter your PIN.',
   });
 
   if (!preview) {

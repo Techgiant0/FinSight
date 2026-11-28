@@ -16,22 +16,54 @@ export const LANGUAGE_REGISTRY: Record<LanguageDescriptor['code'], LanguageDescr
   'ig-NG': { code: 'ig-NG', label: 'Igbo (Planned)', supportedInPrototype: false, ttsLocale: 'ig-NG', sttLocale: 'ig-NG' },
 };
 
+export type NavigationScreenTarget =
+  | 'home'
+  | 'transactions'
+  | 'settings'
+  | 'accessibility'
+  | 'insights'
+  | 'budgets'
+  | 'savings'
+  | 'beneficiaries'
+  | 'profile'
+  | 'help'
+  | 'transfer'
+  | 'airtime'
+  | 'bills'
+  | 'notifications'
+  | 'receive';
+
 export type DeterministicIntent =
   | { type: 'cancel_or_stop' }
+  | { type: 'stop_speaking' }
+  | { type: 'start_again' }
   | { type: 'repeat_last' }
   | { type: 'speak_slower' }
   | { type: 'where_am_i' }
   | { type: 'what_can_i_do' }
+  | { type: 'what_next' }
   | { type: 'read_screen' }
   | { type: 'navigate_back' }
   | { type: 'navigate_home' }
-  | { type: 'navigate_screen'; target: 'transactions' | 'settings' | 'accessibility' | 'insights' | 'budgets' | 'savings' | 'profile' | 'help' | 'transfer' | 'airtime' | 'bills' | 'notifications' }
+  | { type: 'navigate_screen'; target: NavigationScreenTarget }
   | { type: 'check_balance' }
-  | { type: 'transaction_history'; limit?: number; direction?: 'credit' | 'debit' | 'all'; query?: string }
-  | { type: 'spending_summary'; period?: 'daily' | 'weekly' | 'monthly'; category?: string }
+  | { type: 'transaction_history'; limit?: number; direction?: 'credit' | 'debit' | 'all'; query?: string; timeframe?: 'today' | 'yesterday' | 'week' | 'all' }
+  | { type: 'spending_summary'; period?: 'daily' | 'weekly' | 'monthly'; category?: string; askBiggest?: boolean }
+  | { type: 'savings_status' }
+  | { type: 'budget_status' }
+  | { type: 'hear_receipt' }
   | { type: 'update_draft_amount'; amountKobo: KoboAmount; confusableWarning?: string }
   | { type: 'update_draft_recipient'; recipientQuery: string }
-  | { type: 'initiate_transfer'; amountKobo?: KoboAmount; recipientQuery?: string; bankQuery?: string; confusableWarning?: string }
+  | { type: 'provide_account_details'; accountNumber?: string; bankCode?: string; bankName?: string }
+  | {
+      type: 'initiate_transfer';
+      amountKobo?: KoboAmount;
+      recipientQuery?: string;
+      accountNumber?: string;
+      bankCode?: string;
+      bankName?: string;
+      confusableWarning?: string;
+    }
   | { type: 'buy_airtime'; amountKobo?: KoboAmount; network?: string }
   | { type: 'explain_transaction' }
   | { type: 'explain_term'; term: string }
@@ -62,14 +94,45 @@ const CONFUSABLE_PAIRS: Record<number, string> = {
   90000: 'ninety thousand naira (90,000, not 19,000)',
 };
 
+const BANK_MATCHERS: Array<{ pattern: RegExp; code: string; name: string }> = [
+  { pattern: /\b(gtbank|gtb|gt bank|guaranty trust)\b/i, code: '058', name: 'GTBank' },
+  { pattern: /\b(access bank|access)\b/i, code: '044', name: 'Access Bank' },
+  { pattern: /\b(firstbank|first bank)\b/i, code: '011', name: 'FirstBank' },
+  { pattern: /\b(uba|united bank for africa)\b/i, code: '033', name: 'UBA' },
+  { pattern: /\b(zenith bank|zenith)\b/i, code: '057', name: 'Zenith Bank' },
+  { pattern: /\b(kuda)\b/i, code: '50211', name: 'Kuda' },
+  { pattern: /\b(opay|o pay)\b/i, code: '999992', name: 'OPay' },
+];
+
+export function extractNigerianBank(text: string): { bankCode: string; bankName: string } | undefined {
+  for (const m of BANK_MATCHERS) {
+    if (m.pattern.test(text)) {
+      return { bankCode: m.code, bankName: m.name };
+    }
+  }
+  return undefined;
+}
+
+export function extractAccountNumber(text: string): string | undefined {
+  const compactDigits = text.replace(/(\d)\s+(?=\d)/g, '$1');
+  const match = compactDigits.match(/\b(\d{10})\b/);
+  return match?.[1];
+}
+
 /**
  * Parses Nigerian spoken amounts: "five K", "2.5k", "five thousand",
- * "seventy five thousand five hundred", "₦5,000", "2500 naira".
+ * "no be five thousand, na fifteen thousand", "₦5,000", "2500 naira".
  */
 export function parseSpokenNairaAmount(text: string): { amountKobo?: KoboAmount; confusableWarning?: string } {
-  const clean = text.toLowerCase().replace(/[,₦]/g, ' ').replace(/\s+/g, ' ').trim();
+  let clean = text.toLowerCase().replace(/[,₦]/g, ' ').replace(/\s+/g, ' ').trim();
+  clean = clean.replace(/\b\d{10}\b/g, ' ');
 
-  // Pattern 1: numeric with optional k/thousand suffix e.g. "5k", "2.5 k", "5000", "2500 naira"
+  const correctionClause = clean.match(/\b(?:na|instead|make it|actually)\s+(.+)$/i);
+  if (correctionClause?.[1]) {
+    const corrected = parseSpokenNairaAmount(correctionClause[1]);
+    if (corrected.amountKobo) return corrected;
+  }
+
   const numKMatch = clean.match(/\b(\d+(?:\.\d{1,2})?)\s*k\b/i);
   if (numKMatch?.[1]) {
     const nairaVal = Number(numKMatch[1]) * 1000;
@@ -101,7 +164,6 @@ export function parseSpokenNairaAmount(text: string): { amountKobo?: KoboAmount;
     };
   }
 
-  // Pattern 2: English word numbers + "k" / "thousand" / "hundred" / "million"
   const tokens = clean.split(/[\s-]+/);
   let total = 0;
   let current = 0;
@@ -135,22 +197,19 @@ export function parseSpokenNairaAmount(text: string): { amountKobo?: KoboAmount;
 
 export function extractRecipientQuery(text: string): string | undefined {
   const cleaned = text
-    .replace(/\b(please|abeg|now|quickly)\b/gi, '')
+    .replace(/\b(please|abeg|now|quickly|new beneficiary|new person)\b/gi, '')
     .trim();
-  const match = cleaned.match(/\b(?:to|give|for)\s+(?:my\s+)?([a-zA-Z][a-zA-Z\s]{1,35}?)(?:\s+(?:at|using|via|for|naira|abeg)\b|$)/i);
+  const match = cleaned.match(
+    /\b(?:to|give|for)\s+(?:my\s+)?([a-zA-Z][a-zA-Z\s]{1,35}?)(?:\s+(?:at|using|via|for|naira|abeg|with|account)\b|$)/i,
+  );
   if (!match?.[1]) return undefined;
   const candidate = match[1].trim();
-  // Reject words that are clearly amounts or pronouns
-  if (/^(my account|account|balance|food|transport|airtime|this|that|confirm)$/i.test(candidate)) {
+  if (/^(my account|account|balance|food|transport|airtime|this|that|confirm|someone|somebody)$/i.test(candidate)) {
     return undefined;
   }
   return candidate;
 }
 
-/**
- * Fast, deterministic NLU for Nigerian English & Nigerian Pidgin commands.
- * Runs locally with zero network latency or AI cost.
- */
 export function parseDeterministicCommand(
   rawText: string,
   _language: SupportedPrototypeLanguage = 'en-NG',
@@ -158,11 +217,16 @@ export function parseDeterministicCommand(
   const text = rawText.trim();
   const low = text.toLowerCase();
 
-  // 1. Immediate safety & voice control commands
+  if (/^(stop speaking|quiet|hush|shut up)\b/i.test(low)) {
+    return { type: 'stop_speaking' };
+  }
   if (/^(stop|cancel|abort|never mind|forget it|leave am)\b/i.test(low) || /\bcancel (?:the )?(?:transfer|transaction|action)\b/i.test(low)) {
     return { type: 'cancel_or_stop' };
   }
-  if (/\b(repeat|say that again|read (?:the )?(?:transaction )?again|come again)\b/i.test(low)) {
+  if (/\b(start again|start over|reset draft|begin again)\b/i.test(low)) {
+    return { type: 'start_again' };
+  }
+  if (/\b(repeat|say that again|read (?:the )?(?:transaction )?again|come again|wetin you talk)\b/i.test(low)) {
     return { type: 'repeat_last' };
   }
   if (/\b(speak slower|slow down|too fast|talk slowly)\b/i.test(low)) {
@@ -171,7 +235,10 @@ export function parseDeterministicCommand(
   if (/\b(where am i|which screen|what screen)\b/i.test(low)) {
     return { type: 'where_am_i' };
   }
-  if (/\b(what can i do|help me|available actions|how does this work)\b/i.test(low)) {
+  if (/\b(what should i do next|what next|wetin i go do next)\b/i.test(low)) {
+    return { type: 'what_next' };
+  }
+  if (/\b(what can i do|help me|available actions|how does this work)\b/i.test(low) && !/savings goal/i.test(low)) {
     return { type: 'what_can_i_do' };
   }
   if (/\b(read this screen|read screen|read everything)\b/i.test(low)) {
@@ -180,12 +247,15 @@ export function parseDeterministicCommand(
   if (/^(go back|back|previous screen)\b/i.test(low)) {
     return { type: 'navigate_back' };
   }
-  if (/\b(take me home|go home|home screen|dashboard)\b/i.test(low)) {
+  if (/\b(take me home|go home|home screen|back to (?:the )?dashboard|take me to my account)\b/i.test(low)) {
     return { type: 'navigate_home' };
   }
 
-  // 2. Draft modification commands
-  if (/\b(make it|change (?:the )?amount|instead)\b/i.test(low)) {
+  if (/\b(review (?:my )?receipt|hear (?:my )?receipt|read (?:my )?receipt|open receipt)\b/i.test(low)) {
+    return { type: 'hear_receipt' };
+  }
+
+  if (/\b(make it|change (?:the )?amount|instead|no be .+ na)\b/i.test(low)) {
     const parsed = parseSpokenNairaAmount(low);
     if (parsed.amountKobo) {
       return { type: 'update_draft_amount', amountKobo: parsed.amountKobo, confusableWarning: parsed.confusableWarning };
@@ -196,20 +266,24 @@ export function parseDeterministicCommand(
     return { type: 'update_draft_recipient', recipientQuery: rec };
   }
 
-  // 3. Explicit confirmation
-  if (/^(yes|confirm|proceed|review|go ahead|yes review)\b/i.test(low)) {
+  if (/^(yes|confirm|proceed|continue|review|go ahead|yes review|yes continue)\b/i.test(low)) {
     return { type: 'confirm_action' };
   }
 
-  // 4. Balance enquiry (Nigerian English + Pidgin)
   if (
-    /\b(balance|how much (?:money )?(?:do i have|remain|left|dey)|wetin remain|check my account|available balance)\b/i.test(low) &&
+    /\b(balance|how much (?:money )?(?:do i have|remain|left|dey)|wetin remain|remaining balance|check my account|available balance)\b/i.test(low) &&
     !/what does available balance mean/i.test(low)
   ) {
     return { type: 'check_balance' };
   }
 
-  // 5. Explain transaction or financial term
+  if (/\b(how much have i saved|my savings|savings progress|savings status)\b/i.test(low)) {
+    return { type: 'savings_status' };
+  }
+  if (/\b(exceeding my budget|budget status|close to.+budget|how is my budget)\b/i.test(low)) {
+    return { type: 'budget_status' };
+  }
+
   if (/\bexplain this transaction\b/i.test(low)) {
     return { type: 'explain_transaction' };
   }
@@ -217,51 +291,87 @@ export function parseDeterministicCommand(
     return { type: 'explain_term', term: text };
   }
 
-  // 6. Transaction history (including "Who send me money yesterday?")
-  if (/\b(who send me money|who sent me money|recent transactions|last \d+|last five|transaction history|open transactions|show my transactions|money (?:i|we) received)\b/i.test(low)) {
-    const direction = /\b(sent me|send me|received|receive|incoming)\b/i.test(low) ? 'credit' : 'all';
-    const limitMatch = low.match(/\blast\s+(five|5|three|3|ten|10)\b/i);
-    const limit = limitMatch?.[1] === 'five' || limitMatch?.[1] === '5' ? 5 : limitMatch?.[1] === 'three' || limitMatch?.[1] === '3' ? 3 : undefined;
-    return { type: 'transaction_history', direction, limit };
+  if (
+    /\b(who send me money|who sent me money|did i receive money|who did i send money|recent transactions|last \d+|last five|last transaction|wetin be my last transaction|transaction history|show my transaction|open transactions|money (?:i|we) received)\b/i.test(
+      low,
+    )
+  ) {
+    const direction = /\b(sent me|send me|received|receive|incoming)\b/i.test(low)
+      ? 'credit'
+      : /\b(did i send|sent to)\b/i.test(low)
+        ? 'debit'
+        : 'all';
+    const limitMatch = low.match(/\blast\s+(five|5|three|3|ten|10|one|1)\b/i);
+    const limit =
+      limitMatch?.[1] === 'five' || limitMatch?.[1] === '5'
+        ? 5
+        : limitMatch?.[1] === 'three' || limitMatch?.[1] === '3'
+          ? 3
+          : limitMatch?.[1] === 'ten' || limitMatch?.[1] === '10'
+            ? 10
+            : /\blast transaction\b/i.test(low)
+              ? 1
+              : undefined;
+    const timeframe = /\btoday\b/i.test(low)
+      ? 'today'
+      : /\byesterday\b/i.test(low)
+        ? 'yesterday'
+        : /\bweek\b/i.test(low)
+          ? 'week'
+          : 'all';
+    return { type: 'transaction_history', direction, limit, timeframe };
   }
 
-  // 7. Spending summary (Nigerian English + Pidgin)
-  if (/\b(how much (?:did i|i don|have i) spen[td]|spending|spent on)\b/i.test(low)) {
+  if (/\b(how much (?:did i|i don|have i) spen[td]|spending|spent on|biggest expense|highest expense|most on)\b/i.test(low)) {
     const period = /\bweek\b/i.test(low) ? 'weekly' : /\b(today|daily)\b/i.test(low) ? 'daily' : 'monthly';
     const catMatch = low.match(/\bon\s+(food|transport|bills|airtime)\b/i);
-    return { type: 'spending_summary', period, category: catMatch?.[1] };
+    const askBiggest = /\b(biggest|highest|most)\b/i.test(low);
+    return { type: 'spending_summary', period, category: catMatch?.[1], askBiggest };
   }
 
-  // 8. Airtime
   if (/\b(airtime|recharge|credit|top up)\b/i.test(low)) {
     const parsed = parseSpokenNairaAmount(low);
     const netMatch = low.match(/\b(mtn|airtel|glo|9mobile)\b/i);
     return { type: 'buy_airtime', amountKobo: parsed.amountKobo, network: netMatch?.[1]?.toUpperCase() };
   }
 
-  // 9. Transfer initiation (Nigerian English + Pidgin)
   if (/\b(send|transfer|pay)\b/i.test(low)) {
     const parsed = parseSpokenNairaAmount(low);
     const recipientQuery = extractRecipientQuery(text);
+    const accountNumber = extractAccountNumber(text);
+    const bank = extractNigerianBank(text);
     return {
       type: 'initiate_transfer',
       amountKobo: parsed.amountKobo,
       recipientQuery,
+      accountNumber,
+      bankCode: bank?.bankCode,
+      bankName: bank?.bankName,
       confusableWarning: parsed.confusableWarning,
     };
   }
 
-  // 10. Screen navigation
-  if (/\b(settings|preferences)\b/i.test(low)) {
-    return { type: 'navigate_screen', target: /\baccessibility\b/i.test(low) ? 'accessibility' : 'settings' };
+  const maybeAcc = extractAccountNumber(text);
+  const maybeBank = extractNigerianBank(text);
+  if (maybeAcc || maybeBank) {
+    return {
+      type: 'provide_account_details',
+      accountNumber: maybeAcc,
+      bankCode: maybeBank?.bankCode,
+      bankName: maybeBank?.bankName,
+    };
   }
+
+  if (/\b(beneficiar|saved recipients)\b/i.test(low)) return { type: 'navigate_screen', target: 'beneficiaries' };
+  if (/\b(accessibility|voice settings)\b/i.test(low)) return { type: 'navigate_screen', target: 'accessibility' };
+  if (/\b(settings|preferences)\b/i.test(low)) return { type: 'navigate_screen', target: 'settings' };
   if (/\b(insights|analytics|spending)\b/i.test(low)) return { type: 'navigate_screen', target: 'insights' };
   if (/\bbudget/i.test(low)) return { type: 'navigate_screen', target: 'budgets' };
   if (/\bsaving/i.test(low)) return { type: 'navigate_screen', target: 'savings' };
+  if (/\b(receive money|my account number)\b/i.test(low)) return { type: 'navigate_screen', target: 'receive' };
   if (/\bprofile\b/i.test(low)) return { type: 'navigate_screen', target: 'profile' };
   if (/\bnotification/i.test(low)) return { type: 'navigate_screen', target: 'notifications' };
   if (/\bhelp\b/i.test(low)) return { type: 'navigate_screen', target: 'help' };
 
   return { type: 'unknown', rawText: text };
 }
-

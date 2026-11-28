@@ -4,6 +4,7 @@ import type {
   Beneficiary,
   Transaction,
   TransferPreview,
+  TransferResult,
 } from '@finsight/banking-contracts';
 import {
   type AccessibilityPreferences,
@@ -23,16 +24,23 @@ import {
   type TTSProvider,
   type VoiceState,
   VoiceStateMachine,
+  extractAccountNumber,
+  extractNigerianBank,
   parseDeterministicCommand,
+  parseSpokenNairaAmount,
 } from '@finsight/voice-engine';
+import { getFirstLaunchAnnouncement } from './OnboardingGuide.ts';
 
-export const FINSIGHT_SDK_VERSION = '1.0.0-alpha.1';
+export const FINSIGHT_SDK_VERSION = '1.1.0-alpha.1';
 
 export interface ScreenContext {
   screenId: string;
   title: string;
   summary: string;
   availableActions: string[];
+  nextStepHint?: string;
+  validationError?: string;
+  requiresAuth?: boolean;
   selectedTransaction?: Transaction;
 }
 
@@ -58,15 +66,21 @@ export type FinSightSDKEvent =
   | { type: 'voice_state_changed'; state: VoiceState }
   | { type: 'assistant_reply'; replyText: string; isFallback: boolean; providerLabel: string; latencyMs: number }
   | { type: 'transfer_review_ready'; preview: TransferPreview }
+  | { type: 'transfer_auth_requested'; preview: TransferPreview }
   | { type: 'preferences_updated'; preferences: AccessibilityPreferences }
   | { type: 'error'; error: FinSightError };
 
 interface PendingTransferDraft {
   beneficiary?: Beneficiary;
   candidateMatches?: Beneficiary[];
+  pendingNewRecipientName?: string;
+  accountNumber?: string;
+  bankCode?: string;
+  bankName?: string;
   amountKobo?: KoboAmount;
   narration?: string;
   preview?: TransferPreview;
+  awaitingNewAccountDetails?: boolean;
 }
 
 export interface AssistantTurnResult {
@@ -75,6 +89,7 @@ export interface AssistantTurnResult {
   isFallback: boolean;
   providerLabel: string;
   latencyMs: number;
+  shouldContinueListening: boolean;
   preview?: TransferPreview;
   clarificationOptions?: Beneficiary[];
   transactions?: Transaction[];
@@ -107,10 +122,12 @@ export class FinSightSDK {
     title: 'Home Dashboard',
     summary: 'View your account balance, recent activity, and quick actions.',
     availableActions: ['Check balance', 'Send money', 'Receive money', 'Open transactions', 'Talk to FinSight'],
+    nextStepHint: 'You can ask for your balance, say "Send money", or open recent transactions.',
   };
   private listeners = new Set<(event: FinSightSDKEvent) => void>();
   private recentTurns: Array<{ role: 'user' | 'assistant'; text: string }> = [];
   private draft: PendingTransferDraft | null = null;
+  private lastCompletedTransfer: TransferResult | null = null;
   private lastReply = '';
 
   private constructor(config: FinSightSDKConfig) {
@@ -149,6 +166,10 @@ export class FinSightSDK {
     }
   }
 
+  public getFirstLaunchIntro(screenReaderActive: boolean): string {
+    return getFirstLaunchAnnouncement(this.banking.institutionName.replace(/\s*\(Simulated.*\)/i, ''), screenReaderActive);
+  }
+
   public getPreferences(): AccessibilityPreferences {
     return { ...this.preferences };
   }
@@ -174,6 +195,21 @@ export class FinSightSDK {
     );
   }
 
+  public async isNativeSpeechAvailable(): Promise<boolean> {
+    if (!this.stt) return false;
+    return await this.stt.isAvailable();
+  }
+
+  public async notifyTransferOutcome(result: TransferResult): Promise<void> {
+    this.lastCompletedTransfer = result;
+    this.draft = null;
+    this.voiceStateMachine.transition('completed');
+    await this.coordinator.triggerHaptic('completed');
+    const msg = `Your simulated transfer of ${koboToSpokenNaira(result.transaction.amountKobo)} to ${result.transaction.counterpartyName} was successful. Would you like to hear your remaining balance or review your receipt?`;
+    this.lastReply = msg;
+    await this.coordinator.announce({ text: msg, priority: 'interrupt' });
+  }
+
   private assertCapability(capability: BankingCapability, friendlyAction: string): void {
     if (!this.banking.capabilities[capability]) {
       throw new FinSightError({
@@ -195,11 +231,12 @@ export class FinSightSDK {
     onPartial?: (text: string) => void,
     onResult?: (res: AssistantTurnResult) => void,
   ): Promise<void> {
-    if (!this.stt) {
+    if (!this.stt || !(await this.stt.isAvailable())) {
       throw new FinSightError({
         code: 'SPEECH_RECOGNITION_FAILED',
-        message: 'No STTProvider configured',
-        userMessage: 'Voice recognition is unavailable on this device. Please type your request below.',
+        message: 'Native speech recognition unavailable in this environment',
+        userMessage:
+          'Live microphone recognition requires an Android development build or APK. You can type your request or use the simulated sample phrases below.',
       });
     }
     await this.stopSpeaking();
@@ -227,7 +264,7 @@ export class FinSightSDK {
         const err = new FinSightError({
           code: code === 'PERMISSION_DENIED' ? 'SPEECH_PERMISSION_DENIED' : 'SPEECH_RECOGNITION_FAILED',
           message: msg,
-          userMessage: 'I did not catch that clearly. Try again or type your request.',
+          userMessage: msg || 'I did not catch that clearly. Try again or type your request.',
         });
         this.emit({ type: 'error', error: err });
       },
@@ -262,6 +299,7 @@ export class FinSightSDK {
         isFallback: false,
         providerLabel: 'Deterministic Core',
         latencyMs: Date.now() - startMs,
+        shouldContinueListening: false,
       };
     }
 
@@ -269,7 +307,7 @@ export class FinSightSDK {
     this.voiceStateMachine.transition('processing');
 
     try {
-      // 1. Handle active clarification pick (e.g. user picks "David Adeyemi" or "1")
+      // 1. Handle active ambiguity pick (e.g. "David Adeyemi" or "1")
       if (this.draft?.candidateMatches && this.draft.candidateMatches.length > 1) {
         const picked = this.matchClarificationChoice(trimmed, this.draft.candidateMatches);
         if (picked) {
@@ -282,22 +320,36 @@ export class FinSightSDK {
         }
       }
 
-      // 2. Handle active draft missing amount (e.g. user replies "Five thousand")
-      if (this.draft?.beneficiary && !this.draft.amountKobo) {
-        const parsed = parseDeterministicCommand(`send ${trimmed}`);
-        if (parsed.type === 'initiate_transfer' && parsed.amountKobo) {
-          this.draft.amountKobo = parsed.amountKobo;
-          return await this.advanceTransferDraft(startMs, options?.speakReply ?? true);
+      // 2. Handle active new-beneficiary bank / account number capture across turns
+      if (this.draft?.awaitingNewAccountDetails) {
+        const acc = extractAccountNumber(trimmed);
+        const bank = extractNigerianBank(trimmed);
+        if (acc || bank) {
+          if (acc) this.draft.accountNumber = acc;
+          if (bank) {
+            this.draft.bankCode = bank.bankCode;
+            this.draft.bankName = bank.bankName;
+          }
+          return await this.advanceNewBeneficiaryDraft(startMs, options?.speakReply ?? true);
         }
       }
 
-      // 3. Deterministic Nigerian English & Pidgin NLU (zero AI cost / works offline)
+      // 3. Handle active draft missing amount (e.g. user replies "Five thousand")
+      if ((this.draft?.beneficiary || (this.draft?.accountNumber && this.draft?.bankCode)) && !this.draft.amountKobo) {
+        const parsed = parseSpokenNairaAmount(trimmed);
+        if (parsed.amountKobo) {
+          this.draft.amountKobo = parsed.amountKobo;
+          return await this.advanceTransferDraft(startMs, options?.speakReply ?? true, parsed.confusableWarning);
+        }
+      }
+
+      // 4. Deterministic Nigerian English & Pidgin NLU (0ms network latency)
       const intent = parseDeterministicCommand(trimmed, this.preferences.preferredLanguage);
       if (intent.type !== 'unknown') {
         return await this.handleDeterministicIntent(intent, trimmed, startMs, options?.speakReply ?? true);
       }
 
-      // 4. Optional LLMProvider (e.g., Gemini Edge Function) with strict schema validation
+      // 5. Optional LLMProvider (e.g., Gemini Edge Function) with strict schema validation
       if (this.llm && (await this.llm.isAvailable())) {
         const llmRes = await this.llm.interpret({
           utterance: trimmed,
@@ -318,9 +370,9 @@ export class FinSightSDK {
         return await this.handleValidatedLLMTools(llmRes, trimmed, startMs, options?.speakReply ?? true);
       }
 
-      // 5. Explicit scripted fallback when AI service is unavailable
+      // 6. Explicit scripted fallback when AI service is unavailable
       const fallbackText =
-        'Scripted assistant fallback is active (live AI unavailable). You can ask for your balance, say "Send 2,500 naira to Amina", check recent transactions, or ask "What can I do here?".';
+        'Scripted assistant fallback is active (live AI unavailable). You can ask for your balance, say "Abeg send two thousand give David", check recent transactions, or ask "What can I do here?".';
       return await this.finishTurn({
         utterance: trimmed,
         replyText: fallbackText,
@@ -348,6 +400,7 @@ export class FinSightSDK {
         isFallback: true,
         providerLabel: 'Error Recovery',
         latencyMs: Date.now() - startMs,
+        shouldContinueListening: false,
       };
     }
   }
@@ -359,12 +412,39 @@ export class FinSightSDK {
     speakReply: boolean,
   ): Promise<AssistantTurnResult> {
     switch (intent.type) {
+      case 'stop_speaking': {
+        await this.stopSpeaking();
+        return await this.finishTurn({
+          utterance,
+          replyText: 'Speech stopped.',
+          nextState: 'idle',
+          isFallback: false,
+          providerLabel: 'Deterministic Core',
+          startMs,
+          speakReply: false,
+        });
+      }
       case 'cancel_or_stop': {
         await this.cancelCurrentInteraction();
         return await this.finishTurn({
           utterance,
           replyText: 'Action cancelled. You are still in control.',
           nextState: 'cancelled',
+          isFallback: false,
+          providerLabel: 'Deterministic Core',
+          startMs,
+          speakReply,
+        });
+      }
+      case 'start_again': {
+        if (this.draft?.preview && this.banking.invalidateConfirmation) {
+          await this.banking.invalidateConfirmation(this.draft.preview.confirmationSessionId);
+        }
+        this.draft = null;
+        return await this.finishTurn({
+          utterance,
+          replyText: 'Starting fresh. Tell me what you would like to do, such as checking your balance or sending money.',
+          nextState: 'idle',
           isFallback: false,
           providerLabel: 'Deterministic Core',
           startMs,
@@ -418,10 +498,27 @@ export class FinSightSDK {
           speakReply,
         });
       }
-      case 'read_screen': {
+      case 'what_next': {
+        const hint =
+          this.screenContext.validationError
+            ? `First, fix this issue: ${this.screenContext.validationError}`
+            : this.screenContext.nextStepHint ??
+              `You can ${this.screenContext.availableActions[0] ?? 'choose an action on this screen'}.`;
         return await this.finishTurn({
           utterance,
-          replyText: `${this.screenContext.title}. ${this.screenContext.summary}. Available actions: ${this.screenContext.availableActions.join(', ')}.`,
+          replyText: hint,
+          nextState: 'completed',
+          isFallback: false,
+          providerLabel: 'Deterministic Core',
+          startMs,
+          speakReply,
+        });
+      }
+      case 'read_screen': {
+        const errPart = this.screenContext.validationError ? ` Notice: ${this.screenContext.validationError}.` : '';
+        return await this.finishTurn({
+          utterance,
+          replyText: `${this.screenContext.title}. ${this.screenContext.summary}.${errPart} Available actions: ${this.screenContext.availableActions.join(', ')}.`,
           nextState: 'completed',
           isFallback: false,
           providerLabel: 'Deterministic Core',
@@ -445,7 +542,7 @@ export class FinSightSDK {
         this.navigation?.goHome();
         return await this.finishTurn({
           utterance,
-          replyText: 'Taking you to the home dashboard.',
+          replyText: 'Taking you to the home dashboard. From here you can check your balance, send money, or view recent activity.',
           nextState: 'completed',
           isFallback: false,
           providerLabel: 'Deterministic Core',
@@ -458,10 +555,11 @@ export class FinSightSDK {
         if (intent.target === 'insights') this.assertCapability('insights', 'spending insights');
         if (intent.target === 'airtime') this.assertCapability('airtime', 'airtime purchases');
         if (intent.target === 'bills') this.assertCapability('bill_payment', 'bill payments');
+        if (intent.target === 'beneficiaries') this.assertCapability('beneficiaries', 'saved beneficiaries');
         this.navigation?.navigate(intent.target);
         return await this.finishTurn({
           utterance,
-          replyText: `Opening ${intent.target}.`,
+          replyText: `Opening ${intent.target}. Ask "What can I do here?" anytime for guidance.`,
           nextState: 'completed',
           isFallback: false,
           providerLabel: 'Deterministic Core',
@@ -486,7 +584,33 @@ export class FinSightSDK {
           providerLabel: 'Deterministic Core',
           startMs,
           speakReply,
-          containsSensitiveInfo: false, // User explicitly asked for balance
+          containsSensitiveInfo: false,
+        });
+      }
+      case 'hear_receipt': {
+        if (this.lastCompletedTransfer) {
+          return await this.finishTurn({
+            utterance,
+            replyText: this.lastCompletedTransfer.receiptSummaryText,
+            nextState: 'completed',
+            isFallback: false,
+            providerLabel: 'Deterministic Core',
+            startMs,
+            speakReply,
+          });
+        }
+        const latest = (await this.banking.getTransactions({ limit: 1 }))[0];
+        const msg = latest
+          ? `Latest transaction receipt: ${latest.direction === 'credit' ? 'Received' : 'Sent'} ${koboToSpokenNaira(latest.amountKobo)} ${latest.direction === 'credit' ? 'from' : 'to'} ${latest.counterpartyName}. Reference ${latest.reference}. Status ${latest.state}.`
+          : 'No transaction receipt is available yet.';
+        return await this.finishTurn({
+          utterance,
+          replyText: msg,
+          nextState: 'completed',
+          isFallback: false,
+          providerLabel: 'Deterministic Core',
+          startMs,
+          speakReply,
         });
       }
       case 'transaction_history': {
@@ -506,12 +630,13 @@ export class FinSightSDK {
             speakReply,
           });
         }
-        const summaryLines = txs.slice(0, 3).map(
-          (t) => `${t.direction === 'credit' ? 'Received' : 'Sent'} ${formatNaira(t.amountKobo)} ${t.direction === 'credit' ? 'from' : 'to'} ${t.counterpartyName}`,
+        const summaryLines = txs.slice(0, intent.limit ?? 5).map(
+          (t) =>
+            `${t.direction === 'credit' ? 'Received' : 'Sent'} ${koboToSpokenNaira(t.amountKobo)} ${t.direction === 'credit' ? 'from' : 'to'} ${t.counterpartyName} for ${t.narration || t.category}`,
         );
         return await this.finishTurn({
           utterance,
-          replyText: `Here are your latest transactions: ${summaryLines.join('. ')}.`,
+          replyText: `Here are your matching transactions: ${summaryLines.join('. ')}.`,
           nextState: 'completed',
           isFallback: false,
           providerLabel: 'Deterministic Core',
@@ -526,9 +651,59 @@ export class FinSightSDK {
           throw new FinSightError({ code: 'CAPABILITY_UNSUPPORTED', message: 'Spending summary unavailable' });
         }
         const summary = await this.banking.getSpendingSummary(intent.period ?? 'monthly');
+        let reply = summary.narrativeSummary;
+        if (intent.askBiggest && summary.highestCategory) {
+          reply = `Your biggest expense ${summary.periodLabel.toLowerCase()} is ${summary.highestCategory.category} at ${koboToSpokenNaira(summary.highestCategory.amountKobo)}, which is ${summary.highestCategory.percentage} percent of your total spending.`;
+        } else if (intent.category) {
+          const catMatch = summary.categories.find((c) => c.category.toLowerCase().includes(intent.category!.toLowerCase()));
+          reply = catMatch
+            ? `You spent ${koboToSpokenNaira(catMatch.amountKobo)} on ${catMatch.category} (${catMatch.percentage} percent of your spending ${summary.periodLabel.toLowerCase()}).`
+            : `You have no recorded spending on ${intent.category} ${summary.periodLabel.toLowerCase()}.`;
+        }
         return await this.finishTurn({
           utterance,
-          replyText: summary.narrativeSummary,
+          replyText: reply,
+          nextState: 'completed',
+          isFallback: false,
+          providerLabel: 'Deterministic Core',
+          startMs,
+          speakReply,
+        });
+      }
+      case 'savings_status': {
+        this.assertCapability('budgeting', 'savings goals');
+        if (!this.banking.getSavingsGoals) {
+          throw new FinSightError({ code: 'CAPABILITY_UNSUPPORTED', message: 'Savings goals unavailable' });
+        }
+        const goals = await this.banking.getSavingsGoals();
+        const totalSaved = goals.reduce((acc, g) => acc + g.savedKobo, 0);
+        const goalSummary = goals.map((g) => `${g.title}: ${koboToSpokenNaira(g.savedKobo)} of ${koboToSpokenNaira(g.targetKobo)}`).join('. ');
+        return await this.finishTurn({
+          utterance,
+          replyText: `You have saved ${koboToSpokenNaira(totalSaved)} across ${goals.length} goals. ${goalSummary}.`,
+          nextState: 'completed',
+          isFallback: false,
+          providerLabel: 'Deterministic Core',
+          startMs,
+          speakReply,
+        });
+      }
+      case 'budget_status': {
+        this.assertCapability('budgeting', 'budgets');
+        if (!this.banking.getBudgets) {
+          throw new FinSightError({ code: 'CAPABILITY_UNSUPPORTED', message: 'Budgets unavailable' });
+        }
+        const budgets = await this.banking.getBudgets();
+        const alerts = budgets
+          .map((b) => ({ ...b, pct: Math.round((b.spentKobo / b.limitKobo) * 100) }))
+          .filter((b) => b.pct >= b.alertThresholdPercent);
+        const msg =
+          alerts.length > 0
+            ? `Budget alert: ${alerts.map((a) => `You have used ${a.pct} percent of your ${a.category} budget`).join('. ')}.`
+            : `All ${budgets.length} monthly budgets are currently below your alert thresholds.`;
+        return await this.finishTurn({
+          utterance,
+          replyText: msg,
           nextState: 'completed',
           isFallback: false,
           providerLabel: 'Deterministic Core',
@@ -550,7 +725,7 @@ export class FinSightSDK {
           });
         }
         const verb = tx.direction === 'credit' ? 'received from' : 'sent to';
-        const reply = `This transaction is ${formatNaira(tx.amountKobo)} ${verb} ${tx.counterpartyName} for ${tx.narration}. Its status is ${tx.state} with reference ${tx.reference}.`;
+        const reply = `This transaction is ${koboToSpokenNaira(tx.amountKobo)} ${verb} ${tx.counterpartyName} for ${tx.narration}. Its status is ${tx.state} with reference ${tx.reference}.`;
         return await this.finishTurn({
           utterance,
           replyText: reply,
@@ -621,6 +796,17 @@ export class FinSightSDK {
         this.draft = { amountKobo: this.draft?.amountKobo };
         return await this.resolveRecipientIntoDraft(intent.recipientQuery, startMs, speakReply);
       }
+      case 'provide_account_details': {
+        this.assertCapability('transfer', 'money transfers');
+        this.draft = this.draft ?? {};
+        if (intent.accountNumber) this.draft.accountNumber = intent.accountNumber;
+        if (intent.bankCode) {
+          this.draft.bankCode = intent.bankCode;
+          this.draft.bankName = intent.bankName;
+        }
+        this.draft.awaitingNewAccountDetails = true;
+        return await this.advanceNewBeneficiaryDraft(startMs, speakReply);
+      }
       case 'initiate_transfer': {
         this.assertCapability('transfer', 'money transfers');
         if (this.draft?.preview && this.banking.invalidateConfirmation) {
@@ -628,11 +814,17 @@ export class FinSightSDK {
         }
         this.draft = {
           amountKobo: intent.amountKobo,
+          accountNumber: intent.accountNumber,
+          bankCode: intent.bankCode,
+          bankName: intent.bankName,
         };
+        if (intent.accountNumber && intent.bankCode) {
+          return await this.advanceNewBeneficiaryDraft(startMs, speakReply, intent.confusableWarning);
+        }
         if (!intent.recipientQuery) {
           return await this.finishTurn({
             utterance,
-            replyText: 'Who would you like to send money to?',
+            replyText: 'Who would you like to send money to? You can name a saved beneficiary or give a Nigerian bank and 10-digit account number.',
             nextState: 'awaiting_clarification',
             isFallback: false,
             providerLabel: 'Deterministic Core',
@@ -650,9 +842,10 @@ export class FinSightSDK {
       case 'confirm_action': {
         if (this.draft?.preview) {
           this.emit({ type: 'transfer_review_ready', preview: this.draft.preview });
+          this.emit({ type: 'transfer_auth_requested', preview: this.draft.preview });
           return await this.finishTurn({
             utterance,
-            replyText: `Opening your secure transfer review for ${formatNaira(this.draft.preview.amountKobo)} to ${this.draft.preview.recipientName}. Authenticate with your PIN to finish.`,
+            replyText: `Please authenticate using your fingerprint or secure transaction PIN to authorise ${formatNaira(this.draft.preview.totalDebitKobo)} to ${this.draft.preview.recipientName}.`,
             nextState: 'awaiting_confirmation',
             isFallback: false,
             providerLabel: 'Deterministic Core',
@@ -689,11 +882,17 @@ export class FinSightSDK {
     );
 
     if (matches.length === 0) {
-      this.draft = { ...this.draft, candidateMatches: undefined, beneficiary: undefined };
-      this.navigation?.navigate('transfer');
+      // Complete conversational new-beneficiary flow instead of forcing visual screen hunting
+      this.draft = {
+        ...this.draft,
+        candidateMatches: undefined,
+        beneficiary: undefined,
+        pendingNewRecipientName: query,
+        awaitingNewAccountDetails: true,
+      };
       return await this.finishTurn({
         utterance: query,
-        replyText: `I could not find a saved beneficiary named "${query}". Opening the transfer screen so you can select a bank and enter their account number.`,
+        replyText: `I did not find "${query}" in your saved beneficiaries. To pay a new recipient, tell me their Nigerian bank and 10-digit account number.`,
         nextState: 'awaiting_clarification',
         isFallback: false,
         providerLabel: 'Deterministic Core',
@@ -709,7 +908,7 @@ export class FinSightSDK {
         .join(', or ');
       return await this.finishTurn({
         utterance: query,
-        replyText: `I found ${matches.length} saved beneficiaries matching "${query}": ${optionsText}. Which one would you like to pay?`,
+        replyText: `I found ${matches.length} beneficiaries named ${query}. ${optionsText}. Which one would you like?`,
         nextState: 'awaiting_clarification',
         isFallback: false,
         providerLabel: 'Deterministic Core',
@@ -720,6 +919,51 @@ export class FinSightSDK {
     }
 
     this.draft = { ...this.draft, beneficiary: matches[0], candidateMatches: undefined };
+    return await this.advanceTransferDraft(startMs, speakReply, confusableWarning);
+  }
+
+  private async advanceNewBeneficiaryDraft(
+    startMs: number,
+    speakReply: boolean,
+    confusableWarning?: string,
+  ): Promise<AssistantTurnResult> {
+    if (!this.draft?.bankCode) {
+      return await this.finishTurn({
+        utterance: '',
+        replyText: 'Which Nigerian bank does this recipient use? For example, GTBank, Access Bank, FirstBank, UBA, Zenith, Kuda, or OPay.',
+        nextState: 'awaiting_clarification',
+        isFallback: false,
+        providerLabel: 'Deterministic Core',
+        startMs,
+        speakReply,
+      });
+    }
+    if (!this.draft?.accountNumber) {
+      return await this.finishTurn({
+        utterance: '',
+        replyText: `Got ${this.draft.bankName}. What is their 10-digit account number?`,
+        nextState: 'awaiting_clarification',
+        isFallback: false,
+        providerLabel: 'Deterministic Core',
+        startMs,
+        speakReply,
+      });
+    }
+
+    const resolved = await this.banking.resolveBeneficiary({
+      accountNumber: this.draft.accountNumber,
+      bankCode: this.draft.bankCode,
+    });
+    this.draft.awaitingNewAccountDetails = false;
+    this.draft.beneficiary = {
+      id: resolved.beneficiaryId ?? `new_${resolved.accountNumber}`,
+      name: resolved.accountName,
+      accountNumber: resolved.accountNumber,
+      bankCode: resolved.bankCode,
+      bankName: resolved.bankName,
+      isTrusted: resolved.isKnownBeneficiary,
+    };
+
     return await this.advanceTransferDraft(startMs, speakReply, confusableWarning);
   }
 
@@ -744,7 +988,7 @@ export class FinSightSDK {
     if (!this.draft?.amountKobo) {
       return await this.finishTurn({
         utterance: '',
-        replyText: `How much would you like to send to ${ben.name} at ${ben.bankName}?`,
+        replyText: `Verified ${ben.name} at ${ben.bankName}. How much would you like to send?`,
         nextState: 'awaiting_clarification',
         isFallback: false,
         providerLabel: 'Deterministic Core',
@@ -777,9 +1021,9 @@ export class FinSightSDK {
       preview.warnings.length > 0 ? ` Safety notice: ${preview.warnings[0]?.message}` : '';
 
     const replyText =
-      `Review transfer: ${koboToSpokenNaira(preview.amountKobo)} (${formatNaira(preview.amountKobo)}) to ${preview.recipientName} at ${preview.recipientBankName}. ` +
-      `Fee is ${koboToSpokenNaira(preview.feeKobo)}. Total debit is ${formatNaira(preview.totalDebitKobo)}.${confusableNotice}${warningText} ` +
-      `Say "confirm" to enter your PIN, "make it" followed by a new amount, or "cancel".`;
+      `You are sending ${koboToSpokenNaira(preview.amountKobo)} to ${preview.recipientName} at ${preview.recipientBankName}. ` +
+      `Your transfer fee is ${koboToSpokenNaira(preview.feeKobo)}, making your total debit ${koboToSpokenNaira(preview.totalDebitKobo)} (${formatNaira(preview.totalDebitKobo)}).` +
+      `${confusableNotice}${warningText} Would you like to continue, change the amount, or cancel?`;
 
     return await this.finishTurn({
       utterance: '',
@@ -811,7 +1055,6 @@ export class FinSightSDK {
     startMs: number,
     speakReply: boolean,
   ): Promise<AssistantTurnResult> {
-    // Execute at most validated read/draft tools — NEVER direct execution
     for (const tool of llmRes.toolCalls) {
       if (tool.name === 'getAccountBalance') {
         return await this.handleDeterministicIntent({ type: 'check_balance' }, utterance, startMs, speakReply);
@@ -893,6 +1136,10 @@ export class FinSightSDK {
       latencyMs,
     });
 
+    const shouldContinueListening =
+      this.preferences.autoContinueListening &&
+      (params.nextState === 'awaiting_clarification' || params.nextState === 'awaiting_confirmation');
+
     if (params.speakReply) {
       await this.coordinator.announce({
         text: params.replyText,
@@ -907,10 +1154,10 @@ export class FinSightSDK {
       isFallback: params.isFallback,
       providerLabel: params.providerLabel,
       latencyMs,
+      shouldContinueListening,
       preview: params.preview,
       clarificationOptions: params.clarificationOptions,
       transactions: params.transactions,
     };
   }
 }
-

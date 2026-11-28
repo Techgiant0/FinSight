@@ -28,6 +28,7 @@ export default function FinancialEducationScreen() {
     title: 'Financial Education',
     summary: 'Plain-language Nigerian financial literacy and scam prevention guides.',
     availableActions: ['Listen to financial guides'],
+    nextStepHint: 'Tap Listen to this guide on any card to hear plain-language financial guidance.',
   });
 
   return (

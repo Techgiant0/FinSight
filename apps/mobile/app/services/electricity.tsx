@@ -24,6 +24,9 @@ export default function ElectricityBillScreen() {
     title: 'Electricity Bill Payment',
     summary: 'Pay simulated Nigerian DISCO prepaid electricity bills.',
     availableActions: ['Choose DISCO', 'Enter meter number', 'Enter amount', 'Pay with PIN'],
+    nextStepHint: 'Select your electricity DISCO, check the meter number and amount, then enter your PIN in the masked field.',
+    validationError: error,
+    requiresAuth: true,
   });
 
   const handlePay = async () => {

@@ -35,7 +35,7 @@ export default function ResetPasswordScreen() {
   };
 
   return (
-    <ScreenShell title="Set new password" subtitle="Choose a strong password (at least 8 characters)." showAssistantChip={false}>
+    <ScreenShell title="Set new password" subtitle="Choose a strong password (at least 8 characters).">
       <View style={styles.field}>
         <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }}>New password</Text>
         <TextInput

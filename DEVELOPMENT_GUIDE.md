@@ -25,14 +25,24 @@
    ```
    *(Or for quick UI preview without native STT, run `npm run mobile` and scan with Expo Go on a physical Android device.)*
 
-## 3. Cloud APK Build Alternative (EAS Free Tier)
-When ready to generate an installable `.apk` without building locally:
-```bash
-npm install -g eas-cli
-eas login
-cd apps/mobile
-eas build -p android --profile preview
-```
+## 3. Cloud Android Dev Build & APK Alternative (EAS Free Tier)
+To test **live native Android Speech Recognition (`expo-speech-recognition`) and full TalkBack audio** without installing Android Studio locally:
+1. Install EAS CLI & sign in to a free Expo account:
+   ```bash
+   npm install -g eas-cli
+   eas login
+   ```
+2. Build an **Android Development Build APK** (includes `ExpoSpeechRecognition` native binary + Dev Client for connecting to your local Expo Metro server):
+   ```bash
+   cd apps/mobile
+   eas build --profile development --platform android
+   ```
+3. Or build a standalone installable preview APK:
+   ```bash
+   cd apps/mobile
+   eas build --profile preview --platform android
+   ```
+   > **Note on Stock Expo Go:** Opening FinSight in stock **Expo Go** is safe and will NOT crash (it uses `requireOptionalNativeModule` to detect missing native speech binaries cleanly). In Expo Go, voice interaction falls back gracefully to typed commands and clearly labelled sample phrase shortcuts.
 
 ## 4. Obtaining & Wiring Live Supabase + Gemini Credentials (Free Tier)
 1. **Supabase:** Create a free project at https://supabase.com -> copy **Project URL** and **anon public key** into `apps/mobile/.env`:

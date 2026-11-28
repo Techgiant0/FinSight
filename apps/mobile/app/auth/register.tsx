@@ -1,140 +1,191 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Controller, useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
-import { WarningCircle } from 'phosphor-react-native';
+import { CheckCircle, Microphone, SpeakerHigh, WarningCircle } from 'phosphor-react-native';
+import { AccessibleOnboardingEngine } from '@finsight/accessibility-core';
 import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
-import { TYPOGRAPHY } from '@finsight/design-system';
+import { TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
+import { bankingSimulator, sttProvider } from '../../src/lib/bankingClient.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 
-const registerSchema = z.object({
-  fullName: z.string().min(2, 'Enter your full name (at least 2 characters).'),
-  email: z.string().email('Enter a valid email address.'),
-  password: z.string().min(8, 'Password must be at least 8 characters.'),
-});
-
-type RegisterForm = z.infer<typeof registerSchema>;
-
-export default function RegisterScreen() {
+export default function GuidedRegisterScreen() {
   const router = useRouter();
-  const { palette } = useFinSight();
+  const { sdk, palette, preferences, isNativeSpeechAvailable } = useFinSight();
+  const sizes = getScaledFontSizes(preferences);
   const signInUser = useAppStore((s) => s.signInUser);
-  const [submitError, setSubmitError] = useState('');
 
-  const {
-    control,
-    handleSubmit,
-    formState: { errors },
-  } = useForm<RegisterForm>({
-    resolver: zodResolver(registerSchema),
-    defaultValues: { fullName: '', email: '', password: '' },
-  });
+  const engine = useMemo(() => new AccessibleOnboardingEngine(), []);
+  const [onboarding, setOnboarding] = useState(() => engine.getState());
+  const [stepInput, setStepInput] = useState('');
+  const [password, setPassword] = useState('');
+  const [passwordError, setPasswordError] = useState('');
+  const [micNote, setMicNote] = useState('');
 
   useScreenContext({
     screenId: 'register',
-    title: 'Create your FinSight account',
-    summary: 'Enter your full name, email address, and password to set up your simulated profile.',
-    availableActions: ['Enter full name', 'Enter email', 'Create password', 'Continue'],
+    title: 'Guided Account Registration',
+    summary: onboarding.lastPrompt,
+    availableActions: ['Speak or type your answer', 'Hear current step', 'Go back', 'Start again'],
+    nextStepHint: onboarding.lastPrompt,
+    validationError: onboarding.errorMessage ?? passwordError,
   });
 
-  const onSubmit = (data: RegisterForm) => {
-    setSubmitError('');
-    signInUser(data.fullName.trim(), data.email.trim());
+  const speakPrompt = (text: string) => {
+    void sdk.coordinator.announce({ text, priority: 'interrupt' });
+  };
+
+  const handleStepSubmit = (val: string) => {
+    const next = engine.submitSpokenOrTypedStep(val);
+    setOnboarding(next);
+    setStepInput('');
+    speakPrompt(next.lastPrompt);
+  };
+
+  const handleVoiceForNonSensitiveField = async () => {
+    setMicNote('');
+    if (!isNativeSpeechAvailable) {
+      setMicNote('Live mic requires an Android Dev Build / APK. Please type your answer below.');
+      return;
+    }
+    try {
+      const granted = await sttProvider.requestPermission();
+      if (!granted) {
+        setMicNote('Microphone permission denied. Type your answer below.');
+        return;
+      }
+      await sttProvider.startListening(preferences.preferredLanguage, {
+        onPartialResult: (partial) => setStepInput(partial),
+        onFinalResult: (finalTranscript) => {
+          const trimmed = finalTranscript.trim();
+          if (trimmed) {
+            handleStepSubmit(trimmed);
+          } else {
+            setMicNote('Nothing heard clearly. Please speak again or type below.');
+          }
+        },
+        onError: (msg) => setMicNote(msg),
+      });
+    } catch (err) {
+      setMicNote(err instanceof Error ? err.message : 'Microphone unavailable. Type your answer below.');
+    }
+  };
+
+  const handleCreateAccount = () => {
+    if (password.length < 8) {
+      const msg = 'Password must be at least 8 characters.';
+      setPasswordError(msg);
+      speakPrompt(msg);
+      return;
+    }
+    setPasswordError('');
+    signInUser(onboarding.fullName || 'Simon Samuel', onboarding.email || 'user@finsight.demo');
     router.push('/auth/verify');
   };
 
   return (
     <ScreenShell
       title="Create your account"
-      subtitle="Simulated onboarding preview. Never enter real banking passwords."
-      showAssistantChip={false}
+      subtitle="Step-by-step accessible registration. Passwords and PINs are never spoken aloud."
     >
-      <View style={styles.field}>
-        <Text style={[styles.label, { color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }]}>Full name</Text>
-        <Controller
-          control={control}
-          name="fullName"
-          render={({ field: { onChange, value } }) => (
-            <TextInput
-              value={value}
-              onChangeText={onChange}
-              placeholder="e.g. Simon Samuel"
-              placeholderTextColor={palette.muted}
-              accessibilityLabel="Full name"
-              style={[styles.input, { color: palette.ink, borderColor: palette.line }]}
-            />
-          )}
+      {/* Spoken Guidance Card */}
+      <View style={[styles.guideBox, { backgroundColor: palette.soft, borderColor: palette.line }]} accessibilityLiveRegion="polite">
+        <Text style={{ color: palette.ink, fontSize: sizes.body, fontFamily: TYPOGRAPHY.uiBold }}>
+          {onboarding.lastPrompt}
+        </Text>
+        <AccessibleButton
+          label="Hear this step aloud"
+          variant="secondary"
+          leftIcon={<SpeakerHigh size={18} color={palette.ink} />}
+          onPress={() => speakPrompt(onboarding.lastPrompt)}
         />
-        {errors.fullName ? (
-          <Text accessibilityLiveRegion="polite" style={{ color: palette.errorText, fontSize: 13 }}>
-            {errors.fullName.message}
-          </Text>
-        ) : null}
       </View>
 
-      <View style={styles.field}>
-        <Text style={[styles.label, { color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }]}>Email address</Text>
-        <Controller
-          control={control}
-          name="email"
-          render={({ field: { onChange, value } }) => (
-            <TextInput
-              value={value}
-              onChangeText={onChange}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              placeholder="you@example.com"
-              placeholderTextColor={palette.muted}
-              accessibilityLabel="Email address"
-              style={[styles.input, { color: palette.ink, borderColor: palette.line }]}
-            />
-          )}
-        />
-        {errors.email ? (
-          <Text accessibilityLiveRegion="polite" style={{ color: palette.errorText, fontSize: 13 }}>
-            {errors.email.message}
+      {(onboarding.step === 'collect_name' || onboarding.step === 'collect_email') ? (
+        <View style={styles.stepArea}>
+          <Text style={[styles.label, { color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }]}>
+            {onboarding.step === 'collect_name' ? 'Full name (required for account label)' : 'Email address (for recovery & sign-in)'}
           </Text>
-        ) : null}
-      </View>
+          <TextInput
+            value={stepInput}
+            onChangeText={setStepInput}
+            keyboardType={onboarding.step === 'collect_email' ? 'email-address' : 'default'}
+            autoCapitalize={onboarding.step === 'collect_email' ? 'none' : 'words'}
+            placeholder={onboarding.step === 'collect_name' ? 'e.g. Simon Samuel' : 'e.g. simon@example.com'}
+            placeholderTextColor={palette.muted}
+            accessibilityLabel={onboarding.step === 'collect_name' ? 'Enter your full name' : 'Enter your email address'}
+            style={[styles.input, { color: palette.ink, borderColor: palette.line, fontSize: sizes.body }]}
+          />
 
-      <View style={styles.field}>
-        <Text style={[styles.label, { color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }]}>Password</Text>
-        <Controller
-          control={control}
-          name="password"
-          render={({ field: { onChange, value } }) => (
-            <TextInput
-              value={value}
-              onChangeText={onChange}
-              secureTextEntry
-              placeholder="At least 8 characters"
-              placeholderTextColor={palette.muted}
-              accessibilityLabel="Password"
-              style={[styles.input, { color: palette.ink, borderColor: palette.line }]}
+          <AccessibleButton label="Continue" onPress={() => handleStepSubmit(stepInput)} />
+          <AccessibleButton
+            label={isNativeSpeechAvailable ? 'Speak answer' : 'Voice entry (requires Dev Build)'}
+            variant="secondary"
+            leftIcon={<Microphone size={18} color={palette.ink} />}
+            onPress={handleVoiceForNonSensitiveField}
+          />
+          {onboarding.step === 'collect_email' ? (
+            <AccessibleButton
+              label="Go back to name"
+              variant="ghost"
+              onPress={() => handleStepSubmit('go back')}
             />
-          )}
-        />
-        {errors.password ? (
-          <Text accessibilityLiveRegion="polite" style={{ color: palette.errorText, fontSize: 13 }}>
-            {errors.password.message}
-          </Text>
-        ) : null}
-      </View>
-
-      {submitError ? (
-        <View style={[styles.errBox, { backgroundColor: palette.errorBg }]}>
-          <WarningCircle size={18} color={palette.errorText} />
-          <Text style={{ color: palette.errorText }}>{submitError}</Text>
+          ) : null}
         </View>
       ) : null}
 
-      <AccessibleButton label="Continue" onPress={handleSubmit(onSubmit)} />
+      {onboarding.step === 'review_profile' ? (
+        <View style={[styles.reviewCard, { backgroundColor: palette.soft }]}>
+          <Text style={{ color: palette.muted, fontSize: 13 }}>Name</Text>
+          <Text style={{ color: palette.ink, fontSize: 17, fontFamily: TYPOGRAPHY.uiBold }}>{onboarding.fullName}</Text>
+          <Text style={{ color: palette.muted, fontSize: 13, marginTop: 8 }}>Email</Text>
+          <Text style={{ color: palette.ink, fontSize: 17, fontFamily: TYPOGRAPHY.uiBold }}>{onboarding.email}</Text>
+
+          <View style={{ gap: 10, marginTop: 12 }}>
+            <AccessibleButton label="Confirm details" onPress={() => handleStepSubmit('confirm')} />
+            <AccessibleButton label="Change name" variant="secondary" onPress={() => handleStepSubmit('change name')} />
+            <AccessibleButton label="Change email" variant="secondary" onPress={() => handleStepSubmit('change email')} />
+          </View>
+        </View>
+      ) : null}
+
+      {onboarding.step === 'create_password' ? (
+        <View style={styles.stepArea}>
+          <View style={[styles.privacyNote, { backgroundColor: palette.soft }]}>
+            <CheckCircle size={18} color={palette.brand} weight="fill" />
+            <Text style={{ color: palette.ink, flex: 1, fontSize: 13 }}>
+              For your security, passwords are entered using this masked field and never spoken aloud.
+            </Text>
+          </View>
+          <Text style={[styles.label, { color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }]}>
+            Create password (minimum 8 characters)
+          </Text>
+          <TextInput
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry
+            placeholder="At least 8 characters"
+            placeholderTextColor={palette.muted}
+            accessibilityLabel="Create password. At least 8 characters."
+            style={[styles.input, { color: palette.ink, borderColor: palette.line, fontSize: sizes.body }]}
+          />
+          <AccessibleButton label="Create account & verify email" onPress={handleCreateAccount} />
+          <AccessibleButton label="Go back to email" variant="ghost" onPress={() => handleStepSubmit('go back')} />
+        </View>
+      ) : null}
+
+      {onboarding.errorMessage || passwordError || micNote ? (
+        <View accessibilityLiveRegion="assertive" style={[styles.errBox, { backgroundColor: palette.errorBg }]}>
+          <WarningCircle size={18} color={palette.errorText} />
+          <Text style={{ color: palette.errorText, flex: 1 }}>
+            {onboarding.errorMessage || passwordError || micNote}
+          </Text>
+        </View>
+      ) : null}
+
       <AccessibleButton
         label="Already have an account? Sign in"
-        variant="secondary"
+        variant="ghost"
         onPress={() => router.replace('/auth/login')}
       />
     </ScreenShell>
@@ -142,9 +193,11 @@ export default function RegisterScreen() {
 }
 
 const styles = StyleSheet.create({
-  field: { gap: 6 },
+  guideBox: { padding: 16, borderRadius: 12, borderWidth: 1, gap: 10 },
+  stepArea: { gap: 10 },
   label: { fontSize: 14 },
-  input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 14, minHeight: 52, fontSize: 16 },
-  errBox: { flexDirection: 'row', gap: 8, padding: 12, borderRadius: 8, alignItems: 'center' },
+  input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 14, minHeight: 54 },
+  reviewCard: { padding: 16, borderRadius: 12, gap: 4 },
+  privacyNote: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 10 },
+  errBox: { flexDirection: 'row', gap: 8, padding: 12, borderRadius: 10, alignItems: 'center' },
 });
-

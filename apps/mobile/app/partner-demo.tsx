@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -8,19 +8,21 @@ import {
   AccessibleAmountText,
   AccessibleButton,
   FinSightProvider,
+  FirstLaunchAccessibilityCard,
+  PersistentAssistantBar,
   useFinSight,
+  useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { NairaTrustMockAdapter } from '@finsight/banking-simulator';
 import { SPACING, TOUCH_TARGETS, TYPOGRAPHY } from '@finsight/design-system';
 import { formatNaira, nairaToKobo } from '@finsight/shared-types';
-import { hapticsProvider, ttsProvider } from '../src/lib/bankingClient.ts';
-import { Pressable } from 'react-native';
+import { hapticsProvider, sttProvider, ttsProvider } from '../src/lib/bankingClient.ts';
 
 /**
  * Independent Partner Bank Adapter Demo ("NairaTrust Microfinance Bank").
- * Proves that the exact same @finsight/accessibility-core and @finsight/accessibility-react-native
- * SDK integrates into a completely separate host banking application with its own adapter,
- * distinct branding, distinct fee schedule (₦25), and host-controlled authorisation.
+ * Adopts the exact same @finsight/accessibility-core + @finsight/accessibility-react-native
+ * SDK (including FirstLaunchAccessibilityCard, PersistentAssistantBar, screen context,
+ * and multi-turn transfers) while retaining NairaTrust's own branding and host-controlled auth.
  */
 const nairaTrustAdapter = new NairaTrustMockAdapter();
 
@@ -31,6 +33,15 @@ function NairaTrustHostApp() {
   const [command, setCommand] = useState('What is my balance?');
   const [pin, setPin] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
+  const [showOnboardingCard, setShowOnboardingCard] = useState(false);
+
+  useScreenContext({
+    screenId: 'nairatrust_home',
+    title: 'NairaTrust Partner Dashboard',
+    summary: 'Simulated partner banking app powered by FinSight Accessibility SDK.',
+    availableActions: ['Check balance', 'Send money to Tunde or Ngozi', 'View NairaTrust activity'],
+    nextStepHint: 'Use the persistent assistant bar below to check your NairaTrust balance or send money.',
+  });
 
   const { data: accounts = [] } = useQuery({
     queryKey: ['nairatrust-accounts'],
@@ -61,7 +72,7 @@ function NairaTrustHostApp() {
     clearPendingReview();
     setPin('');
     setStatusMsg(result.receiptSummaryText);
-    await sdk.coordinator.announce({ text: result.receiptSummaryText, priority: 'interrupt' });
+    await sdk.notifyTransferOutcome(result);
   };
 
   return (
@@ -85,11 +96,24 @@ function NairaTrustHostApp() {
       <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         <View style={styles.brandRow}>
           <Bank size={26} color="#1E293B" weight="fill" />
-          <View>
+          <View style={{ flex: 1 }}>
             <Text style={styles.brandTitle}>NairaTrust MFB</Text>
             <Text style={styles.brandSub}>Powered by FinSight Accessibility SDK v{sdk.version}</Text>
           </View>
+          <Pressable
+            onPress={() => setShowOnboardingCard((s) => !s)}
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel="Toggle SDK first-launch accessibility selector"
+            style={styles.a11yToggle}
+          >
+            <Text style={{ color: '#1E3A8A', fontSize: 12, fontFamily: TYPOGRAPHY.uiBold }}>
+              {showOnboardingCard ? 'Hide Modes' : 'A11y Modes'}
+            </Text>
+          </Pressable>
         </View>
+
+        {showOnboardingCard ? <FirstLaunchAccessibilityCard /> : null}
 
         <View style={styles.ntCard}>
           <Text style={styles.ntLabel}>NairaTrust Balance · {account?.accountName}</Text>
@@ -175,6 +199,9 @@ function NairaTrustHostApp() {
           </View>
         ))}
       </ScrollView>
+
+      {/* Host bank mounts the exact same reusable SDK PersistentAssistantBar */}
+      <PersistentAssistantBar />
     </SafeAreaView>
   );
 }
@@ -184,6 +211,7 @@ export default function PartnerDemoScreen() {
     () => ({
       bankingAdapter: nairaTrustAdapter,
       ttsProvider,
+      sttProvider,
       hapticsProvider,
       initialPreferences: { themeMode: 'light' as const, assistantSpeechEnabled: true },
     }),
@@ -215,6 +243,15 @@ const styles = StyleSheet.create({
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   brandTitle: { fontSize: 20, fontFamily: TYPOGRAPHY.uiBold, color: '#0F172A' },
   brandSub: { fontSize: 12, color: '#475569' },
+  a11yToggle: {
+    borderWidth: 1,
+    borderColor: '#1E3A8A',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    minHeight: 36,
+    justifyContent: 'center',
+  },
   ntCard: { backgroundColor: '#1E3A8A', padding: 16, borderRadius: 12, gap: 6 },
   ntLabel: { color: '#DBEAFE', fontSize: 13 },
   ntBalance: { color: '#FFFFFF', fontSize: 30 },
@@ -238,4 +275,3 @@ const styles = StyleSheet.create({
   statusBox: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#D1FAE5', padding: 12, borderRadius: 10 },
   txRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#E2E8F0' },
 });
-

@@ -25,6 +25,7 @@ import {
 import {
   AccessibleAmountText,
   AccessibleButton,
+  PersistentAssistantBar,
   useFinSight,
   useScreenContext,
 } from '@finsight/accessibility-react-native';
@@ -52,12 +53,13 @@ function getLagosGreeting(): string {
 
 export default function HomeDashboardScreen() {
   const router = useRouter();
-  const { sdk, palette, preferences, toggleTheme, updatePreferences } = useFinSight();
+  const { sdk, palette, preferences, toggleTheme, updatePreferences, pendingReview, sendUtterance } = useFinSight();
   const sizes = getScaledFontSizes(preferences);
   const userFullName = useAppStore((s) => s.userFullName);
   const unreadCount = useAppStore((s) => s.notifications.filter((n) => !n.isRead).length);
   const setSelectedTransaction = useAppStore((s) => s.setSelectedTransaction);
   const resetTransferDraft = useAppStore((s) => s.resetTransferDraft);
+  const setTransferPreview = useAppStore((s) => s.setTransferPreview);
   const demoPreset = useAppStore((s) => s.demoPreset);
   const [copyBanner, setCopyBanner] = useState('');
 
@@ -74,6 +76,8 @@ export default function HomeDashboardScreen() {
 
   const firstName = useMemo(() => userFullName.split(' ')[0] || 'Simon', [userFullName]);
   const hidden = preferences.hideBalancesVisually;
+  const isLowVision = preferences.interactionMode === 'low_vision';
+  const isVoiceFirst = preferences.interactionMode === 'voice_first';
 
   useScreenContext({
     screenId: 'home',
@@ -82,19 +86,24 @@ export default function HomeDashboardScreen() {
       ? `Your available balance is ${hidden ? 'currently hidden' : koboToSpokenNaira(primaryAccount.availableBalanceKobo)}.`
       : 'Loading your account summary.',
     availableActions: [
+      'Check balance',
       'Send money',
       'Receive money',
       'Talk to FinSight',
-      'Read my balance',
       'Open transactions',
       'Airtime and bills',
     ],
+    nextStepHint: 'You can tap Hear my balance, start a voice transfer, or use Send money.',
   });
 
   const handleCopyAccount = async () => {
     if (!primaryAccount) return;
-    await Clipboard.setStringAsync(`${primaryAccount.accountNumber} · ${primaryAccount.accountName} · FinSight Demo`);
-    setCopyBanner('Demo account number copied');
+    try {
+      await Clipboard.setStringAsync(`${primaryAccount.accountNumber} · ${primaryAccount.accountName} · FinSight Demo`);
+      setCopyBanner('Demo account number copied');
+    } catch {
+      setCopyBanner(`Account number: ${primaryAccount.accountNumber}`);
+    }
     setTimeout(() => setCopyBanner(''), 3000);
   };
 
@@ -103,7 +112,7 @@ export default function HomeDashboardScreen() {
     await sdk.coordinator.announce({
       text: `Your available balance is ${koboToSpokenNaira(primaryAccount.availableBalanceKobo)}.`,
       priority: 'interrupt',
-      containsSensitiveInfo: false, // User explicitly tapped Read balance
+      containsSensitiveInfo: false,
     });
   };
 
@@ -116,11 +125,17 @@ export default function HomeDashboardScreen() {
             FinSight
           </Text>
           <View style={styles.brandRight}>
-            <View style={[styles.demoPill, { backgroundColor: palette.demoBadgeBg }]}>
-              <Text style={[styles.demoText, { color: palette.demoBadgeText, fontFamily: TYPOGRAPHY.uiSemiBold }]}>
-                Demo account
+            <Pressable
+              onPress={() => router.push('/settings/accessibility')}
+              accessible
+              accessibilityRole="button"
+              accessibilityLabel={`Interaction mode: ${preferences.interactionMode.replace('_', '-')}. Tap to switch`}
+              style={[styles.modePill, { backgroundColor: palette.soft, borderColor: palette.line }]}
+            >
+              <Text style={[styles.demoText, { color: palette.ink, fontFamily: TYPOGRAPHY.uiSemiBold }]}>
+                {isVoiceFirst ? 'Voice-first' : isLowVision ? 'Low-vision' : 'Demo account'}
               </Text>
-            </View>
+            </Pressable>
             <Pressable
               onPress={() => router.push('/notifications')}
               accessible
@@ -130,6 +145,9 @@ export default function HomeDashboardScreen() {
             >
               <Bell size={22} color={palette.ink} />
               {unreadCount > 0 ? <View style={[styles.dot, { backgroundColor: palette.focusRing }]} /> : null}
+              {isLowVision ? (
+                <Text style={{ color: palette.ink, fontSize: 10, fontFamily: TYPOGRAPHY.uiBold }}>Alerts</Text>
+              ) : null}
             </Pressable>
             <Pressable
               onPress={toggleTheme}
@@ -143,6 +161,9 @@ export default function HomeDashboardScreen() {
               ) : (
                 <Moon size={22} color={palette.ink} />
               )}
+              {isLowVision ? (
+                <Text style={{ color: palette.ink, fontSize: 10, fontFamily: TYPOGRAPHY.uiBold }}>Theme</Text>
+              ) : null}
             </Pressable>
           </View>
         </View>
@@ -155,14 +176,42 @@ export default function HomeDashboardScreen() {
           {`${getLagosGreeting()}\n${firstName}`}
         </Text>
 
-        {/* Balance Card (Ocean Wave) */}
+        {/* Voice-First Mode: Conversational Command Deck prioritised first */}
+        {isVoiceFirst ? (
+          <View style={[styles.voiceFirstDeck, { backgroundColor: palette.soft, borderColor: palette.brand }]}>
+            <Text accessibilityRole="header" style={{ color: palette.ink, fontSize: sizes.h2, fontFamily: TYPOGRAPHY.uiBold }}>
+              Voice-First Quick Actions
+            </Text>
+            <Text style={{ color: palette.muted, fontSize: sizes.label, fontFamily: TYPOGRAPHY.uiRegular }}>
+              Tap any guided action or speak using the assistant bar below.
+            </Text>
+            <AccessibleButton
+              label="Hear my available balance"
+              leftIcon={<SpeakerHigh size={20} color={palette.onBrand} />}
+              onPress={handleSpeakBalance}
+            />
+            <AccessibleButton
+              label="Start voice-guided transfer"
+              variant="accent"
+              leftIcon={<Microphone size={20} color={palette.onAccent} weight="fill" />}
+              onPress={() => router.push('/assistant')}
+            />
+            <AccessibleButton
+              label="Hear my last transactions"
+              variant="secondary"
+              onPress={() => void sendUtterance('Read my last five transactions', true)}
+            />
+          </View>
+        ) : null}
+
+        {/* Balance Card (Ocean Wave — simplified high-contrast background in Low-Vision) */}
         <ImageBackground
-          source={require('../../assets/images/finsight-wave.png')}
+          source={isLowVision ? undefined : require('../../assets/images/finsight-wave.png')}
           style={[styles.balanceCard, { backgroundColor: palette.balanceCardBg }]}
           imageStyle={styles.balanceWaveImage}
           resizeMode="stretch"
         >
-          <View style={[styles.balanceOverlay, { backgroundColor: palette.balanceCardOverlay }]} />
+          {!isLowVision ? <View style={[styles.balanceOverlay, { backgroundColor: palette.balanceCardOverlay }]} /> : null}
           <View style={styles.balanceTop}>
             <Text style={[styles.balanceLabel, { color: palette.balanceCardText, fontFamily: TYPOGRAPHY.uiMedium }]}>
               Available balance
@@ -228,9 +277,9 @@ export default function HomeDashboardScreen() {
           </Text>
         ) : null}
 
-        {/* Action Pair */}
-        <View style={styles.actionPair}>
-          <View style={styles.actionCol}>
+        {/* Action Pair (stacks vertically in Low-Vision mode for maximum tap size & clarity) */}
+        <View style={isLowVision ? styles.actionStack : styles.actionPair}>
+          <View style={isLowVision ? undefined : styles.actionCol}>
             <AccessibleButton
               label="Send money"
               onPress={() => {
@@ -241,7 +290,7 @@ export default function HomeDashboardScreen() {
               accessibilityHint="Start a simulated bank transfer"
             />
           </View>
-          <View style={styles.actionCol}>
+          <View style={isLowVision ? undefined : styles.actionCol}>
             <AccessibleButton
               label="Receive money"
               variant="secondary"
@@ -252,35 +301,39 @@ export default function HomeDashboardScreen() {
           </View>
         </View>
 
-        {/* Prominent Talk to FinSight CTA */}
-        <AccessibleButton
-          label="Talk to FinSight"
-          variant="accent"
-          onPress={() => router.push('/assistant')}
-          leftIcon={<Microphone size={22} color={palette.onAccent} weight="fill" />}
-          rightIcon={<ArrowRight size={20} color={palette.onAccent} weight="bold" />}
-          accessibilityHint="Ask for your balance, send money by voice, or understand spending"
-        />
+        {!isVoiceFirst ? (
+          <AccessibleButton
+            label="Talk to FinSight"
+            variant="accent"
+            onPress={() => router.push('/assistant')}
+            leftIcon={<Microphone size={22} color={palette.onAccent} weight="fill" />}
+            rightIcon={<ArrowRight size={20} color={palette.onAccent} weight="bold" />}
+            accessibilityHint="Ask for your balance, send money by voice, or understand spending"
+          />
+        ) : null}
 
-        {/* Everyday Nigerian Services Strip */}
-        <View style={styles.quickStrip}>
+        {/* Everyday Nigerian Services (2x2 large tiles in Low-Vision, 4-col in Standard) */}
+        <View style={isLowVision ? styles.quickGridLowVision : styles.quickStrip}>
           {[
-            { label: 'Airtime', route: '/services/airtime', Icon: PhoneCall },
-            { label: 'Bills', route: '/services/electricity', Icon: Lightning },
-            { label: 'Budgets', route: '/services/budgets', Icon: Wallet },
-            { label: 'Savings', route: '/services/savings', Icon: PiggyBank },
-          ].map(({ label, route, Icon }) => (
+            { label: 'Airtime', fullLabel: 'Buy Airtime & Data', route: '/services/airtime', Icon: PhoneCall },
+            { label: 'Bills', fullLabel: 'Electricity Bills', route: '/services/electricity', Icon: Lightning },
+            { label: 'Budgets', fullLabel: 'Monthly Budgets', route: '/services/budgets', Icon: Wallet },
+            { label: 'Savings', fullLabel: 'Savings Goals', route: '/services/savings', Icon: PiggyBank },
+          ].map(({ label, fullLabel, route, Icon }) => (
             <Pressable
               key={label}
               onPress={() => router.push(route as never)}
               accessible
               accessibilityRole="button"
-              accessibilityLabel={label}
-              style={[styles.quickItem, { backgroundColor: palette.soft }]}
+              accessibilityLabel={fullLabel}
+              style={[
+                isLowVision ? styles.quickItemLowVision : styles.quickItem,
+                { backgroundColor: palette.soft, borderColor: palette.line, borderWidth: isLowVision ? 2 : 0 },
+              ]}
             >
-              <Icon size={20} color={palette.brand} />
-              <Text style={[styles.quickLabel, { color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }]}>
-                {label}
+              <Icon size={isLowVision ? 24 : 20} color={palette.brand} />
+              <Text style={[styles.quickLabel, { color: palette.ink, fontSize: isLowVision ? sizes.label : 12, fontFamily: TYPOGRAPHY.uiSemiBold }]}>
+                {isLowVision ? fullLabel : label}
               </Text>
             </Pressable>
           ))}
@@ -331,6 +384,17 @@ export default function HomeDashboardScreen() {
           </Text>
         </View>
       </ScrollView>
+
+      {/* Persistent SDK Assistant Bar docked predictably above tabs */}
+      <PersistentAssistantBar
+        onOpenFullAssistant={() => router.push('/assistant')}
+        onStartAuthForPreview={() => {
+          if (pendingReview) {
+            setTransferPreview(pendingReview);
+            router.push('/transfer/review');
+          }
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -340,7 +404,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: SPACING.lg,
     paddingTop: SPACING.sm,
-    paddingBottom: 28,
+    paddingBottom: 20,
     gap: 16,
   },
   brandbar: {
@@ -357,16 +421,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
   },
-  demoPill: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+  modePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderRadius: 6,
+    borderWidth: 1,
     marginRight: 4,
+    minHeight: 36,
+    justifyContent: 'center',
   },
   demoText: { fontSize: 11 },
   iconBtn: {
-    width: TOUCH_TARGETS.minControlHeight,
-    height: TOUCH_TARGETS.minControlHeight,
+    minWidth: TOUCH_TARGETS.minControlHeight,
+    minHeight: TOUCH_TARGETS.minControlHeight,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
@@ -382,6 +449,12 @@ const styles = StyleSheet.create({
   greeting: {
     letterSpacing: -1.1,
     lineHeight: 34,
+  },
+  voiceFirstDeck: {
+    borderRadius: 14,
+    borderWidth: 2,
+    padding: 16,
+    gap: 10,
   },
   balanceCard: {
     borderRadius: 14,
@@ -446,10 +519,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 10,
   },
+  actionStack: {
+    gap: 10,
+  },
   actionCol: { flex: 1 },
   quickStrip: {
     flexDirection: 'row',
     gap: 8,
+  },
+  quickGridLowVision: {
+    gap: 10,
   },
   quickItem: {
     flex: 1,
@@ -460,7 +539,15 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingVertical: 8,
   },
-  quickLabel: { fontSize: 12 },
+  quickItemLowVision: {
+    flexDirection: 'row',
+    minHeight: 58,
+    borderRadius: 10,
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+  },
+  quickLabel: {},
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -486,4 +573,3 @@ const styles = StyleSheet.create({
   },
   demoNoteText: { fontSize: 12 },
 });
-

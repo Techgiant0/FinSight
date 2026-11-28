@@ -22,6 +22,7 @@ export default function SavingsGoalsScreen() {
     title: 'Savings Goals',
     summary: 'Simulated personal savings milestones. Not a deposit or investment product.',
     availableActions: ['Add ₦2,000 simulated top-up'],
+    nextStepHint: 'Select a savings goal below to hear your progress or add a simulated top-up.',
   });
 
   const handleTopUp = async (goalId: string, title: string) => {

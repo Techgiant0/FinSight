@@ -33,6 +33,9 @@ export default function AirtimeAndDataScreen() {
     title: 'Airtime & Data Purchase',
     summary: 'Buy simulated airtime or mobile data for Nigerian networks.',
     availableActions: ['Select network', 'Enter phone number', 'Enter amount', 'Pay with PIN'],
+    nextStepHint: 'Choose a network, confirm phone number and amount, then enter your 4-digit PIN (never spoken aloud).',
+    validationError: error,
+    requiresAuth: true,
   });
 
   const handlePay = async () => {

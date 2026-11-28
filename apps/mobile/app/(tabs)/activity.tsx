@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { MagnifyingGlass } from 'phosphor-react-native';
 import {
   AccessibleButton,
+  PersistentAssistantBar,
   useFinSight,
   useScreenContext,
 } from '@finsight/accessibility-react-native';
@@ -36,6 +37,7 @@ export default function ActivityScreen() {
     title: 'Activity',
     summary: `Showing ${transactions.length} transactions.`,
     availableActions: ['Filter All, Sent, or Received', 'Search transactions', 'View account statements'],
+    nextStepHint: 'Tap any transaction to hear or view its full receipt, or open Account Statements below.',
   });
 
   return (
@@ -123,6 +125,7 @@ export default function ActivityScreen() {
           onPress={() => router.push('/statements')}
         />
       </ScrollView>
+      <PersistentAssistantBar onOpenFullAssistant={() => router.push('/assistant')} />
     </SafeAreaView>
   );
 }

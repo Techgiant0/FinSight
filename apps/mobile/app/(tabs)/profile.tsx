@@ -17,6 +17,7 @@ import {
 } from 'phosphor-react-native';
 import {
   AccessibleButton,
+  PersistentAssistantBar,
   useFinSight,
   useScreenContext,
 } from '@finsight/accessibility-react-native';
@@ -45,6 +46,7 @@ export default function ProfileScreen() {
       'Security and PIN settings',
       'Reset demo data',
     ],
+    nextStepHint: 'Choose Accessibility preferences to switch between Voice-First, Low-Vision, or Standard mode.',
   });
 
   const menuItems = [
@@ -126,6 +128,7 @@ export default function ProfileScreen() {
           />
         </View>
       </ScrollView>
+      <PersistentAssistantBar onOpenFullAssistant={() => router.push('/assistant')} />
     </SafeAreaView>
   );
 }

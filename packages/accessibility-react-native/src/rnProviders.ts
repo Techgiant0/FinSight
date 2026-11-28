@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import * as Speech from 'expo-speech';
 import * as Haptics from 'expo-haptics';
 import type { SupportedPrototypeLanguage } from '@finsight/shared-types';
@@ -13,22 +14,83 @@ import type {
   TTSProvider,
 } from '@finsight/voice-engine';
 
+export interface ExpoSpeechRecognitionLike {
+  requestPermissionsAsync: () => Promise<{ granted: boolean }>;
+  start: (opts: { lang: string; interimResults: boolean }) => void;
+  stop: () => void;
+  abort: () => void;
+  addListener: (event: string, cb: (payload: unknown) => void) => { remove: () => void };
+}
+
+/**
+ * Safely probes Expo's optional native module registry without throwing
+ * `Cannot find native module 'ExpoSpeechRecognition'` inside Expo Go.
+ */
+export function probeOptionalNativeSpeechModule(): ExpoSpeechRecognitionLike | null {
+  try {
+    if (Platform.OS === 'web') {
+      const hasWebSpeech =
+        typeof globalThis !== 'undefined' &&
+        ('SpeechRecognition' in globalThis || 'webkitSpeechRecognition' in globalThis);
+      if (!hasWebSpeech) return null;
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const webMod = require('expo-speech-recognition');
+      return webMod?.ExpoSpeechRecognitionModule ?? null;
+    }
+
+    // Native (Android / iOS): NEVER call require('expo-speech-recognition') directly,
+    // because its top-level import executes requireNativeModule() which throws in Expo Go!
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const core = require('expo-modules-core') as {
+      requireOptionalNativeModule?: <T>(name: string) => T | null;
+    };
+    if (typeof core?.requireOptionalNativeModule !== 'function') {
+      return null;
+    }
+    const nativeMod = core.requireOptionalNativeModule<ExpoSpeechRecognitionLike>('ExpoSpeechRecognition');
+    if (!nativeMod) {
+      return null;
+    }
+    // Native module is genuinely compiled into this Dev Build / APK: safe to load JS wrapper
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('expo-speech-recognition');
+    return (mod?.ExpoSpeechRecognitionModule as ExpoSpeechRecognitionLike | undefined) ?? nativeMod;
+  } catch {
+    return null;
+  }
+}
+
 export class ExpoTTSProvider implements TTSProvider {
   public readonly id = 'expo-speech';
+  private playbackListeners = new Set<() => void>();
+  private speakingFlag = false;
+
+  public onPlaybackComplete(listener: () => void): () => void {
+    this.playbackListeners.add(listener);
+    return () => this.playbackListeners.delete(listener);
+  }
+
+  private notifyPlaybackDone(): void {
+    this.speakingFlag = false;
+    for (const cb of this.playbackListeners) {
+      cb();
+    }
+  }
 
   public async speak(text: string, options?: TTSSpeakOptions): Promise<void> {
     await this.stop();
     return new Promise((resolve) => {
       let settled = false;
-      const done = () => {
+      const settleStart = () => {
         if (!settled) {
           settled = true;
           resolve();
         }
       };
-      // Resolve promptly so UI updates are never blocked by speech duration or headless web audio
-      const safetyTimer = setTimeout(done, 150);
+      // Resolve promptly so UI updates are never blocked by speech duration or headless audio
+      const safetyTimer = setTimeout(settleStart, 150);
       try {
+        this.speakingFlag = true;
         Speech.speak(text, {
           language: options?.language === 'pcm-NG' ? 'en-NG' : (options?.language ?? 'en-NG'),
           rate: options?.rate ?? 0.95,
@@ -36,40 +98,46 @@ export class ExpoTTSProvider implements TTSProvider {
           onStart: () => {
             options?.onStart?.();
             clearTimeout(safetyTimer);
-            done();
+            settleStart();
           },
           onDone: () => {
             options?.onDone?.();
             clearTimeout(safetyTimer);
-            done();
+            settleStart();
+            this.notifyPlaybackDone();
           },
           onStopped: () => {
             options?.onStopped?.();
             clearTimeout(safetyTimer);
-            done();
+            settleStart();
+            this.speakingFlag = false;
           },
           onError: (err) => {
             options?.onError?.(err);
             clearTimeout(safetyTimer);
-            done();
+            settleStart();
+            this.speakingFlag = false;
           },
         });
       } catch {
         clearTimeout(safetyTimer);
-        done();
+        this.speakingFlag = false;
+        settleStart();
       }
     });
   }
 
   public async stop(): Promise<void> {
+    this.speakingFlag = false;
     try {
       await Speech.stop();
     } catch {
-      // Ignore if nothing speaking
+      // Ignore if speech module unavailable
     }
   }
 
   public async isSpeaking(): Promise<boolean> {
+    if (this.speakingFlag) return true;
     try {
       return await Speech.isSpeakingAsync();
     } catch {
@@ -80,6 +148,7 @@ export class ExpoTTSProvider implements TTSProvider {
 
 export class ExpoHapticsProvider implements HapticsProvider {
   public async trigger(pattern: HapticPattern): Promise<void> {
+    if (Platform.OS === 'web') return;
     try {
       switch (pattern) {
         case 'listening_start':
@@ -97,36 +166,33 @@ export class ExpoHapticsProvider implements HapticsProvider {
           break;
       }
     } catch {
-      // Haptics unavailable on emulator/web
+      // Haptics unavailable on emulator/unsupported hardware
     }
   }
 }
 
 /**
  * Adaptive Native STT Provider:
- * Uses `expo-speech-recognition` when compiled into an Android Dev Build / APK.
- * Fails gracefully with a clear message when running inside stock Expo Go.
+ * Uses `requireOptionalNativeModule('ExpoSpeechRecognition')` so Expo Go never crashes
+ * with `Cannot find native module 'ExpoSpeechRecognition'`, while preserving full native
+ * Android SpeechRecognizer support inside EAS Dev Builds and APKs.
  */
 export class NativeSpeechRecognitionProvider implements STTProvider {
   public readonly id = 'expo-speech-recognition';
-  private moduleRef: {
-    requestPermissionsAsync: () => Promise<{ granted: boolean }>;
-    start: (opts: { lang: string; interimResults: boolean }) => void;
-    stop: () => void;
-    abort: () => void;
-    addListener: (event: string, cb: (payload: unknown) => void) => { remove: () => void };
-  } | null = null;
+  private moduleRef: ExpoSpeechRecognitionLike | null = null;
+  private probed = false;
+  private probeFn: () => ExpoSpeechRecognitionLike | null;
   private subs: Array<{ remove: () => void }> = [];
 
-  private loadNativeModule() {
-    if (this.moduleRef) return this.moduleRef;
+  constructor(probeFn: () => ExpoSpeechRecognitionLike | null = probeOptionalNativeSpeechModule) {
+    this.probeFn = probeFn;
+  }
+
+  private loadNativeModule(): ExpoSpeechRecognitionLike | null {
+    if (this.probed) return this.moduleRef;
+    this.probed = true;
     try {
-      // Dynamic require so Expo Go does not crash on boot when native module is absent
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const mod = require('expo-speech-recognition');
-      if (mod?.ExpoSpeechRecognitionModule) {
-        this.moduleRef = mod.ExpoSpeechRecognitionModule;
-      }
+      this.moduleRef = this.probeFn();
     } catch {
       this.moduleRef = null;
     }
@@ -140,15 +206,19 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
   public async requestPermission(): Promise<boolean> {
     const mod = this.loadNativeModule();
     if (!mod) return false;
-    const res = await mod.requestPermissionsAsync();
-    return res.granted;
+    try {
+      const res = await mod.requestPermissionsAsync();
+      return Boolean(res?.granted);
+    } catch {
+      return false;
+    }
   }
 
   public async startListening(language: SupportedPrototypeLanguage, callbacks: STTCallbacks): Promise<void> {
     const mod = this.loadNativeModule();
     if (!mod) {
       callbacks.onError(
-        'Native speech recognition requires an Android Dev Build / APK. Use the text box or demo voice command below.',
+        'Live microphone recognition requires an Android development build or standalone APK (not supported in stock Expo Go). You can type your request or use the simulated sample phrases.',
         'UNAVAILABLE',
       );
       return;
@@ -156,44 +226,66 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
 
     this.clearListeners();
 
-    this.subs.push(
-      mod.addListener('result', (event: unknown) => {
-        const e = event as { isFinal?: boolean; results?: Array<{ transcript?: string }> };
-        const transcript = e.results?.[0]?.transcript ?? '';
-        if (!transcript) return;
-        if (e.isFinal) {
-          callbacks.onFinalResult(transcript);
-        } else {
-          callbacks.onPartialResult?.(transcript);
-        }
-      }),
-    );
+    try {
+      this.subs.push(
+        mod.addListener('result', (event: unknown) => {
+          const e = event as { isFinal?: boolean; results?: Array<{ transcript?: string }> };
+          const transcript = e.results?.[0]?.transcript ?? '';
+          if (!transcript) return;
+          if (e.isFinal) {
+            callbacks.onFinalResult(transcript);
+          } else {
+            callbacks.onPartialResult?.(transcript);
+          }
+        }),
+      );
 
-    this.subs.push(
-      mod.addListener('error', (event: unknown) => {
-        const e = event as { error?: string; message?: string };
-        callbacks.onError(e.message ?? 'Speech recognition failed', e.error === 'not-allowed' ? 'PERMISSION_DENIED' : 'NO_SPEECH');
-      }),
-    );
+      this.subs.push(
+        mod.addListener('error', (event: unknown) => {
+          const e = event as { error?: string; message?: string };
+          callbacks.onError(
+            e.message ?? 'Speech recognition could not hear clearly. Try again or type instead.',
+            e.error === 'not-allowed' ? 'PERMISSION_DENIED' : 'NO_SPEECH',
+          );
+        }),
+      );
 
-    mod.start({
-      lang: language === 'pcm-NG' ? 'en-NG' : 'en-NG',
-      interimResults: true,
-    });
+      mod.start({
+        lang: language === 'pcm-NG' ? 'en-NG' : 'en-NG',
+        interimResults: true,
+      });
+    } catch (err) {
+      callbacks.onError(
+        err instanceof Error ? err.message : 'Unable to start speech recognition.',
+        'UNAVAILABLE',
+      );
+    }
   }
 
   public async stopListening(): Promise<void> {
-    this.loadNativeModule()?.stop();
+    try {
+      this.loadNativeModule()?.stop();
+    } catch {
+      // Ignore stop failures when not actively listening
+    }
   }
 
   public async abort(): Promise<void> {
-    this.loadNativeModule()?.abort();
+    try {
+      this.loadNativeModule()?.abort();
+    } catch {
+      // Ignore abort errors
+    }
     this.clearListeners();
   }
 
   private clearListeners(): void {
     for (const s of this.subs) {
-      s.remove();
+      try {
+        s.remove();
+      } catch {
+        // Ignore
+      }
     }
     this.subs = [];
   }
@@ -264,4 +356,3 @@ export class EdgeFunctionLLMProvider implements LLMProvider {
     }
   }
 }
-

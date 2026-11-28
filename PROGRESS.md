@@ -1,29 +1,23 @@
 # FinSight Project Progress
 
 ## Completed
-- **Phase 1:** Full audit of `FinSight_Prototype.zip` (`Tidal-Ledger.png`, `Prototype.tsx`, `prototype.css`, `DESIGN_NOTES.md`), architecture, DB schema, SDK contract, and cost review.
-- **Phase 2 (Monorepo & Core Packages):**
-  - `@finsight/shared-types`: Exact kobo arithmetic, `parseBigIntKobo` overflow guards, spoken Naira formatter (3/3 tests passing).
-  - `@finsight/banking-contracts`: 10-state transaction lifecycle, `BankingAdapter`, `BankingCapabilities`, deterministic `computeConfirmationSnapshotHash` (2/2 tests passing).
-  - `@finsight/banking-simulator`: Double-entry ledger (`SYS_OPENING_EQUITY`, `SYS_CLEARING`, `SYS_FEE_REVENUE`), deterministic fraud warnings, `₦128,450.00` demo + `₦75,500.00` acceptance presets, `NairaTrustMockAdapter` (3/3 tests passing).
-  - `@finsight/design-system`: Tidal Ledger Human/Ocean Rhythm + High-Contrast tokens, DM Sans & Atkinson Hyperlegible scale (2/2 tests passing).
-  - `@finsight/voice-engine`: 9-state voice machine, Nigerian English & Pidgin deterministic NLU, confusable amount warnings, `AnnouncementCoordinator` (3/3 tests passing).
-  - `@finsight/accessibility-core`: Bank-agnostic `FinSightSDK`, screen context registry, capability guards, ambiguous beneficiary resolution, snapshot invalidation on draft edits (3/3 tests passing).
-  - `@finsight/accessibility-react-native`: `FinSightProvider`, TalkBack coordination, `AccessibleButton`, `AccessibleAmountText`, Expo TTS/STT/Haptics/Edge LLM adapters.
-- **Phase 3–6 (Mobile App, Partner Demo & Supabase Backend):**
-  - `supabase/migrations/`: Full PostgreSQL BIGINT kobo schema, RLS policies, `execute_confirmed_transfer`, `reconcile_account_balance`, Nigerian bank seeds.
-  - `supabase/functions/`: `gemini-assistant`, `transfer-execute`, `demo-reset`, `stt-transcribe`.
-  - `apps/mobile`: Complete Expo SDK 58 app covering Welcome, Auth (Register, Login, Verify, Forgot Password, PIN Setup, Personalisation), Home Dashboard, Activity & Statements, Insights, Transfer Flow (Banks, Recipient, Amount, Review, PIN/Biometric, Outcome), Voice Assistant, Settings/Accessibility/Voice/Security/Help, Airtime/Data, Electricity, Budgets, Savings, Beneficiaries, Education, Notifications, and `NairaTrust` Partner SDK Demo.
-  - `tests/`: Acceptance (`Section 50`) & Security/Ledger boundary test suites.
+- **Phase 1 & Core Implementation:** Audit of `FinSight_Prototype.zip` (`Tidal-Ledger`), 7 workspace packages (`shared-types`, `banking-contracts`, `banking-simulator`, `design-system`, `voice-engine`, `accessibility-core`, `accessibility-react-native`), `apps/mobile` Expo SDK 58 app, Supabase SQL migrations & Edge Functions, and `NairaTrust` partner SDK demo.
+- **Accessibility-First Experience Overhaul (2026-11-28):**
+  - Audited all 7 personas and documented root causes in [ACCESSIBILITY_GAP_REPORT.md](ACCESSIBILITY_GAP_REPORT.md).
+  - Fixed native crash (`Cannot find native module 'ExpoSpeechRecognition'`) in `rnProviders.ts` using `requireOptionalNativeModule('ExpoSpeechRecognition')` + Expo Go capability checks, and added hardware/error guards for `LocalAuthentication` (`login.tsx`, `transfer/pin.tsx`) and `Clipboard` (`(tabs)/index.tsx`, `receive.tsx`).
+  - Added `<FirstLaunchAccessibilityCard />` on `welcome.tsx` and `/partner-demo` (screen-reader detection, spoken orientation, pre-signup interaction mode selection).
+  - Built step-by-step `AccessibleOnboardingEngine` and rewrote `auth/register.tsx`; docked `<PersistentAssistantBar />` after content across `ScreenShell` and all 4 tabs (auto-expanding on `"Help"` so live-region responses are always announced and readable).
+  - Implemented genuinely distinct `Voice-first`, `Low-vision`, and `Standard` interaction modes on Home `(tabs)/index.tsx` while preserving Tidal Ledger visual fidelity in Standard mode.
+  - Added multi-turn conversational **new-beneficiary** transfers (`bank + 10-digit NUBAN`), Pidgin amount corrections (`"No be five thousand, na fifteen thousand"`), savings/budget/receipt queries, and `eas.json` for EAS Android Development/Preview APK builds.
+  - Documented architecture, journeys, voice spec, and 5-tier test plan in [ACCESSIBILITY_ARCHITECTURE.md](ACCESSIBILITY_ARCHITECTURE.md), [ACCESSIBLE_USER_JOURNEYS.md](ACCESSIBLE_USER_JOURNEYS.md), [VOICE_INTERACTION_SPEC.md](VOICE_INTERACTION_SPEC.md), [ACCESSIBILITY_TEST_PLAN.md](ACCESSIBILITY_TEST_PLAN.md).
 
-## Verified Results (2026-11-27)
-- `npm run typecheck`: 8/8 workspaces passed (`tsc --noEmit`).
-- `npm run test` + `test:acceptance` + `test:integration` + `test:security`: 24/24 automated tests passed.
-- Headless Chrome E2E Visual QA (`427x952` Pixel 10 viewport): 14/14 core screens verified and visually compared against `Tidal-Ledger.png` with 0 page errors.
-- Expo LAN Dev Server live on port `8081` (`exp://10.202.37.100:8081`).
+## Latest Verified Results (2026-11-28)
+- `npm run typecheck`: **8/8 workspaces passed**.
+- Automated tests (`test`, `test:acceptance`, `test:integration`, `test:security`): **31/31 tests passed** (0 failures, 0 skipped).
+- `npx expo-doctor`: **20/20 checks passed**.
+- `npx expo export --platform web`: **42 route bundles + 41 assets** exported cleanly.
 
-## Remaining / Blocked on External Setup or User Action
-- Installing JDK 17 + Android Studio + Android SDK + Supabase CLI + Docker (not yet installed locally; `winget` package IDs verified).
-- Creating/linking user's free-tier Supabase project & Gemini API key for live backend + AI verification.
-- Physical Android device / emulator TalkBack walkthrough, native `expo-speech-recognition` test, and final APK build.
-
+## Remaining / Requires User Action or Physical Hardware
+- Verify updated UI visually in Chrome (once remote debugging prompt is allowed) and confirm crash-free boot in stock Android Expo Go.
+- Run `eas build --profile development --platform android` (or local Android SDK) to test live native Android `SpeechRecognizer` and full TalkBack gestures (`ACCESSIBILITY_TEST_PLAN.md` Tier 4 & Tier 5).
+- Supply Supabase project + Gemini API key for live backend deployment ([DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md)).

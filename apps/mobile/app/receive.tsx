@@ -32,12 +32,17 @@ export default function ReceiveMoneyScreen() {
     title: 'Receive Money',
     summary: `Your demo account number is ${account?.accountNumber ?? '0123456789'}.`,
     availableActions: ['Copy account details', 'Simulate incoming transfer'],
+    nextStepHint: 'Copy your demo account number to share it, or tap Simulate incoming transfer to test receiving money.',
   });
 
   const handleCopy = async () => {
     if (!account) return;
-    await Clipboard.setStringAsync(`FinSight Demo · ${account.accountName} · ${account.accountNumber}`);
-    setNotice('Demo account details copied.');
+    try {
+      await Clipboard.setStringAsync(`FinSight Demo · ${account.accountName} · ${account.accountNumber}`);
+      setNotice('Demo account details copied.');
+    } catch {
+      setNotice(`Demo account number: ${account.accountNumber}`);
+    }
   };
 
   const handleSimulateIncoming = async () => {

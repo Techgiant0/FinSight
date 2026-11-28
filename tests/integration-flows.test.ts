@@ -116,4 +116,57 @@ test('Accessibility preferences updates sync immediately and navigation bridge r
   const ntRes = await ntSdk.processUserUtterance('Send 3000 to Tunde');
   assert.equal(ntRes.voiceState, 'awaiting_confirmation');
   assert.equal(ntRes.preview?.feeKobo, nairaToKobo('25'));
+
+  const ntExec = await nt.executeTransfer({
+    confirmationSessionId: ntRes.preview!.confirmationSessionId,
+    snapshotHash: ntRes.preview!.snapshotHash,
+    idempotencyKey: 'nt_idem_1',
+    correlationId: 'nt_corr_1',
+    authorization: { method: 'pin', pin: '1234' },
+  });
+  await ntSdk.notifyTransferOutcome(ntExec);
+  assert.equal(ntExec.transaction.state, 'successful');
+});
+
+test('Conversational new-beneficiary transfer and Nigerian Pidgin correction flow require PIN before debiting', async () => {
+  const sim = new FinSightBankingSimulator({ preset: 'demo' });
+  const initialBal = (await sim.getBalance('acc_demo_ngn')).availableBalanceKobo;
+
+  const sdk = FinSightSDK.init({
+    bankingAdapter: sim,
+    ttsProvider: { id: 'mock', speak: async () => {}, stop: async () => {}, isSpeaking: async () => false },
+  });
+
+  // Step 1: User starts a transfer to a new beneficiary
+  const step1 = await sdk.processUserUtterance('Send 2000 to a new beneficiary');
+  assert.equal(step1.voiceState, 'awaiting_clarification');
+  assert.match(step1.replyText, /account number|bank/i);
+
+  // Step 2: User supplies 10-digit NUBAN + Nigerian bank in the next conversational turn
+  const step2 = await sdk.processUserUtterance('1122334455 Access Bank');
+  assert.equal(step2.voiceState, 'awaiting_confirmation');
+  assert.ok(step2.preview);
+  assert.equal(step2.preview.amountKobo, nairaToKobo('2000'));
+  assert.equal(step2.preview.recipientAccountNumber, '1122334455');
+  assert.equal(step2.preview.recipientBankName, 'Access Bank');
+
+  // Balance must remain completely untouched until explicit PIN authorization
+  assert.equal((await sim.getBalance('acc_demo_ngn')).availableBalanceKobo, initialBal);
+
+  // Step 3: User corrects amount in Nigerian Pidgin
+  const step3 = await sdk.processUserUtterance('No be two thousand, na fifteen thousand');
+  assert.equal(step3.voiceState, 'awaiting_confirmation');
+  assert.equal(step3.preview?.amountKobo, nairaToKobo('15000'));
+
+  // Step 4: Execute with PIN authorization and announce outcome via SDK
+  const executed = await sim.executeTransfer({
+    confirmationSessionId: step3.preview!.confirmationSessionId,
+    snapshotHash: step3.preview!.snapshotHash,
+    idempotencyKey: 'conv_new_ben_1',
+    correlationId: 'corr_conv_new_ben_1',
+    authorization: { method: 'pin', pin: '1234' },
+  });
+  assert.equal(executed.updatedBalance.availableBalanceKobo, initialBal - step3.preview!.totalDebitKobo);
+
+  await sdk.notifyTransferOutcome(executed);
 });

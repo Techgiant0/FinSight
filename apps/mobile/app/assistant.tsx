@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { Image, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Keyboard as KeyboardIcon, Microphone, SpeakerHigh, Stop, X } from 'phosphor-react-native';
 import {
@@ -15,12 +15,22 @@ import { useAppStore } from '../src/store/useAppStore.ts';
 
 export default function AssistantScreen() {
   const router = useRouter();
-  const { sdk, palette, preferences, voiceState, lastTurn, sendUtterance } = useFinSight();
+  const {
+    sdk,
+    palette,
+    preferences,
+    voiceState,
+    lastTurn,
+    isNativeSpeechAvailable,
+    updatePreferences,
+    sendUtterance,
+  } = useFinSight();
   const sizes = getScaledFontSizes(preferences);
-  const [textMode, setTextMode] = useState(false);
+  const [textMode, setTextMode] = useState(!isNativeSpeechAvailable);
   const [inputText, setInputText] = useState('');
   const [partialTranscript, setPartialTranscript] = useState('');
   const [micWarning, setMicWarning] = useState('');
+  const cancelledRef = useRef(false);
 
   const setTransferPreview = useAppStore((s) => s.setTransferPreview);
   const setAmountInput = useAppStore((s) => s.setAmountInput);
@@ -31,37 +41,65 @@ export default function AssistantScreen() {
     screenId: 'assistant',
     title: 'FinSight Voice Assistant',
     summary: 'Speak or type any Nigerian English or Pidgin financial request.',
-    availableActions: ['Push to talk', 'Type instead', 'Stop speaking', 'Review transfer'],
+    availableActions: ['Push to talk', 'Type instead', 'Stop speaking', 'Review transfer', 'Cancel'],
+    nextStepHint: 'Ask for your balance, send money to a saved or new recipient, or ask about spending.',
   });
 
+  const syncPreviewToStore = (preview: NonNullable<typeof lastTurn>['preview']) => {
+    if (!preview) return;
+    setAccountNumber(preview.recipientAccountNumber);
+    setAmountInput(String(preview.amountKobo / 100));
+    setResolvedRecipient({
+      accountNumber: preview.recipientAccountNumber,
+      bankCode: preview.recipientBankCode,
+      bankName: preview.recipientBankName,
+      accountName: preview.recipientName,
+      isKnownBeneficiary: true,
+    });
+    setTransferPreview(preview);
+  };
+
   const handleRunCommand = async (cmd: string) => {
+    cancelledRef.current = false;
     setMicWarning('');
     const result = await sendUtterance(cmd, true);
     if (result.preview) {
-      setAccountNumber(result.preview.recipientAccountNumber);
-      setAmountInput(String(result.preview.amountKobo / 100));
-      setResolvedRecipient({
-        accountNumber: result.preview.recipientAccountNumber,
-        bankCode: result.preview.recipientBankCode,
-        bankName: result.preview.recipientBankName,
-        accountName: result.preview.recipientName,
-        isKnownBeneficiary: true,
-      });
-      // Set preview AFTER updating account/amount so draft setters do not clear it
-      setTransferPreview(result.preview);
+      syncPreviewToStore(result.preview);
+    }
+    if (result.shouldContinueListening && isNativeSpeechAvailable && !cancelledRef.current) {
+      setTimeout(() => {
+        if (!cancelledRef.current) {
+          void handlePushToTalk();
+        }
+      }, 450);
     }
   };
 
   const handlePushToTalk = async () => {
+    cancelledRef.current = false;
     setMicWarning('');
     setPartialTranscript('');
+    if (!isNativeSpeechAvailable) {
+      setMicWarning(
+        'Live Android microphone recognition requires a custom Dev Build or APK (not available in stock Expo Go). Use the text box or clearly labelled simulated sample phrases below.',
+      );
+      setTextMode(true);
+      return;
+    }
     try {
       await sdk.startVoiceListening(
         (partial) => setPartialTranscript(partial),
         async (res) => {
           setPartialTranscript('');
           if (res.preview) {
-            setTransferPreview(res.preview);
+            syncPreviewToStore(res.preview);
+          }
+          if (res.shouldContinueListening && !cancelledRef.current) {
+            setTimeout(() => {
+              if (!cancelledRef.current) {
+                void handlePushToTalk();
+              }
+            }, 450);
           }
         },
       );
@@ -69,7 +107,7 @@ export default function AssistantScreen() {
       const msg =
         err instanceof Error
           ? err.message
-          : 'Microphone recognition unavailable here. Use the text input or quick voice samples below.';
+          : 'Microphone recognition unavailable here. Use the text input or simulated sample phrases below.';
       setMicWarning(msg);
       setTextMode(true);
     }
@@ -93,6 +131,7 @@ export default function AssistantScreen() {
       <View style={styles.toolbar}>
         <Pressable
           onPress={async () => {
+            cancelledRef.current = true;
             await sdk.stopSpeaking();
             router.back();
           }}
@@ -108,7 +147,11 @@ export default function AssistantScreen() {
         <View style={styles.badges}>
           <View style={[styles.pill, { backgroundColor: palette.demoBadgeBg }]}>
             <Text style={[styles.pillText, { color: palette.demoBadgeText, fontFamily: TYPOGRAPHY.uiSemiBold }]}>
-              {lastTurn?.isFallback ? 'Scripted Fallback Active' : 'AI assistant · Demo'}
+              {lastTurn?.isFallback
+                ? 'Scripted Fallback Active'
+                : isNativeSpeechAvailable
+                  ? 'Native Voice Ready'
+                  : 'Expo Go Text / Sample Mode'}
             </Text>
           </View>
         </View>
@@ -123,15 +166,28 @@ export default function AssistantScreen() {
         </Text>
 
         <Text style={[styles.sub, { color: palette.muted, fontSize: sizes.sub, fontFamily: TYPOGRAPHY.uiRegular }]}>
-          Voice state: {voiceState.replace('_', ' ')} · Push-to-talk only (no background recording)
+          State: {voiceState.replace('_', ' ')} · Push-to-talk (continuous follow-up optional)
         </Text>
 
-        <Image
-          source={require('../assets/images/finsight-wave.png')}
-          style={styles.wave}
-          resizeMode="cover"
-          accessible={false}
-        />
+        <View style={[styles.multiTurnRow, { borderColor: palette.line }]}>
+          <Text style={{ color: palette.ink, flex: 1, fontSize: 13, fontFamily: TYPOGRAPHY.uiMedium }}>
+            Auto-listen on follow-up questions (Dev Build/APK)
+          </Text>
+          <Switch
+            value={preferences.autoContinueListening}
+            onValueChange={(v) => updatePreferences({ autoContinueListening: v })}
+            accessibilityLabel="Auto-listen for follow-up questions"
+          />
+        </View>
+
+        {preferences.interactionMode === 'standard' ? (
+          <Image
+            source={require('../assets/images/finsight-wave.png')}
+            style={styles.wave}
+            resizeMode="cover"
+            accessible={false}
+          />
+        ) : null}
 
         {/* Live response & clarification region */}
         <View style={styles.conversationBox} accessibilityLiveRegion="polite">
@@ -145,19 +201,19 @@ export default function AssistantScreen() {
               <Text style={[styles.speakerLabel, { color: palette.muted, fontFamily: TYPOGRAPHY.uiRegular }]}>
                 FinSight · {lastTurn.providerLabel} ({lastTurn.latencyMs}ms)
               </Text>
-              <Text style={[styles.replyText, { color: palette.ink, fontSize: sizes.body + 3, fontFamily: TYPOGRAPHY.uiMedium }]}>
+              <Text style={[styles.replyText, { color: palette.ink, fontSize: sizes.body + 2, fontFamily: TYPOGRAPHY.uiMedium }]}>
                 {lastTurn.replyText}
               </Text>
             </>
           ) : (
             <Text style={[styles.replyText, { color: palette.muted, fontSize: sizes.body, fontFamily: TYPOGRAPHY.uiRegular }]}>
-              Try asking in Nigerian English or Pidgin — e.g. “How much remain for my account?” or “Send five K to David”.
+              Try Nigerian English or Pidgin — e.g. “How much remain for my account?”, “Abeg send two thousand give David”, or “How much have I saved?”.
             </Text>
           )}
         </View>
 
         {micWarning ? (
-          <View style={[styles.noticeBox, { backgroundColor: palette.warningBg }]}>
+          <View style={[styles.noticeBox, { backgroundColor: palette.warningBg }]} accessibilityLiveRegion="polite">
             <Text style={{ color: palette.warningText, fontSize: 13, fontFamily: TYPOGRAPHY.uiRegular }}>
               {micWarning}
             </Text>
@@ -188,15 +244,20 @@ export default function AssistantScreen() {
               {lastTurn.preview.recipientBankName} · {lastTurn.preview.recipientAccountNumber}
             </Text>
             <Text style={[styles.previewAmount, { color: palette.ink, fontFamily: TYPOGRAPHY.numericBold }]}>
-              {formatNaira(lastTurn.preview.amountKobo)} (+ ₦10.00 fee)
+              {formatNaira(lastTurn.preview.amountKobo)} (+ {formatNaira(lastTurn.preview.feeKobo)} fee)
             </Text>
             <View style={styles.previewActions}>
               <AccessibleButton
-                label="Review transfer"
+                label="Review transfer & authenticate"
                 onPress={() => router.push('/transfer/review')}
               />
               <AccessibleButton
-                label="Edit details"
+                label="Change to ₦15,000"
+                variant="secondary"
+                onPress={() => handleRunCommand('No be five thousand, na fifteen thousand')}
+              />
+              <AccessibleButton
+                label="Edit details manually"
                 variant="secondary"
                 onPress={async () => {
                   await bankingSimulator.invalidateConfirmation(lastTurn.preview!.confirmationSessionId);
@@ -207,20 +268,25 @@ export default function AssistantScreen() {
           </View>
         ) : null}
 
-        {/* Quick suggestions (also great for instant live demo / offline fallback) */}
-        {!lastTurn?.preview && !textMode ? (
+        {/* Clearly labelled simulated sample phrases */}
+        {!lastTurn?.preview ? (
           <View style={styles.suggestions}>
+            <Text style={{ color: palette.muted, fontSize: 12, fontFamily: TYPOGRAPHY.uiSemiBold }}>
+              Simulated sample phrases (tap to test without speaking):
+            </Text>
             {[
               'How much remain for my account?',
-              'Send five K to David',
-              'How much I don spend this week?',
-              'What can I do here?',
+              'Abeg send two thousand give David',
+              'Send 5000 to Bola',
+              'Wetin be my last transaction?',
+              'How much have I saved?',
             ].map((sample) => (
               <Pressable
                 key={sample}
                 onPress={() => handleRunCommand(sample)}
                 accessible
                 accessibilityRole="button"
+                accessibilityLabel={`Simulated phrase: ${sample}`}
                 style={[styles.suggestionRow, { borderBottomColor: palette.line }]}
               >
                 <Text style={{ color: palette.ink, fontSize: 15, fontFamily: TYPOGRAPHY.uiMedium }}>
@@ -236,7 +302,7 @@ export default function AssistantScreen() {
             <TextInput
               value={inputText}
               onChangeText={setInputText}
-              placeholder="Type your request (e.g. Send 2500 to Amina)"
+              placeholder="Type your request (e.g. Kuda 0678912345 or What can I do here?)"
               placeholderTextColor={palette.muted}
               accessibilityLabel="Type request to FinSight"
               style={[
@@ -262,11 +328,14 @@ export default function AssistantScreen() {
               label="Stop listening"
               variant="accent"
               leftIcon={<Stop size={20} color={palette.onAccent} weight="fill" />}
-              onPress={() => sdk.stopVoiceListening()}
+              onPress={() => {
+                cancelledRef.current = true;
+                void sdk.stopVoiceListening();
+              }}
             />
           ) : (
             <AccessibleButton
-              label="Push to talk"
+              label={isNativeSpeechAvailable ? 'Push to talk' : 'Try live mic (Dev Build required)'}
               leftIcon={<Microphone size={20} color={palette.onBrand} weight="fill" />}
               onPress={handlePushToTalk}
             />
@@ -275,7 +344,7 @@ export default function AssistantScreen() {
           <View style={styles.rowBtns}>
             <View style={styles.half}>
               <AccessibleButton
-                label={textMode ? 'Voice mode' : 'Type instead'}
+                label={textMode ? 'Hide text box' : 'Type instead'}
                 variant="secondary"
                 leftIcon={<KeyboardIcon size={18} color={palette.ink} />}
                 onPress={() => setTextMode(!textMode)}
@@ -286,13 +355,22 @@ export default function AssistantScreen() {
                 label="Repeat"
                 variant="secondary"
                 leftIcon={<SpeakerHigh size={18} color={palette.ink} />}
-                onPress={() => handleRunCommand('Repeat that')}
+                onPress={() => handleRunCommand('Abeg repeat wetin you talk')}
               />
             </View>
           </View>
 
+          <AccessibleButton
+            label="Cancel / Stop speaking"
+            variant="ghost"
+            onPress={async () => {
+              cancelledRef.current = true;
+              await sdk.cancelCurrentInteraction();
+            }}
+          />
+
           <Text style={[styles.hint, { color: palette.muted, fontFamily: TYPOGRAPHY.uiRegular }]}>
-            AI can misunderstand. Always review transfer details before entering your PIN.
+            AI can misunderstand. Never speak PINs or passwords; review every transfer before authenticating.
           </Text>
         </View>
       </ScrollView>
@@ -323,15 +401,24 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     paddingHorizontal: SPACING.lg,
     paddingBottom: 20,
-    gap: 12,
+    gap: 10,
   },
   h1: { letterSpacing: -1.1, lineHeight: 34 },
   sub: { fontSize: 13 },
-  wave: { width: '100%', height: 110, borderRadius: 12 },
+  multiTurnRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    gap: 8,
+  },
+  wave: { width: '100%', height: 95, borderRadius: 12 },
   conversationBox: { gap: 4, paddingVertical: 4 },
   speakerLabel: { fontSize: 12 },
   transcript: { fontSize: 17 },
-  replyText: { lineHeight: 26 },
+  replyText: { lineHeight: 25 },
   noticeBox: { padding: 12, borderRadius: 10 },
   clarifyList: { gap: 8 },
   previewCard: { padding: 16, borderRadius: 12, gap: 6 },
@@ -357,4 +444,3 @@ const styles = StyleSheet.create({
   half: { flex: 1 },
   hint: { fontSize: 12, textAlign: 'center' },
 });
-

@@ -31,6 +31,9 @@ export default function TransferOutcomeScreen() {
       ? `${formatNaira(lastResult.transaction.amountKobo)} sent to ${lastResult.transaction.counterpartyName}.`
       : lastFailureReason ?? 'No money was debited.',
     availableActions: isSuccess ? ['View receipt', 'Share receipt', 'Done'] : ['Review details', 'Back home'],
+    nextStepHint: isSuccess
+      ? 'Tap View receipt to inspect or hear the full transaction receipt, or tap Done to return home.'
+      : 'No money was debited. Tap Back home or Review details to adjust the transfer.',
   });
 
   const handleShare = async () => {

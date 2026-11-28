@@ -15,7 +15,7 @@ export class YourBankAdapter implements BankingAdapter {
     transfer: true,
     transaction_history: true,
     beneficiaries: true,
-    bill_payment: false, // SDK will never advertise unsupported features
+    bill_payment: false, // SDK refuses unsupported features cleanly
     airtime: false,
     data: false,
     statements: false,
@@ -27,14 +27,20 @@ export class YourBankAdapter implements BankingAdapter {
 }
 ```
 
-## 2. Initialise the SDK (Headless or React Native)
+## 2. Initialise the SDK & Adaptive Providers
 
 ```tsx
-import { FinSightProvider, ExpoTTSProvider, ExpoHapticsProvider } from '@finsight/accessibility-react-native';
+import {
+  FinSightProvider,
+  ExpoTTSProvider,
+  ExpoHapticsProvider,
+  NativeSpeechRecognitionProvider,
+} from '@finsight/accessibility-react-native';
 
 const config = {
   bankingAdapter: new YourBankAdapter(),
   ttsProvider: new ExpoTTSProvider(),
+  sttProvider: new NativeSpeechRecognitionProvider(), // Probes Expo optional registry cleanly without crashing Expo Go
   hapticsProvider: new ExpoHapticsProvider(),
 };
 
@@ -47,19 +53,13 @@ export function App() {
 }
 ```
 
-## 3. Register Screen Context
+## 3. Drop-In Accessibility Discovery, Persistent Dock & Guided Onboarding
 
-```tsx
-import { useScreenContext } from '@finsight/accessibility-react-native';
-
-useScreenContext({
-  screenId: 'host_dashboard',
-  title: 'Your Bank Home',
-  summary: 'View your account balance and recent transfers.',
-  availableActions: ['Check balance', 'Send money'],
-});
-```
+1. **First-Launch Discovery (`<FirstLaunchAccessibilityCard />`):** Mount on your welcome screen before sign-in/sign-up so blind and low-vision users immediately detect screen-reader status, play spoken orientation, and pick `voice_first`, `low_vision`, or `standard`.
+2. **Guided Onboarding (`AccessibleOnboardingEngine`):** Use for step-by-step accessible registration (`collect_name`, `collect_email` with `"at"`/`"dot"` normalization, `review_profile`, masked `create_password`).
+3. **Screen Awareness (`useScreenContext`):** Register every host screen's `screenId`, `title`, `summary`, `availableActions`, optional `nextStepHint`, `validationError`, and `requiresAuth`.
+4. **Persistent Assistant Dock (`<PersistentAssistantBar />`):** Mount **after** main screen content (below scroll views/footers) so TalkBack visits your screen heading and controls first, then reaches `Ask FinSight`, `Help`, `Full`, and typed/chip controls.
+5. **Post-Transaction Feedback:** Call `sdk.notifyTransferOutcome(result)` after transfer execution to trigger accessible spoken receipts and haptics.
 
 ## 4. Reference Partner Integration
-See [partner-demo.tsx](apps/mobile/app/partner-demo.tsx) and [NairaTrustAdapter.ts](packages/banking-simulator/src/NairaTrustAdapter.ts) for a complete simulated integration using a distinct institution identity and subset capabilities.
-
+See [partner-demo.tsx](apps/mobile/app/partner-demo.tsx) and [NairaTrustAdapter.ts](packages/banking-simulator/src/NairaTrustAdapter.ts) (`₦245,000.00`, `₦25.00` fee, subset capabilities) demonstrating full third-party host integration including `<FirstLaunchAccessibilityCard />`, `<PersistentAssistantBar />`, and `notifyTransferOutcome`.

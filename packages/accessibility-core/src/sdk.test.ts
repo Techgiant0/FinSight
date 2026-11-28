@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FinSightBankingSimulator, NairaTrustMockAdapter } from '@finsight/banking-simulator';
 import { nairaToKobo } from '@finsight/shared-types';
-import { FinSightSDK } from './FinSightSDK.ts';
+import { AccessibleOnboardingEngine, FinSightSDK } from './index.ts';
 
 function createTestSDK(preset: 'demo' | 'acceptance' = 'demo') {
   const spoken: string[] = [];
@@ -90,4 +90,36 @@ test('SDK works with NairaTrustMockAdapter and refuses unsupported capabilities 
   const unsupported = await sdk.processUserUtterance('How much did I spend this month?');
   assert.equal(unsupported.voiceState, 'error');
   assert.ok(unsupported.replyText.includes('does not support'));
+});
+
+test('SDK supports complete conversational new-beneficiary transfer and Nigerian Pidgin corrections', async () => {
+  const { sdk } = createTestSDK('demo');
+
+  const step1 = await sdk.processUserUtterance('Send five thousand naira to Bola');
+  assert.equal(step1.voiceState, 'awaiting_clarification');
+  assert.ok(step1.replyText.includes('bank and 10-digit account number'));
+
+  const step2 = await sdk.processUserUtterance('Kuda 0678912345');
+  assert.equal(step2.voiceState, 'awaiting_confirmation');
+  assert.equal(step2.preview?.recipientName, 'Bola Ogunleye');
+  assert.equal(step2.preview?.recipientBankName, 'Kuda');
+
+  const step3 = await sdk.processUserUtterance('No be five thousand, na fifteen thousand');
+  assert.equal(step3.voiceState, 'awaiting_confirmation');
+  assert.equal(step3.preview?.amountKobo, nairaToKobo('15000'));
+});
+
+test('AccessibleOnboardingEngine guides blind users step-by-step without speaking passwords or PINs', () => {
+  const guide = new AccessibleOnboardingEngine();
+  assert.equal(guide.getState().step, 'collect_name');
+  const s1 = guide.submitSpokenOrTypedStep('My name is Simon Samuel');
+  assert.equal(s1.step, 'collect_email');
+  assert.equal(s1.fullName, 'Simon Samuel');
+
+  const s2 = guide.submitSpokenOrTypedStep('simon at example dot com');
+  assert.equal(s2.step, 'review_profile');
+  assert.equal(s2.email, 'simon@example.com');
+
+  const s3 = guide.submitSpokenOrTypedStep('Confirm');
+  assert.equal(s3.step, 'create_password');
 });

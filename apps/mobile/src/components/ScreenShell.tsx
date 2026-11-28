@@ -9,16 +9,17 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { ArrowLeft, Microphone } from 'phosphor-react-native';
-import { useFinSight } from '@finsight/accessibility-react-native';
+import { ArrowLeft } from 'phosphor-react-native';
+import { PersistentAssistantBar, useFinSight } from '@finsight/accessibility-react-native';
 import { SPACING, TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
+import { useAppStore } from '../store/useAppStore.ts';
 
 interface ScreenShellProps {
   title?: string;
   subtitle?: string;
   showBack?: boolean;
   onBack?: () => void;
-  showAssistantChip?: boolean;
+  showAssistantBar?: boolean;
   rightSlot?: React.ReactNode;
   children: React.ReactNode;
   footer?: React.ReactNode;
@@ -31,7 +32,7 @@ export function ScreenShell({
   subtitle,
   showBack = true,
   onBack,
-  showAssistantChip = true,
+  showAssistantBar = true,
   rightSlot,
   children,
   footer,
@@ -39,8 +40,9 @@ export function ScreenShell({
   contentStyle,
 }: ScreenShellProps) {
   const router = useRouter();
-  const { palette, preferences } = useFinSight();
+  const { palette, preferences, pendingReview } = useFinSight();
   const sizes = getScaledFontSizes(preferences);
+  const setTransferPreview = useAppStore((s) => s.setTransferPreview);
 
   const handleBack = () => {
     if (onBack) {
@@ -117,18 +119,6 @@ export function ScreenShell({
               Demo account
             </Text>
           </View>
-          {showAssistantChip ? (
-            <Pressable
-              onPress={() => router.push('/assistant')}
-              accessible
-              accessibilityRole="button"
-              accessibilityLabel="Talk to FinSight assistant"
-              accessibilityHint="Opens voice and text financial assistant"
-              style={[styles.assistantChip, { backgroundColor: palette.accent }]}
-            >
-              <Microphone size={18} color={palette.onAccent} weight="fill" />
-            </Pressable>
-          ) : null}
         </View>
       </View>
 
@@ -148,6 +138,18 @@ export function ScreenShell({
         <View style={[styles.footer, { backgroundColor: palette.paper, borderTopColor: palette.line }]}>
           {footer}
         </View>
+      ) : null}
+
+      {showAssistantBar ? (
+        <PersistentAssistantBar
+          onOpenFullAssistant={() => router.push('/assistant')}
+          onStartAuthForPreview={() => {
+            if (pendingReview) {
+              setTransferPreview(pendingReview);
+              router.push('/transfer/review');
+            }
+          }}
+        />
       ) : null}
     </SafeAreaView>
   );
@@ -193,16 +195,9 @@ const styles = StyleSheet.create({
   demoText: {
     fontSize: 11,
   },
-  assistantChip: {
-    width: TOUCH_TARGETS.minControlHeight,
-    height: TOUCH_TARGETS.minControlHeight,
-    borderRadius: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   scrollContent: {
     paddingHorizontal: SPACING.lg,
-    paddingBottom: 28,
+    paddingBottom: 24,
   },
   body: {
     gap: 16,
@@ -225,4 +220,3 @@ const styles = StyleSheet.create({
     gap: 10,
   },
 });
-

@@ -43,6 +43,9 @@ export default function PinAuthoriseScreen() {
     title: 'Authorise Transfer',
     summary: 'Enter your 4-digit demo PIN (1234) or use biometrics to authorise this transfer.',
     availableActions: ['Enter 4-digit PIN', 'Authorise transfer', 'Cancel transfer'],
+    nextStepHint: 'Use the secure on-screen keypad to enter your 4-digit PIN (never speak your PIN aloud), then tap Authorise transfer.',
+    validationError: error,
+    requiresAuth: true,
   });
 
   if (!preview) {
@@ -108,14 +111,24 @@ export default function PinAuthoriseScreen() {
   };
 
   const handleBiometric = async () => {
-    const bio = await LocalAuthentication.authenticateAsync({
-      promptMessage: `Authorise ${formatNaira(preview.totalDebitKobo)} to ${preview.recipientName}`,
-      cancelLabel: 'Use PIN instead',
-    });
-    if (bio.success) {
-      await executeWithProof('biometric_plus_session');
-    } else {
-      setError('Biometric verification cancelled. Enter your 4-digit PIN instead.');
+    try {
+      const hasHardware = await LocalAuthentication.hasHardwareAsync();
+      const isEnrolled = await LocalAuthentication.isEnrolledAsync();
+      if (!hasHardware || !isEnrolled) {
+        setError('Biometrics not available or not enrolled on this device. Enter your 4-digit PIN instead.');
+        return;
+      }
+      const bio = await LocalAuthentication.authenticateAsync({
+        promptMessage: `Authorise ${formatNaira(preview.totalDebitKobo)} to ${preview.recipientName}`,
+        cancelLabel: 'Use PIN instead',
+      });
+      if (bio.success) {
+        await executeWithProof('biometric_plus_session');
+      } else {
+        setError('Biometric verification cancelled. Enter your 4-digit PIN instead.');
+      }
+    } catch {
+      setError('Biometric authentication is unavailable here. Enter your 4-digit PIN instead.');
     }
   };
 

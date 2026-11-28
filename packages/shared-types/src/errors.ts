@@ -65,6 +65,9 @@ export interface AccessibilityPreferences {
   headphoneOnlyAudio: boolean;
   assistantSpeechEnabled: boolean;
   hideBalancesVisually: boolean;
+  autoContinueListening: boolean;
+  spokenGuidanceEnabled: boolean;
+  hasCompletedFirstLaunch: boolean;
 }
 
 export const DEFAULT_ACCESSIBILITY_PREFERENCES: AccessibilityPreferences = {
@@ -82,5 +85,8 @@ export const DEFAULT_ACCESSIBILITY_PREFERENCES: AccessibilityPreferences = {
   headphoneOnlyAudio: false,
   assistantSpeechEnabled: true,
   hideBalancesVisually: false,
+  autoContinueListening: false,
+  spokenGuidanceEnabled: false,
+  hasCompletedFirstLaunch: false,
 };
 

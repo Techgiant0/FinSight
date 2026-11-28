@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   AccessibleAmountText,
   AccessibleButton,
+  PersistentAssistantBar,
   useFinSight,
   useScreenContext,
 } from '@finsight/accessibility-react-native';
@@ -31,6 +32,7 @@ export default function InsightsScreen() {
     title: 'Financial Insights',
     summary: summary?.narrativeSummary ?? 'Spending breakdown and income versus expenses.',
     availableActions: ['Switch daily, weekly, or monthly view', 'Ask FinSight about spending', 'Manage budgets'],
+    nextStepHint: 'You can switch periods above or ask FinSight "How did I spend my money this month?".',
   });
 
   return (
@@ -139,6 +141,7 @@ export default function InsightsScreen() {
           onPress={() => router.push('/assistant')}
         />
       </ScrollView>
+      <PersistentAssistantBar onOpenFullAssistant={() => router.push('/assistant')} />
     </SafeAreaView>
   );
 }

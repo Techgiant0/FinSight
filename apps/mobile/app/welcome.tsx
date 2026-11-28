@@ -5,6 +5,8 @@ import { useRouter } from 'expo-router';
 import { ArrowRight } from 'phosphor-react-native';
 import {
   AccessibleButton,
+  FirstLaunchAccessibilityCard,
+  PersistentAssistantBar,
   useFinSight,
   useScreenContext,
 } from '@finsight/accessibility-react-native';
@@ -20,8 +22,16 @@ export default function WelcomeScreen() {
   useScreenContext({
     screenId: 'welcome',
     title: 'Welcome to FinSight',
-    summary: 'Choose Get started to register, Sign in, or Explore demo account immediately.',
-    availableActions: ['Get started', 'Sign in', 'Explore demo'],
+    summary:
+      'FinSight is an accessible banking companion. Choose Voice-first, Low-vision, or Standard mode, then register, sign in, or explore the demo account.',
+    availableActions: [
+      'Hear welcome and navigation guide',
+      'Choose Voice-first, Low-vision, or Standard mode',
+      'Get started (guided accessible account creation)',
+      'Sign in',
+      'Explore demo',
+    ],
+    nextStepHint: 'Select your preferred interaction mode above, then tap Get started to create an account or Explore demo.',
   });
 
   const handleExploreDemo = () => {
@@ -46,12 +56,14 @@ export default function WelcomeScreen() {
           </View>
         </View>
 
-        <Image
-          source={require('../assets/images/finsight-wave.png')}
-          style={styles.wave}
-          resizeMode="cover"
-          accessible={false}
-        />
+        {preferences.interactionMode === 'standard' ? (
+          <Image
+            source={require('../assets/images/finsight-wave.png')}
+            style={styles.wave}
+            resizeMode="cover"
+            accessible={false}
+          />
+        ) : null}
 
         <Text
           accessibilityRole="header"
@@ -72,24 +84,27 @@ export default function WelcomeScreen() {
           Your balance, your transfers, your voice. Built for blind, low-vision, and sighted people across Nigeria.
         </Text>
 
+        {/* First-Launch Accessibility Discovery & Mode Selector (available BEFORE registration) */}
+        <FirstLaunchAccessibilityCard />
+
         <View style={styles.actions}>
           <AccessibleButton
-            label="Get started"
+            label="Get started (Guided Registration)"
             onPress={() => router.push('/auth/register')}
             rightIcon={<ArrowRight size={20} color={palette.onBrand} weight="bold" />}
-            accessibilityHint="Create a new simulated FinSight account and personalise accessibility"
+            accessibilityHint="Opens step-by-step accessible registration with voice and screen reader guidance"
           />
           <AccessibleButton
             label="Sign in"
             variant="secondary"
             onPress={() => router.push('/auth/login')}
-            accessibilityHint="Sign in with email, PIN, or biometrics"
+            accessibilityHint="Sign in with email, password, or biometrics"
           />
           <AccessibleButton
             label="Explore demo (₦128,450.00)"
             variant="accent"
             onPress={handleExploreDemo}
-            accessibilityHint="Enter the preconfigured Simon Samuel demo account with no sign up needed"
+            accessibilityHint="Enter the preconfigured Simon Samuel demo account immediately"
           />
           <AccessibleButton
             label="Partner SDK demo: NairaTrust Bank"
@@ -99,6 +114,8 @@ export default function WelcomeScreen() {
           />
         </View>
       </ScrollView>
+
+      <PersistentAssistantBar onOpenFullAssistant={() => router.push('/assistant')} />
     </SafeAreaView>
   );
 }
@@ -109,7 +126,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     paddingHorizontal: SPACING.lg,
     paddingVertical: SPACING.md,
-    gap: 16,
+    gap: 14,
   },
   brandbar: {
     flexDirection: 'row',
@@ -128,21 +145,18 @@ const styles = StyleSheet.create({
   demoText: { fontSize: 11 },
   wave: {
     width: '100%',
-    height: 180,
+    height: 150,
     borderRadius: 12,
-    marginVertical: 4,
   },
   headline: {
     letterSpacing: -1.1,
     lineHeight: 36,
   },
   sub: {
-    lineHeight: 24,
+    lineHeight: 23,
   },
   actions: {
-    marginTop: 'auto',
-    paddingTop: 16,
-    gap: 12,
+    paddingTop: 8,
+    gap: 10,
   },
 });
-

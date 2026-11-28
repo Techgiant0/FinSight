@@ -42,20 +42,30 @@ export default function LoginScreen() {
   });
 
   const handleBiometricLogin = async () => {
-    const res = await LocalAuthentication.authenticateAsync({
-      promptMessage: 'Sign in to FinSight Demo',
-      cancelLabel: 'Use password',
-    });
-    if (res.success) {
-      enterDemoAccount('demo');
-      router.replace('/(tabs)');
-    } else {
-      setBioMsg('Biometric verification did not complete. Use your password or demo access.');
+    try {
+      const hasHardware = await LocalAuthentication.hasHardwareAsync();
+      const isEnrolled = await LocalAuthentication.isEnrolledAsync();
+      if (!hasHardware || !isEnrolled) {
+        setBioMsg('Biometric authentication is not available or not enrolled on this device. Use your password or demo access.');
+        return;
+      }
+      const res = await LocalAuthentication.authenticateAsync({
+        promptMessage: 'Sign in to FinSight Demo',
+        cancelLabel: 'Use password',
+      });
+      if (res.success) {
+        enterDemoAccount('demo');
+        router.replace('/(tabs)');
+      } else {
+        setBioMsg('Biometric verification did not complete. Use your password or demo access.');
+      }
+    } catch {
+      setBioMsg('Biometric verification is unavailable on this device. Use your password or demo access.');
     }
   };
 
   return (
-    <ScreenShell title="Welcome back" subtitle="Sign in without visual CAPTCHA barriers." showAssistantChip={false}>
+    <ScreenShell title="Welcome back" subtitle="Sign in without visual CAPTCHA barriers.">
       <View style={styles.field}>
         <Text style={[styles.label, { color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }]}>Email address</Text>
         <Controller

@@ -32,6 +32,7 @@ export default function StatementsScreen() {
     title: 'Account Statements',
     summary: statement?.accessibleTextSummary ?? 'Simulated account statement for November 2026.',
     availableActions: ['Read statement summary aloud', 'Share text statement'],
+    nextStepHint: 'Tap Read statement summary aloud to hear your opening and closing balances.',
   });
 
   return (
