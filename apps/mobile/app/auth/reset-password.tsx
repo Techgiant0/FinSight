@@ -1,66 +1,33 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { CheckCircle } from 'phosphor-react-native';
 import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
-import { supabase } from '../../src/lib/supabase.ts';
+import { isSupabaseConfigured, supabase } from '../../src/lib/supabase.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 
 export default function ResetPasswordScreen() {
   const router = useRouter();
-  const { code } = useLocalSearchParams<{ code?: string }>();
-  const attemptedCode = useRef<string | undefined>(undefined);
+  const params = useLocalSearchParams<{ email?: string }>();
   const { palette } = useFinSight();
+  const cloudConfigured = isSupabaseConfigured();
+
+  const [email, setEmail] = useState(typeof params.email === 'string' ? params.email : '');
+  const [recoveryCode, setRecoveryCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [checkingLink, setCheckingLink] = useState(Boolean(code));
-  const [recoveryUserId, setRecoveryUserId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!supabase || typeof code !== 'string') {
-      setRecoveryUserId(null);
-      setError('Request a recovery email and open its link on this device.');
-      setCheckingLink(false);
-      return;
-    }
-    if (attemptedCode.current === code) return;
-    attemptedCode.current = code;
-    setCheckingLink(true);
-    setRecoveryUserId(null);
-    const client = supabase;
-    const checkLink = async () => {
-      let recoveredUserId: string | undefined;
-      const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
-        if (event === 'PASSWORD_RECOVERY') recoveredUserId = session?.user.id;
-      });
-      try {
-        const { data, error } = await client.auth.exchangeCodeForSession(code);
-        if (error || !data.session || recoveredUserId !== data.session.user.id) {
-          throw new Error('Invalid recovery session');
-        }
-        setError('');
-        setRecoveryUserId(data.session.user.id);
-      } catch {
-        setError('This recovery link is invalid or expired. Request a new link on this device.');
-      } finally {
-        subscription.unsubscribe();
-        setCheckingLink(false);
-      }
-    };
-    void checkLink();
-  }, [code]);
 
   useScreenContext({
     screenId: 'reset_password',
     title: 'Reset Password',
-    summary: 'Enter and confirm your new password.',
-    availableActions: ['Enter new password', 'Confirm password', 'Save password'],
+    summary: 'Enter your recovery code and choose a new password.',
+    availableActions: ['Enter recovery code', 'Enter new password', 'Confirm password', 'Save password'],
     validationError: error,
-    nextStepHint: 'Enter a new password of at least 8 characters and confirm it below.',
+    nextStepHint: 'Enter your 6-digit recovery code from email and a new password of at least 8 characters.',
   });
 
   const handleSave = async () => {
@@ -73,34 +40,73 @@ export default function ResetPasswordScreen() {
       return;
     }
     setError('');
-    if (!recoveryUserId || !supabase) {
-      setError('Open your password recovery link before choosing a new password.');
-      return;
-    }
-    setBusy(true);
-    try {
-      const { data, error: sessionError } = await supabase.auth.getSession();
-      if (sessionError || data.session?.user.id !== recoveryUserId) {
-        setRecoveryUserId(null);
-        setError('The recovery session ended. Request a new password reset email.');
+    if (cloudConfigured && supabase) {
+      setBusy(true);
+      try {
+        let { data: sessionData } = await supabase.auth.getSession();
+        if (!sessionData.session) {
+          const cleanEmail = email.trim().toLowerCase();
+          if (!cleanEmail || recoveryCode.length < 6) {
+            setError('Enter your account email and 6-digit recovery code from your inbox.');
+            return;
+          }
+          const verified = await supabase.auth.verifyOtp({
+            email: cleanEmail,
+            token: recoveryCode,
+            type: 'recovery',
+          });
+          if (verified.error || !verified.data.session) {
+            setError(verified.error?.message ?? 'Invalid or expired recovery code.');
+            return;
+          }
+        }
+        const { error: updErr } = await supabase.auth.updateUser({ password: newPassword });
+        if (updErr) {
+          setError(updErr.message);
+          return;
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to update password.');
         return;
+      } finally {
+        setBusy(false);
       }
-      const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
-      if (updateError) {
-        setError(updateError.message);
-        return;
-      }
-    } catch {
-      setError('Unable to update the password. Try again.');
-      return;
-    } finally {
-      setBusy(false);
     }
     setDone(true);
   };
 
   return (
-    <ScreenShell showAssistantBar={false} title="Set new password" subtitle="Choose a strong password (at least 8 characters).">
+    <ScreenShell title="Set new password" subtitle="Enter your email recovery code and choose a strong password.">
+      {cloudConfigured ? (
+        <>
+          <View style={styles.field}>
+            <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }}>Account email</Text>
+            <TextInput
+              value={email}
+              onChangeText={setEmail}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              placeholder="you@example.com"
+              placeholderTextColor={palette.muted}
+              accessibilityLabel="Account email address"
+              style={[styles.input, { color: palette.ink, borderColor: palette.line }]}
+            />
+          </View>
+          <View style={styles.field}>
+            <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }}>Recovery code (from email)</Text>
+            <TextInput
+              value={recoveryCode}
+              onChangeText={(t) => setRecoveryCode(t.replace(/\D/g, '').slice(0, 10))}
+              keyboardType="number-pad"
+              placeholder="6-digit recovery code"
+              placeholderTextColor={palette.muted}
+              accessibilityLabel="6-digit password recovery code"
+              style={[styles.input, { color: palette.ink, borderColor: palette.line, fontFamily: TYPOGRAPHY.numericBold }]}
+            />
+          </View>
+        </>
+      ) : null}
+
       <View style={styles.field}>
         <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }}>New password</Text>
         <TextInput
@@ -133,17 +139,13 @@ export default function ResetPasswordScreen() {
         <View style={[styles.successBox, { backgroundColor: palette.successBg }]} accessibilityLiveRegion="polite">
           <CheckCircle size={20} color={palette.successText} weight="fill" />
           <Text style={{ color: palette.successText, fontFamily: TYPOGRAPHY.uiMedium, flex: 1 }}>
-            Your password was updated.
+            Password updated cleanly. You can sign in now.
           </Text>
         </View>
       ) : null}
 
       {!done ? (
-        <AccessibleButton
-          label={checkingLink ? 'Checking link…' : busy ? 'Updating…' : 'Update password'}
-          disabled={checkingLink || busy || !recoveryUserId}
-          onPress={handleSave}
-        />
+        <AccessibleButton label={busy ? 'Updating…' : 'Update password'} disabled={busy} onPress={handleSave} />
       ) : (
         <AccessibleButton label="Back to sign in" onPress={() => router.replace('/auth/login')} />
       )}

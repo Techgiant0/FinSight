@@ -2,10 +2,24 @@ project_id = "nkhypqojdypulchugcuc"
 
 [auth.email]
 enable_confirmations = true
+otp_length = 6
+
+[auth.email.smtp]
+enabled = true
+host = "smtp.resend.com"
+port = 465
+user = "resend"
+pass = "env(RESEND_API_KEY)"
+admin_email = "onboarding@resend.dev"
+sender_name = "FinSight"
 
 [auth.email.template.confirmation]
 subject = "Your FinSight verification code"
 content_path = "./supabase/templates/confirm-signup.html"
+
+[auth.email.template.recovery]
+subject = "Your FinSight password reset code"
+content_path = "./supabase/templates/recovery.html"
 
 [functions.gemini-assistant]
 verify_jwt = false

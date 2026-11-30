@@ -84,7 +84,11 @@ export default function ForgotPasswordScreen() {
 
       <AccessibleButton label={busy ? 'Sending…' : 'Send reset link'} disabled={busy} onPress={handleSendReset} />
       {sent ? (
-        <AccessibleButton label="Open password reset" variant="accent" onPress={() => router.push('/auth/reset-password')} />
+        <AccessibleButton
+          label="Open password reset"
+          variant="accent"
+          onPress={() => router.push({ pathname: '/auth/reset-password', params: { email: email.trim().toLowerCase() } })}
+        />
       ) : null}
       <AccessibleButton label="Back to sign in" variant="secondary" onPress={() => router.replace('/auth/login')} />
     </ScreenShell>

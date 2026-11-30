@@ -140,7 +140,7 @@ export default function GuidedRegisterScreen() {
           router.replace('/auth/pin-setup');
           return;
         }
-        speakPrompt('Check your email for the verification code.');
+        speakPrompt('Check your inbox for a verification email. If you already registered, try signing in.');
         router.push({ pathname: '/auth/verify', params: { email } });
         return;
       } catch (err) {

@@ -23,7 +23,7 @@ export default function VerifyEmailScreen() {
   const canVerify = cloudConfigured ? Boolean(email) && code.length >= 6 : code === '482910';
   const instructions = cloudConfigured
     ? email
-      ? `Enter the verification code from the email sent to ${email}.`
+      ? `Enter the numeric verification code sent to ${email}. If your email has a confirmation link instead of a numeric code, tap the link first and then tap Sign in below.`
       : 'Return to sign in to continue verifying your email address.'
     : 'Use the prefilled demo verification code.';
 
@@ -46,11 +46,20 @@ export default function VerifyEmailScreen() {
     }
     setAction('verify');
     try {
-      const { data, error: verifyErr } = await supabase.auth.verifyOtp({
+      let result = await supabase.auth.verifyOtp({
         email,
         token: code,
-        type: 'email',
+        type: 'signup',
       });
+      if (result.error) {
+        // Fallback if token was issued as a generic email OTP
+        result = await supabase.auth.verifyOtp({
+          email,
+          token: code,
+          type: 'email',
+        });
+      }
+      const { data, error: verifyErr } = result;
       if (verifyErr || !data.session) {
         const msg = verifyErr?.message ?? 'Invalid or expired verification code.';
         setError(msg);
@@ -81,7 +90,11 @@ export default function VerifyEmailScreen() {
     try {
       const { error: resendErr } = await supabase.auth.resend({ type: 'signup', email });
       if (resendErr) {
-        setError(resendErr.message);
+        setError(
+          resendErr.message.toLowerCase().includes('rate limit')
+            ? 'Email rate limit reached (Supabase free built-in SMTP allows 2 emails/hour). Configure Custom SMTP or disable Confirm Email in Supabase Dashboard.'
+            : resendErr.message,
+        );
       } else {
         setCode('');
         setNotice('Resend request accepted. Check your inbox and spam folder. If you already opened a confirmation link, try signing in.');
@@ -128,7 +141,7 @@ export default function VerifyEmailScreen() {
         onPress={handleResend}
       />
       {cloudConfigured ? (
-        <AccessibleButton label="Back to sign in" variant="ghost" onPress={() => router.replace('/auth/login')} />
+        <AccessibleButton label="Sign in to an existing account" variant="secondary" onPress={() => router.replace('/auth/login')} />
       ) : null}
     </ScreenShell>
   );
