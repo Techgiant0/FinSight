@@ -26,8 +26,8 @@ export const RELEASE_CONFIG: ReleaseMetadata = {
   githubReleaseUrl: 'https://github.com/Techgiant0/FinSight/releases/tag/v1.0.0',
   apkDownloadUrl: 'https://github.com/Techgiant0/FinSight/releases/download/v1.0.0/FinSight-v1.0.0-android.apk',
   apkFileName: 'FinSight-v1.0.0-android.apk',
-  apkFileSize: 'Pending final cloud build verification',
-  apkSha256: 'Pending final release upload',
-  apkAvailable: false,
+  apkFileSize: '102.6 MB (107,611,963 bytes)',
+  apkSha256: '41e2b8c38bc7162d69a8b2600b7622ae67282822430298ab810cac5bc694a58e',
+  apkAvailable: true,
 };
 
