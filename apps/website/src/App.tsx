@@ -1,90 +1,136 @@
-import React, { useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { RELEASE_CONFIG } from './releaseConfig.ts';
 
-const SCREENSHOTS = [
+interface AppPreviewItem {
+  src: string;
+  title: string;
+  caption: string;
+  alt: string;
+}
+
+const FEATURED_PREVIEWS: AppPreviewItem[] = [
   {
     src: '/screenshots/welcome.png',
-    title: 'Voice-Guided First Launch',
-    desc: 'TalkBack-prioritised onboarding and accessibility mode picker available before sign-up.',
-  },
-  {
-    src: '/screenshots/dashboard-light.png',
-    title: 'Human Rhythm Dashboard',
-    desc: 'High-contrast Tidal Ledger home showing Naira balance, simulated NUBAN, and Talk to FinSight.',
+    title: 'Voice-guided first launch',
+    caption: 'Choose voice-guided setup or standard setup before opening your demo account.',
+    alt: 'FinSight welcome screen showing Voice-guided setup, Continue with standard setup, and language selector.',
   },
   {
     src: '/screenshots/assistant.png',
-    title: 'Conversational Voice Assistant',
-    desc: 'Responsive Voice Orb with Nigerian English & Pidgin quick commands and continuous follow-up.',
+    title: 'Voice assistant',
+    caption: 'Speak or tap Nigerian English and Pidgin requests to check activity or start a demo transfer.',
+    alt: 'FinSight conversational assistant with listening orb, sample Pidgin phrases, and Start voice conversation button.',
   },
   {
-    src: '/screenshots/transfer-banks.png',
-    title: 'FinSight & Nigerian Banks',
-    desc: 'Select FinSight for ₦0.00 fee peer-to-peer transfers or pick saved beneficiaries.',
-  },
-  {
-    src: '/screenshots/transfer-receipt.png',
-    title: 'Atomic Transfer Confirmation',
-    desc: 'Signed confirmation snapshot, PIN authorization, double-entry ledger, and instant receipt.',
-  },
-  {
-    src: '/screenshots/insights.png',
-    title: 'Financial Insights & Budgets',
-    desc: 'Spoken and visual breakdowns of monthly spending categories and alerts.',
-  },
-  {
-    src: '/screenshots/accessibility.png',
-    title: 'Customisable Accessibility',
-    desc: 'Voice-first, Low-vision scale, spoken privacy guards, speech speed, and listening chime controls.',
-  },
-  {
-    src: '/screenshots/dashboard-dark.png',
-    title: 'Ocean Rhythm Dark Mode',
-    desc: 'Deep charcoal and turquoise high-contrast theme for light-sensitive and low-vision users.',
+    src: '/screenshots/transfer-receipt-zero.png',
+    title: 'FinSight zero-fee receipt',
+    caption: 'Completed FinSight demo transfer of ₦5,000.00 with a ₦0.00 fee and updated ₦123,450.00 balance.',
+    alt: 'FinSight transfer confirmation screen showing ₦5,000.00 sent to David Adeyemi via FinSight with a ₦0.00 fee and new balance of ₦123,450.00.',
   },
 ];
 
-const COMMAND_EXAMPLES = {
-  english: [
-    { command: 'What is my account balance?', outcome: 'Reads available balance in spoken Naira while respecting privacy rules.' },
-    { command: 'Read my account number.', outcome: 'Speaks your unique 10-digit simulated FinSight NUBAN digit-by-digit.' },
-    { command: 'Send five thousand naira to FinSight 8012345678.', outcome: 'Verifies recipient name, prepares a ₦0.00 fee preview, and asks you to authorise.' },
-    { command: 'Read my latest transactions.', outcome: 'Summarises recent debits and credits from the ledger.' },
-    { command: 'What can I do here?', outcome: 'Gives contextual guidance for whichever screen currently has focus.' },
-  ],
-  pidgin: [
-    { command: 'Abeg, how much I get?', outcome: 'Responds naturally in Pidgin with your exact simulated balance.' },
-    { command: 'Send five K give this FinSight account.', outcome: 'Checks beneficiary details, warns on ambiguities, and opens confirmation.' },
-    { command: 'Wetin I fit do here?', outcome: 'Explains available screen actions in clear Nigerian Pidgin.' },
-    { command: 'Abeg, talk am again.', outcome: 'Repeats the previous spoken reply clearly.' },
-    { command: 'How much remain for my account?', outcome: 'Automatically detects Pidgin phrasing and reads your balance.' },
-  ],
-} as const;
+const MORE_PREVIEWS: AppPreviewItem[] = [
+  {
+    src: '/screenshots/dashboard-dark.png',
+    title: 'Ocean Rhythm dark mode',
+    caption: 'High-contrast charcoal and turquoise display for light-sensitive and low-vision users.',
+    alt: 'FinSight home screen in dark mode showing turquoise buttons and ₦123,440.00 simulated balance on a charcoal background.',
+  },
+  {
+    src: '/screenshots/accessibility.png',
+    title: 'Accessibility preferences',
+    caption: 'Switch between Standard, Low-vision and Voice-first modes, larger text, high contrast and spoken privacy.',
+    alt: 'FinSight accessibility preferences screen showing interaction modes and toggle switches.',
+  },
+  {
+    src: '/screenshots/insights.png',
+    title: 'Spending overview and budgets',
+    caption: 'Hear or read monthly simulated spending breakdowns across Food, Transport and Bills.',
+    alt: 'FinSight spending overview screen showing ₦47,800.00 total monthly demo spending and category bars.',
+  },
+  {
+    src: '/screenshots/transfer-banks.png',
+    title: 'Simulated bank selection',
+    caption: 'Choose FinSight for ₦0.00 fee demo transfers or select from simulated commercial bank fixtures.',
+    alt: 'FinSight bank selection screen listing saved beneficiaries, FinSight with zero fee, and simulated Nigerian banks.',
+  },
+  {
+    src: '/screenshots/transfer-receipt.png',
+    title: 'Simulated GTBank receipt (₦10 fee example)',
+    caption: 'Separate simulated commercial-bank example showing a ₦5,000.00 GTBank transfer with a ₦10.00 demo fee.',
+    alt: 'FinSight simulated GTBank receipt showing ₦5,000.00 sent to Amina Yusuf with a ₦10.00 fee.',
+  },
+];
+
+interface VoiceExample {
+  task: string;
+  phrase: string;
+  result: string;
+}
+
+const VOICE_EXAMPLES: Record<'english' | 'pidgin', { label: string; langCode: string; items: VoiceExample[] }> = {
+  english: {
+    label: 'Nigerian English',
+    langCode: 'en-NG',
+    items: [
+      {
+        task: 'Checking a balance',
+        phrase: '“What’s my balance?”',
+        result: 'Reads your current simulated balance aloud in Naira, subject to your spoken privacy setting.',
+      },
+      {
+        task: 'Asking for help',
+        phrase: '“What can I do here?”',
+        result: 'Explains the actions available on the screen currently in focus.',
+      },
+      {
+        task: 'Starting a demo transfer',
+        phrase: '“Send five thousand naira to David on FinSight.”',
+        result: 'Looks up the FinSight demo recipient and prepares a ₦0 fee summary for you to review.',
+      },
+    ],
+  },
+  pidgin: {
+    label: 'Nigerian Pidgin',
+    langCode: 'pcm',
+    items: [
+      {
+        task: 'Checking a balance',
+        phrase: '“Abeg, how much I get?”',
+        result: 'Replies in Nigerian Pidgin with your simulated demo balance.',
+      },
+      {
+        task: 'Asking for help',
+        phrase: '“Wetin I fit do here?”',
+        result: 'Reads clear guidance in Pidgin for the screen you are currently using.',
+      },
+      {
+        task: 'Starting a demo transfer',
+        phrase: '“Abeg, send five thousand naira give David for FinSight.”',
+        result: 'Checks the FinSight demo account and fee so you can confirm or change the amount.',
+      },
+    ],
+  },
+};
 
 export function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [langTab, setLangTab] = useState<'english' | 'pidgin'>('english');
+  const menuToggleRef = useRef<HTMLButtonElement>(null);
+  const langGroupId = useId();
+  const activeVoiceSet = VOICE_EXAMPLES[langTab];
 
-  const downloadCta = RELEASE_CONFIG.apkAvailable ? (
-    <a
-      className="btn btn-primary"
-      href={RELEASE_CONFIG.apkDownloadUrl}
-      download={RELEASE_CONFIG.apkFileName}
-      aria-label={`Download FinSight Android APK version ${RELEASE_CONFIG.version}`}
-    >
-      Download Android App (APK v{RELEASE_CONFIG.version})
-    </a>
-  ) : (
-    <a
-      className="btn btn-primary"
-      href={RELEASE_CONFIG.githubReleaseUrl}
-      target="_blank"
-      rel="noreferrer"
-      aria-label="Open GitHub Release page for Android APK"
-    >
-      View Android Release (v{RELEASE_CONFIG.version})
-    </a>
-  );
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileMenuOpen(false);
+        menuToggleRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [mobileMenuOpen]);
 
   return (
     <>
@@ -94,480 +140,537 @@ export function App() {
 
       <header className="site-header">
         <div className="container nav-inner">
-          <a href="#top" className="brand-link" aria-label="FinSight Home">
+          <a href="#top" className="brand-link" aria-label="FinSight home">
             <img src="/icon.png" alt="" className="brand-mark" width={34} height={34} />
-            <span>FinSight</span>
+            <span className="brand-name">FinSight</span>
           </a>
 
-          <nav className="nav-links" aria-label="Primary navigation">
-            <a href="#problem">About</a>
-            <a href="#features">Features</a>
-            <a href="#accessibility">Accessibility</a>
+          <nav className="nav-links" aria-label="Primary">
             <a href="#how-it-works">How it works</a>
-            <a href={RELEASE_CONFIG.githubRepoUrl} target="_blank" rel="noreferrer">
-              GitHub
-            </a>
+            <a href="#accessibility">Accessibility</a>
+            <a href="#showcase">App previews</a>
           </nav>
 
           <div className="nav-actions">
-            <a href="#download" className="btn btn-primary">
-              Download APK
+            <a href="#download" className="btn btn-primary nav-cta-desktop">
+              Download for Android
+            </a>
+            <a href="#download" className="btn btn-primary nav-cta-mobile" aria-label="Download FinSight for Android">
+              Download
             </a>
             <button
+              ref={menuToggleRef}
               type="button"
               className="menu-toggle"
               aria-expanded={mobileMenuOpen}
               aria-controls="mobile-nav-drawer"
-              aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+              onClick={() => setMobileMenuOpen((open) => !open)}
             >
-              {mobileMenuOpen ? '✕' : '☰'}
+              {mobileMenuOpen ? (
+                <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                  <path d="M6 6l12 12M18 6L6 18" />
+                </svg>
+              ) : (
+                <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                  <path d="M4 7h16M4 12h16M4 17h16" />
+                </svg>
+              )}
+              <span className="menu-toggle-text">{mobileMenuOpen ? 'Close' : 'Menu'}</span>
             </button>
           </div>
         </div>
 
         {mobileMenuOpen ? (
-          <nav id="mobile-nav-drawer" className="mobile-drawer" aria-label="Mobile navigation">
-            <a href="#problem" onClick={() => setMobileMenuOpen(false)}>
-              About
-            </a>
-            <a href="#features" onClick={() => setMobileMenuOpen(false)}>
-              Features
+          <nav id="mobile-nav-drawer" className="mobile-drawer" aria-label="Mobile menu">
+            <a href="#how-it-works" onClick={() => setMobileMenuOpen(false)}>
+              How it works
             </a>
             <a href="#accessibility" onClick={() => setMobileMenuOpen(false)}>
               Accessibility
             </a>
-            <a href="#how-it-works" onClick={() => setMobileMenuOpen(false)}>
-              How it works
+            <a href="#showcase" onClick={() => setMobileMenuOpen(false)}>
+              App previews
             </a>
             <a href="#download" onClick={() => setMobileMenuOpen(false)}>
-              Download APK
-            </a>
-            <a href={RELEASE_CONFIG.githubRepoUrl} target="_blank" rel="noreferrer">
-              GitHub Repository
+              Download for Android
             </a>
           </nav>
         ) : null}
       </header>
 
-      <main id="main-content">
+      <main id="main-content" tabIndex={-1}>
         {/* Hero */}
         <section id="top" className="hero">
           <div className="container hero-grid">
-            <div>
-              <span className="eyebrow">
-                Hackathon Prototype · Android APK v{RELEASE_CONFIG.version} · Simulated Demo Ledger
-              </span>
+            <div className="hero-copy">
+              <span className="eyebrow">Android demo</span>
               <h1>Banking beyond sight.</h1>
-              <p className="lead">
-                FinSight is an AI-powered accessible banking prototype designed to help blind and low-vision
-                Nigerians manage their finances through natural voice conversations, TalkBack coordination, and
-                inclusive digital controls.
+              <p className="lead hero-lead">
+                FinSight is an Android banking demo designed for blind and low-vision Nigerians. Check your balance,
+                hear your recent activity and practise sending money using Nigerian English or Pidgin.
               </p>
 
               <div className="cta-row">
                 <a href="#download" className="btn btn-primary">
-                  Download Android App
+                  Download for Android
                 </a>
                 <a href="#how-it-works" className="btn btn-secondary">
-                  Explore How It Works
+                  See how it works
                 </a>
               </div>
 
-              <div className="hero-meta">
-                <a href={RELEASE_CONFIG.githubRepoUrl} target="_blank" rel="noreferrer">
-                  View GitHub Repository ↗
-                </a>
-                <span>{RELEASE_CONFIG.minAndroidVersion}</span>
-                <span>No Expo Go required</span>
-              </div>
+              <p className="hero-sim-note">All balances and transfers are simulated.</p>
             </div>
 
-            <div className="phone-duo" aria-label="FinSight mobile application previews">
-              <div className="device-frame">
-                <img
-                  src="/screenshots/dashboard-light.png"
-                  alt="FinSight dashboard showing available simulated balance, unique 10-digit account number, and Talk to FinSight action."
-                />
-                <div className="device-caption">Tidal Ledger Home</div>
-              </div>
-              <div className="device-frame offset">
-                <img
-                  src="/screenshots/assistant.png"
-                  alt="FinSight conversational voice assistant displaying the interactive voice orb and Nigerian Pidgin prompts."
-                />
-                <div className="device-caption">Conversational Studio</div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Problem & Solution */}
-        <section id="problem" className="section">
-          <div className="container two-col">
-            <div>
-              <span className="section-kicker">The Problem</span>
-              <h2>Why conventional banking leaves users behind</h2>
-              <p className="lead">
-                Everyday banking apps assume rapid visual scanning, icon guesswork, and silent visual error states.
-              </p>
-              <ul className="panel-list">
-                <li>
-                  <strong>Visually dependent navigation</strong>
-                  Icon-only buttons, dense menus, and unlabeled cards make independent discovery difficult for screen-reader users.
-                </li>
-                <li>
-                  <strong>Complex multi-screen transfer flows</strong>
-                  Switching repeatedly across bank pickers, tiny inputs, and unannounced validation errors slows routine payments.
-                </li>
-                <li>
-                  <strong>Inaccessible financial information</strong>
-                  Balances, tabular amounts, receipts, and charts often fail to read aloud clearly or safely.
-                </li>
-                <li>
-                  <strong>Dependence on sighted assistance</strong>
-                  Many users end up sharing sensitive PINs or screens with someone nearby just to confirm basic transactions.
-                </li>
-              </ul>
-            </div>
-
-            <div>
-              <span className="section-kicker">Our Solution</span>
-              <h2>Accessibility-first, without sacrificing safety</h2>
-              <p className="lead">
-                FinSight puts conversational independence, privacy, and deterministic financial controls at the core.
-              </p>
-              <ul className="panel-list">
-                <li>
-                  <strong>Voice-guided onboarding & navigation</strong>
-                  TalkBack detection greets first-time users cleanly and guides registration before opening account features.
-                </li>
-                <li>
-                  <strong>Real-time contextual voice help</strong>
-                  Ask &ldquo;Where am I?&rdquo; or &ldquo;What should I do next?&rdquo; on any screen for tailored spoken guidance.
-                </li>
-                <li>
-                  <strong>Nigerian English & Pidgin understanding</strong>
-                  Built around Nigerian bank names, MTN/Glo/Airtel normalization, spaced NUBAN digits, and spoken Naira amounts.
-                </li>
-                <li>
-                  <strong>Strict PIN & snapshot boundaries</strong>
-                  AI prepares and explains drafts, never executes money movement directly, and always pauses microphones during PIN entry.
-                </li>
-              </ul>
-            </div>
-          </div>
-        </section>
-
-        {/* Core Features */}
-        <section id="features" className="section">
-          <div className="container">
-            <div className="section-head">
-              <span className="section-kicker">Core Features</span>
-              <h2>Engineered end-to-end inside FinSight</h2>
-              <p className="lead">
-                Every capability below is implemented across our React Native client, TypeScript Accessibility SDK, and hosted Supabase ledger.
-              </p>
-            </div>
-
-            <div className="feature-grid">
-              <article className="feature-cell">
-                <span className="feature-index">01</span>
-                <h3>Voice-guided banking & onboarding</h3>
-                <p>
-                  Guided multi-turn voice registration confirms name and email cleanly while protecting passwords and PINs on secure native inputs.
-                </p>
-              </article>
-              <article className="feature-cell">
-                <span className="feature-index">02</span>
-                <h3>FinSight-to-FinSight P2P transfers</h3>
-                <p>
-                  Registered users receive a unique 10-digit simulated NUBAN and ₦128,450 opening balance, supporting ₦0.00 fee internal transfers with recipient lookup.
-                </p>
-              </article>
-              <article className="feature-cell">
-                <span className="feature-index">03</span>
-                <h3>Atomic confirmation & PIN authorization</h3>
-                <p>
-                  Every transfer locks an immutable server snapshot hash and requires hardware-independent 4-digit PIN verification before debiting and crediting atomically.
-                </p>
-              </article>
-              <article className="feature-cell">
-                <span className="feature-index">04</span>
-                <h3>Nigerian English & Pidgin dialogue</h3>
-                <p>
-                  Supports spoken and typed commands, automatic Pidgin detection, voice corrections (&ldquo;No be five thousand, na two thousand&rdquo;), and instant repeat.
-                </p>
-              </article>
-              <article className="feature-cell">
-                <span className="feature-index">05</span>
-                <h3>History, notifications & insights</h3>
-                <p>
-                  Real-time incoming and outgoing notifications, shareable receipts, budgets, savings goals, and spoken financial summaries.
-                </p>
-              </article>
-              <article className="feature-cell">
-                <span className="feature-index">06</span>
-                <h3>Reusable Accessibility SDK</h3>
-                <p>
-                  Core voice state machine, NLU, TalkBack coordination, and components sit in bank-agnostic packages demonstrated alongside a second fictional bank adapter (NairaTrust).
-                </p>
-              </article>
-            </div>
-          </div>
-        </section>
-
-        {/* How It Works */}
-        <section id="how-it-works" className="section">
-          <div className="container">
-            <div className="section-head">
-              <span className="section-kicker">How It Works</span>
-              <h2>From APK install to independent transfer</h2>
-            </div>
-
-            <div className="journey-grid">
-              <ol className="steps-list">
-                <li>Download and install the standalone FinSight Android APK.</li>
-                <li>Choose standard setup or voice-guided setup before registration.</li>
-                <li>Create an account using voice confirmation for name/email and masked keypad entry for password and PIN.</li>
-                <li>Receive a unique 10-digit simulated FinSight NUBAN and ₦128,450.00 opening balance.</li>
-                <li>Ask FinSight to check your balance, read your account number, or start a transfer.</li>
-                <li>Inspect or hear the verified recipient name, fee, and total debit summary.</li>
-                <li>Authorise the immutable snapshot safely using your 4-digit PIN (microphone paused).</li>
-                <li>Receive double-entry settlement, receipt readout, and live notifications.</li>
-              </ol>
-
-              <aside className="dialogue-box" aria-label="Illustrative conversational transfer example">
-                <span className="bubble-tag">Illustrative Example Conversation (Nigerian Pidgin)</span>
-                <div className="bubble-user">
-                  <span className="bubble-tag">User</span>
-                  &ldquo;Abeg, send five K give 8034532964 for FinSight.&rdquo;
+            <div className="hero-visual">
+              <figure className="hero-phone">
+                <div className="device-frame">
+                  <img
+                    src="/screenshots/dashboard-light.png"
+                    width={780}
+                    height={1688}
+                    fetchPriority="high"
+                    alt="FinSight home screen displaying a simulated ₦128,450.00 balance, FinSight demo account number, Send money, Receive money and Talk to FinSight buttons."
+                  />
                 </div>
-                <div className="bubble-ai">
-                  <span className="bubble-tag">FinSight Assistant</span>
-                  You wan send five thousand naira give Chinedu Eze for FinSight. Fee na zero naira. Make we continue, change amount, or cancel?
-                </div>
-                <div className="bubble-user">
-                  <span className="bubble-tag">User</span>
-                  &ldquo;Confirm.&rdquo;
-                </div>
-                <div className="bubble-ai">
-                  <span className="bubble-tag">FinSight Security Boundary</span>
-                  Microphone paused. Please enter your 4-digit transaction PIN on the secure keypad to complete ₦5,000.00.
-                </div>
+                <figcaption className="hero-caption">FinSight home screen</figcaption>
+              </figure>
+
+              <aside className="hero-voice-chip" aria-label="Sample voice prompt">
+                <span className="hero-voice-tag">Pidgin voice example</span>
+                <p className="hero-voice-quote" lang="pcm">
+                  “Abeg, how much remain for my account?”
+                </p>
               </aside>
             </div>
           </div>
         </section>
 
-        {/* Accessibility First + Nigerian Voice Experience */}
-        <section id="accessibility" className="section section-dark">
+        {/* Problem */}
+        <section id="problem" className="section section-compact">
+          <div className="container narrow-prose">
+            <span className="section-kicker">Why FinSight</span>
+            <h2>A simple transfer should be yours to make.</h2>
+            <p className="lead prose-lead">
+              When important information is only shown on screen, checking a balance or confirming who will receive a
+              transfer can mean asking someone else for help. FinSight brings those details into the conversation and
+              keeps the final decision with you.
+            </p>
+          </div>
+        </section>
+
+        {/* Features */}
+        <section id="features" className="section">
           <div className="container">
-            <div className="two-col">
-              <div>
-                <span className="section-kicker">Accessibility First</span>
-                <h2>Designed with TalkBack and low-vision ergonomics</h2>
-                <p className="lead">
-                  Accessible engineering baked into layout order, announcements, chimes, and privacy — without restricting visual polish.
+            <div className="section-head">
+              <span className="section-kicker">Core Capabilities</span>
+              <h2>What you can do with FinSight</h2>
+            </div>
+
+            <ul className="capability-list">
+              <li>
+                <h3>Get started with guidance</h3>
+                <p>Choose voice-guided setup before you create your demo account.</p>
+              </li>
+              <li>
+                <h3>Check your balance and activity</h3>
+                <p>Ask FinSight to read your demo balance or recent transactions. You can speak or type.</p>
+              </li>
+              <li>
+                <h3>Practise a transfer</h3>
+                <p>
+                  Ask FinSight to prepare a transfer to another FinSight demo account. Review the recipient, amount and
+                  fee, then confirm on the keypad with your PIN.
                 </p>
-                <ul className="panel-list">
-                  <li>
-                    <strong>Android TalkBack integration</strong>
-                    Logical reading order, meaningful state labels, assertive error live regions, and decorative images excluded from focus.
-                  </li>
-                  <li>
-                    <strong>Audible chimes, haptics & TTS idle guards</strong>
-                    Immediate listening tones, tactile feedback, and hardware-playback waiting prevent FinSight&rsquo;s microphone from capturing its own speech.
-                  </li>
-                  <li>
-                    <strong>Low-vision & Ocean Dark modes</strong>
-                    Responsive type scaling, 48dp+ touch targets, high-contrast outlines, and masked balance toggles.
-                  </li>
-                </ul>
-                <div className="note-box">
-                  <strong>Honest validation note:</strong> Automated unit, SDK, component, and security checks pass; independent usability validation with blind Android users on physical hardware is scheduled next before production claims.
-                </div>
-              </div>
+              </li>
+            </ul>
 
-              <div>
-                <span className="section-kicker">Nigerian Voice Experience</span>
-                <h2>Natural commands in English & Pidgin</h2>
-                <div className="lang-tabs" role="group" aria-label="Voice command language examples">
-                  <button
-                    type="button"
-                    className="tab-btn"
-                    aria-pressed={langTab === 'english'}
-                    onClick={() => setLangTab('english')}
-                  >
-                    Nigerian English
-                  </button>
-                  <button
-                    type="button"
-                    className="tab-btn"
-                    aria-pressed={langTab === 'pidgin'}
-                    onClick={() => setLangTab('pidgin')}
-                  >
-                    Nigerian Pidgin
-                  </button>
-                </div>
+            <p className="supporting-features">
+              <strong>Also in this demo build:</strong> Share or listen to receipts, track sample budgets and savings
+              goals, receive transfer alerts, and try simulated airtime or electricity flows. Voice controls appear on
+              everyday screens and stay paused on masked password and PIN screens. Any commercial bank names shown in the
+              directory are simulated.
+            </p>
+          </div>
+        </section>
 
-                <div className="cmd-grid">
-                  {COMMAND_EXAMPLES[langTab].map((item) => (
-                    <div key={item.command} className="cmd-row">
-                      <q>{item.command}</q>
-                      <p style={{ margin: 0, fontSize: '0.9rem', opacity: 0.85 }}>{item.outcome}</p>
+        {/* Transfer Walkthrough */}
+        <section id="how-it-works" className="section">
+          <div className="container">
+            <div className="section-head">
+              <span className="section-kicker">Transfer Walkthrough</span>
+              <h2>Try a transfer with your voice</h2>
+            </div>
+
+            <div className="walkthrough-grid">
+              <div className="walkthrough-content">
+                <ol className="walkthrough-steps">
+                  <li>
+                    <div className="step-body">
+                      <h3>Choose voice-guided setup.</h3>
+                      <p>
+                        Pick voice guidance or your usual setup on the welcome screen, then explore the preloaded demo or
+                        create your own FinSight demo account.
+                      </p>
                     </div>
-                  ))}
-                </div>
+                  </li>
+                  <li>
+                    <div className="step-body">
+                      <h3>Ask FinSight to start a demo transfer.</h3>
+                      <p>
+                        Tap Talk to FinSight and speak or type in Nigerian English or Pidgin, or choose FinSight from the
+                        simulated bank list.
+                      </p>
+                    </div>
+                  </li>
+                  <li>
+                    <div className="step-body">
+                      <h3>Review the details and confirm with your PIN.</h3>
+                      <p>
+                        Listen to or read the recipient name, amount and fee on the Review transfer screen. When you
+                        move to the PIN screen, FinSight pauses the microphone so you type your 4-digit PIN safely on
+                        the on-screen keypad.
+                      </p>
+                    </div>
+                  </li>
+                </ol>
 
-                <div className="note-box">
-                  <strong>Voice & language transparency:</strong> Pronunciation normalisation ensures MTN, GTBank, OPay, BVN, and 10-digit accounts read clearly. Spoken Nigerian accent depends on installed device TTS voice packs (Google Speech Services <code>en-NG</code>). Yoruba, Hausa, and Igbo remain disabled until both speech recognition and synthesis are verified end-to-end.
-                </div>
+                <aside className="dialogue-box" aria-label="Example conversation illustration">
+                  <p className="dialogue-heading">Example conversation (illustration)</p>
+                  <div className="bubble-user">
+                    <span className="bubble-tag">User</span>
+                    <span lang="pcm">“Abeg, send five thousand naira to this FinSight account.”</span>
+                  </div>
+                  <div className="bubble-ai">
+                    <span className="bubble-tag">FinSight</span>
+                    <span lang="pcm">
+                      “You wan send <span className="num">₦5,000</span>. The fee na <span className="num">₦0</span>. Make
+                      we continue, change the amount or cancel?”
+                    </span>
+                  </div>
+                  <p className="dialogue-footnote">
+                    Illustration only. Confirming moves to the keypad screen, where the microphone pauses for PIN entry.
+                  </p>
+                </aside>
               </div>
+
+              <figure className="walkthrough-figure">
+                <div className="device-frame device-frame-clean">
+                  <img
+                    src="/screenshots/transfer-review-zero.png"
+                    width={780}
+                    height={1688}
+                    loading="lazy"
+                    alt="FinSight Review transfer screen showing recipient David Adeyemi, Bank FinSight, Amount ₦5,000.00, Transfer fee ₦0.00, and Confirm ₦5,000.00 button."
+                  />
+                </div>
+                <figcaption className="figure-caption">
+                  Review transfer screen: check or hear the recipient, amount and ₦0.00 fee before entering your PIN.
+                </figcaption>
+              </figure>
             </div>
           </div>
         </section>
 
-        {/* Application Showcase */}
-        <section id="showcase" className="section">
-          <div className="container">
-            <div className="section-head">
-              <span className="section-kicker">Application Showcase</span>
-              <h2>Actual screens from FinSight</h2>
+        {/* Accessibility & Language */}
+        <section id="accessibility" className="section section-dark">
+          <div className="container access-grid">
+            <div>
+              <span className="section-kicker">Accessibility &amp; Comfort</span>
+              <h2>Choose how you use FinSight</h2>
               <p className="lead">
-                Captured directly from the running application across light mode, dark mode, voice guidance, and transfer execution.
-              </p>
-            </div>
-
-            <div className="gallery-grid">
-              {SCREENSHOTS.map((shot) => (
-                <figure key={shot.title} className="shot-card" style={{ margin: 0 }}>
-                  <img src={shot.src} alt={`${shot.title}: ${shot.desc}`} loading="lazy" />
-                  <figcaption>
-                    <p className="shot-title">{shot.title}</p>
-                    <p className="shot-desc">{shot.desc}</p>
-                  </figcaption>
-                </figure>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* Technology and Innovation */}
-        <section id="technology" className="section">
-          <div className="container">
-            <div className="section-head">
-              <span className="section-kicker">Technology & Architecture</span>
-              <h2>Separation of Accessibility SDK and banking ledger</h2>
-              <p className="lead">
-                Core accessibility logic has zero imports from Supabase, Gemini SDKs, or FinSight UI — enabling drop-in adoption via modular banking adapters. FinSight connects to our simulated PostgreSQL ledger and is not integrated with commercial banks.
-              </p>
-            </div>
-
-            <div className="arch-diagram" aria-label="FinSight technical architecture layers">
-              <div className="arch-layer">
-                <strong>1. Mobile Client (Expo 58)</strong>
-                React Native + TypeScript, Expo Router, Native Speech Recognition, Expo Audio + TTS, Haptics, TalkBack focus coordination.
-              </div>
-              <div className="arch-layer">
-                <strong>2. FinSight Accessibility SDK</strong>
-                <code>@finsight/accessibility-core</code>, <code>voice-engine</code>, <code>banking-contracts</code> — NLU, 16-state voice machine, pronunciation dictionary.
-              </div>
-              <div className="arch-layer">
-                <strong>3. Hosted Supabase & Gemini Boundary</strong>
-                PostgreSQL BIGINT kobo double-entry ledger, row-level security, canonical lock ordering, PBKDF2 PIN Edge Functions, Gemini education & cloud STT fallback.
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Download & Two-User Demo */}
-        <section id="download" className="section">
-          <div className="container two-col">
-            <div className="download-box">
-              <img src="/finsight-wave.png" alt="" className="wave-banner" />
-              <span className="section-kicker" style={{ color: '#6CDED1' }}>
-                Standalone Android Release
-              </span>
-              <h2 style={{ color: '#FBF7EF' }}>Download FinSight v{RELEASE_CONFIG.version}</h2>
-              <p style={{ color: 'rgba(251, 247, 239, 0.86)', margin: '0 0 20px' }}>
-                Installs directly on Android phones with bundled JavaScript, native speech recognition, fonts, and assets — no Expo Go or computer required. Internet access is needed for live Supabase cloud accounts and Gemini AI.
+                Adjust reading scale, high contrast, sounds and spoken privacy right from welcome or settings—with or
+                without voice commands.
               </p>
 
-              <div className="cta-row">
-                {RELEASE_CONFIG.apkAvailable ? (
-                  <a
-                    className="btn btn-accent"
-                    href={RELEASE_CONFIG.apkDownloadUrl}
-                    download={RELEASE_CONFIG.apkFileName}
-                  >
-                    Download APK ({RELEASE_CONFIG.apkFileSize})
-                  </a>
-                ) : (
-                  <span className="btn btn-disabled" aria-disabled="true">
-                    APK Finalising in Cloud Build…
-                  </span>
-                )}
-                <a
-                  className="btn btn-secondary-dark"
-                  href={RELEASE_CONFIG.githubReleaseUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Release Notes & SHA-256
-                </a>
-              </div>
+              <ul className="dark-benefit-list">
+                <li>
+                  <strong>TalkBack screen-reader support</strong>
+                  <p>
+                    Built for Android’s built-in screen reader with predictable focus order, spoken screen summaries, and
+                    announced validation errors.
+                  </p>
+                </li>
+                <li>
+                  <strong>Larger text and high contrast</strong>
+                  <p>
+                    Switch between Standard, Low-vision and Voice-first modes, enlarge type, strengthen outlines or use
+                    Ocean dark mode.
+                  </p>
+                </li>
+                <li>
+                  <strong>Listening sounds, vibration and spoken privacy</strong>
+                  <p>
+                    Gentle tones and haptics confirm when FinSight is listening, while spoken privacy lets you mask
+                    balances unless explicitly asked.
+                  </p>
+                </li>
+              </ul>
 
-              <div className="spec-grid">
-                <div>
-                  <span className="spec-label">Version</span>
-                  <span className="spec-val num">v{RELEASE_CONFIG.version}</span>
-                </div>
-                <div>
-                  <span className="spec-label">Package ID</span>
-                  <span className="spec-val">{RELEASE_CONFIG.packageId}</span>
-                </div>
-                <div>
-                  <span className="spec-label">Min Android</span>
-                  <span className="spec-val">{RELEASE_CONFIG.minAndroidVersion}</span>
-                </div>
-                <div>
-                  <span className="spec-label">APK Size</span>
-                  <span className="spec-val num">{RELEASE_CONFIG.apkFileSize}</span>
-                </div>
-              </div>
-
-              <p style={{ fontSize: '0.8rem', color: 'rgba(251, 247, 239, 0.78)', wordBreak: 'break-all', margin: '0 0 12px' }}>
-                <strong>SHA-256:</strong> <span className="num">{RELEASE_CONFIG.apkSha256}</span>
-              </p>
-
-              <p style={{ fontSize: '0.88rem', color: 'rgba(251, 247, 239, 0.9)', margin: 0 }}>
-                <strong>Install steps:</strong> Download the signed APK from our official GitHub Release link, open the file on Android, and allow your browser to install this trusted hackathon package when prompted.
+              <p className="validation-note">
+                <strong>Validation note:</strong> Independent testing with blind Android users is still pending.
               </p>
             </div>
 
             <div>
-              <span className="section-kicker">Judge Testing Guide</span>
-              <h2>Two-User Transfer Demonstration</h2>
+              <span className="section-kicker">Nigerian Voice Examples</span>
+              <h3 id={langGroupId} className="subsection-h2">
+                See what you can say
+              </h3>
+
+              <fieldset className="lang-fieldset">
+                <legend className="visually-hidden">Select spoken example language</legend>
+                <div className="lang-radio-row">
+                  <label className={`lang-radio-pill ${langTab === 'english' ? 'is-selected' : ''}`}>
+                    <input
+                      type="radio"
+                      name="voice-language"
+                      value="english"
+                      checked={langTab === 'english'}
+                      onChange={() => setLangTab('english')}
+                    />
+                    <span>Nigerian English</span>
+                  </label>
+                  <label className={`lang-radio-pill ${langTab === 'pidgin' ? 'is-selected' : ''}`}>
+                    <input
+                      type="radio"
+                      name="voice-language"
+                      value="pidgin"
+                      checked={langTab === 'pidgin'}
+                      onChange={() => setLangTab('pidgin')}
+                    />
+                    <span>Nigerian Pidgin</span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <ul className="cmd-list" aria-labelledby={langGroupId}>
+                {activeVoiceSet.items.map((item) => (
+                  <li key={item.phrase} className="cmd-row">
+                    <span className="cmd-task">{item.task}</span>
+                    <p className="cmd-phrase" lang={activeVoiceSet.langCode}>
+                      {item.phrase}
+                    </p>
+                    <p>{item.result}</p>
+                  </li>
+                ))}
+              </ul>
+
+              <p className="voice-setting-note">The spoken accent can vary with your Android voice settings.</p>
+            </div>
+          </div>
+        </section>
+
+        {/* Real App Previews */}
+        <section id="showcase" className="section">
+          <div className="container">
+            <div className="section-head">
+              <span className="section-kicker">App Previews</span>
+              <h2>See FinSight in action</h2>
               <p className="lead">
-                Verify real cloud-backed double-entry transfers between any two Android phones running FinSight:
-              </p>
-              <ol className="steps-list">
-                <li>Install FinSight on two Android phones.</li>
-                <li>Register two independent accounts and set each 4-digit transaction PIN.</li>
-                <li>Confirm both open with a simulated balance of <span className="num">₦128,450.00</span> and unique 10-digit FinSight account numbers.</li>
-                <li>Exchange FinSight account numbers using Copy, Share, or &ldquo;Read my account number&rdquo;.</li>
-                <li>Select <strong>FinSight (Free · ₦0.00 fee)</strong> as the recipient bank and enter the recipient&rsquo;s number.</li>
-                <li>Transfer <span className="num">₦5,000.00</span> and confirm with your PIN.</li>
-                <li>Confirm sender&rsquo;s balance becomes <span className="num">₦123,450.00</span>.</li>
-                <li>Confirm recipient&rsquo;s balance becomes <span className="num">₦133,450.00</span>.</li>
-                <li>Inspect live transaction histories and incoming/outgoing notifications on both devices.</li>
-                <li>Repeat using conversational voice assistance via Talk to FinSight.</li>
-              </ol>
-              <p style={{ fontSize: '0.85rem', color: 'var(--muted)', marginTop: '12px' }}>
-                Note: Balanced totals assume both accounts are newly registered with no other prior transactions.
+                Genuine screens from the current FinSight build covering voice setup, conversation and zero-fee transfer
+                confirmation.
               </p>
             </div>
+
+            <div className="gallery-grid">
+              {FEATURED_PREVIEWS.map((shot) => (
+                <figure key={shot.src} className="shot-card">
+                  <img
+                    src={shot.src}
+                    width={780}
+                    height={1688}
+                    loading="lazy"
+                    alt={shot.alt}
+                  />
+                  <figcaption>
+                    <p className="shot-title">{shot.title}</p>
+                    <p className="shot-desc">{shot.caption}</p>
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
+
+            <details className="disclosure-panel more-screens-box">
+              <summary className="disclosure-summary">More app screens</summary>
+              <div className="disclosure-body">
+                <div className="gallery-grid">
+                  {MORE_PREVIEWS.map((shot) => (
+                    <figure key={shot.src} className="shot-card">
+                      <img
+                        src={shot.src}
+                        width={780}
+                        height={1688}
+                        loading="lazy"
+                        alt={shot.alt}
+                      />
+                      <figcaption>
+                        <p className="shot-title">{shot.title}</p>
+                        <p className="shot-desc">{shot.caption}</p>
+                      </figcaption>
+                    </figure>
+                  ))}
+                </div>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        {/* Download & Judge Guide */}
+        <section id="download" className="section">
+          <div className="container download-layout">
+            <div className="download-box">
+              <img src="/finsight-wave.png" alt="" aria-hidden="true" className="wave-banner" loading="lazy" />
+              <span className="section-kicker section-kicker-turquoise">Android Package</span>
+              <h2>Try FinSight on Android</h2>
+
+              <div className="download-cta-block">
+                <a
+                  className="btn btn-accent download-main-btn"
+                  href={RELEASE_CONFIG.apkDownloadUrl}
+                  download={RELEASE_CONFIG.apkFileName}
+                >
+                  Download FinSight for Android
+                </a>
+                <p className="apk-meta num">Android 7.0 or later · 107.6 MB · v{RELEASE_CONFIG.version}</p>
+              </div>
+
+              <p className="download-install-copy">
+                On your Android phone, download and open the FinSight APK from our GitHub release. Android may ask for
+                permission to install it from your browser. You’ll need internet access for the two-phone demo.
+              </p>
+
+              <p className="alt-routes">
+                Viewing on a desktop or iPhone?{' '}
+                <a href="#showcase">See app previews</a> or read the <a href="#two-phone-demo">written demo</a>.
+              </p>
+
+              <details className="release-details">
+                <summary>Release details</summary>
+                <dl className="release-dl">
+                  <div>
+                    <dt>GitHub release</dt>
+                    <dd>
+                      <a href={RELEASE_CONFIG.githubReleaseUrl} target="_blank" rel="noreferrer">
+                        v{RELEASE_CONFIG.version} release notes ↗
+                      </a>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Package ID</dt>
+                    <dd>{RELEASE_CONFIG.packageId}</dd>
+                  </div>
+                  <div>
+                    <dt>Exact file size</dt>
+                    <dd className="num">107,611,963 bytes</dd>
+                  </div>
+                  <div>
+                    <dt>SHA-256</dt>
+                    <dd className="num sha-val">{RELEASE_CONFIG.apkSha256}</dd>
+                  </div>
+                </dl>
+              </details>
+            </div>
+
+            <div className="judge-guide">
+              <div className="one-phone-task">
+                <span className="section-kicker">Quick Single-Phone Check</span>
+                <h3>Try with one Android phone</h3>
+                <p className="one-phone-prompt">
+                  Open FinSight, choose voice-guided setup or your usual setup, then ask it to read your demo balance.
+                </p>
+                <p className="one-phone-note">
+                  Shortest route: tap <strong>Explore demo (<span className="num">₦128,450.00</span>)</strong> on the
+                  welcome screen to begin offline right away, or sign up with an internet connection. Next, tap{' '}
+                  <strong>Talk to FinSight</strong> and ask <em>“What’s my balance?”</em>
+                </p>
+              </div>
+
+              <div id="two-phone-demo" className="two-phone-block">
+                <h3>Test a transfer between two phones</h3>
+                <ol className="judge-steps">
+                  <li>
+                    <div className="step-body">
+                      Install FinSight on two Android devices running <strong>Android 7.0 or later</strong> and connect
+                      both phones to the internet.
+                    </div>
+                  </li>
+                  <li>
+                    <div className="step-body">
+                      Create <strong>two fresh FinSight demo accounts</strong> (confirm email verification if prompted)
+                      and set a 4-digit transaction PIN on each phone. Each opens with a simulated balance of{' '}
+                      <strong className="num">₦128,450</strong> and a unique 10-digit FinSight demo account number.
+                    </div>
+                  </li>
+                  <li>
+                    <div className="step-body">
+                      Share the second phone’s <strong>FinSight demo account number</strong> using Copy, Share, or by
+                      asking FinSight <em>“Read my account number.”</em>
+                    </div>
+                  </li>
+                  <li>
+                    <div className="step-body">
+                      On the first phone, open <strong>Send money</strong> (or ask FinSight), select{' '}
+                      <strong>FinSight (<span className="num">₦0</span> fee)</strong>, enter the recipient’s account
+                      number and verify the name.
+                    </div>
+                  </li>
+                  <li>
+                    <div className="step-body">
+                      Send <strong className="num">₦5,000</strong> with a <strong className="num">₦0</strong> fee,
+                      review the details and confirm with the sender’s 4-digit PIN on the keypad.
+                    </div>
+                  </li>
+                  <li>
+                    <div className="step-body">
+                      Check both phones: starting from fresh <strong className="num">₦128,450</strong> balances, the
+                      expected balances are <strong className="num">₦123,450</strong> for the sender and{' '}
+                      <strong className="num">₦133,450</strong> for the recipient, along with updated histories and
+                      notifications.
+                    </div>
+                  </li>
+                </ol>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Compact Project & Technical Details */}
+        <section id="technology" className="section section-compact">
+          <div className="container">
+            <details className="disclosure-panel tech-disclosure">
+              <summary className="disclosure-summary">Project and technical details</summary>
+              <div className="disclosure-body tech-body">
+                <p>
+                  FinSight separates accessible conversation logic and React Native components from simulated banking
+                  persistence so financial institutions can adapt the accessibility layer independently.
+                </p>
+                <div className="tech-grid">
+                  <div>
+                    <h3>Android app</h3>
+                    <p>
+                      Built with Expo 58 and React Native, bundling on-device speech recognition, cloud transcription
+                      fallback, spoken text-to-speech, haptics and TalkBack focus management inside one standalone APK.
+                    </p>
+                  </div>
+                  <div>
+                    <h3>Accessibility libraries</h3>
+                    <p>
+                      Reusable packages handle voice state tracking, Nigerian English and Pidgin phrase understanding,
+                      Nigerian bank/telecom pronunciation normalisation, and sensitive-screen microphone locks.
+                    </p>
+                  </div>
+                  <div>
+                    <h3>Simulated ledger</h3>
+                    <p>
+                      Account balances (stored in integer kobo), double-entry ledgers, single-use confirmation snapshots
+                      and PIN checks run on Supabase and server-side Edge Functions, isolated from real banks.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </details>
           </div>
         </section>
       </main>
@@ -576,38 +679,29 @@ export function App() {
         <div className="container">
           <div className="footer-grid">
             <div>
-              <strong style={{ fontSize: '1.2rem', color: '#FBF7EF' }}>FinSight — Banking beyond sight.</strong>
-              <p style={{ margin: '6px 0 0', fontSize: '0.9rem', color: 'rgba(251, 247, 239, 0.72)' }}>
-                Accessible fintech mobile prototype & open TypeScript Accessibility SDK.
-              </p>
+              <p className="footer-brand">FinSight — Banking beyond sight.</p>
+              <p className="footer-tagline">An Android banking demo designed for blind and low-vision Nigerians.</p>
             </div>
 
-            <nav className="footer-links" aria-label="Footer project links">
+            <nav className="footer-links" aria-label="Footer">
               <a href={RELEASE_CONFIG.githubRepoUrl} target="_blank" rel="noreferrer">
-                GitHub Repository
+                GitHub repository
+              </a>
+              <a href={`${RELEASE_CONFIG.githubRepoUrl}/blob/master/ARCHITECTURE.md`} target="_blank" rel="noreferrer">
+                Architecture docs
+              </a>
+              <a href={`${RELEASE_CONFIG.githubRepoUrl}/blob/master/ACCESSIBILITY.md`} target="_blank" rel="noreferrer">
+                Accessibility docs
               </a>
               <a href={RELEASE_CONFIG.githubReleaseUrl} target="_blank" rel="noreferrer">
-                Android APK Release
-              </a>
-              <a
-                href={`${RELEASE_CONFIG.githubRepoUrl}/blob/master/ARCHITECTURE.md`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Architecture Docs
-              </a>
-              <a
-                href={`${RELEASE_CONFIG.githubRepoUrl}/blob/master/ACCESSIBILITY.md`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Accessibility Docs
+                Android release ({RELEASE_CONFIG.version})
               </a>
             </nav>
           </div>
 
           <p className="footer-disclaimer">
-            FinSight is an educational and hackathon prototype. All balances, account numbers, and transactions are simulated. FinSight is not a licensed bank and does not process real money.
+            All account numbers, balances and transfers shown in FinSight are simulated. FinSight is not a licensed bank
+            and does not process real money.
           </p>
         </div>
       </footer>
