@@ -275,6 +275,12 @@ export default function VoiceSettingsScreen() {
         }}
       />
       <AccessibleButton label="Open FinSight assistant" onPress={() => router.push('/assistant')} />
+      <AccessibleButton
+        label="Open Voice Diagnostics"
+        variant="secondary"
+        onPress={() => router.push('/voice-diagnostics' as never)}
+        accessibilityHint="Test microphone permission, speech recognition, cloud fallback, and spoken output"
+      />
     </ScreenShell>
   );
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { TYPOGRAPHY, TOUCH_TARGETS, getScaledFontSizes } from '@finsight/design-system';
 import { ACTIVE_LISTENING_STATES } from '@finsight/voice-engine';
 import { useFinSight } from './FinSightProvider.tsx';
@@ -25,9 +25,9 @@ export function PersistentAssistantBar({
     palette,
     preferences,
     voiceState,
+    voiceAmplitude,
     lastTurn,
     isSpeechCaptureAvailable,
-    speechCapability,
     screenRequiresAuth,
     sendUtterance,
   } = useFinSight();
@@ -46,12 +46,8 @@ export function PersistentAssistantBar({
       ownsMic.current = false;
       void sdk.suspendVoiceInteraction();
     };
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') stopMic();
-    });
     return () => {
       mountedRef.current = false;
-      subscription.remove();
       stopMic();
     };
   }, [sdk]);
@@ -71,6 +67,7 @@ export function PersistentAssistantBar({
   const isTranscribingOrProcessing = voiceState === 'transcribing' || voiceState === 'processing';
 
   const handleVoicePress = async () => {
+    Keyboard?.dismiss?.();
     setMicNote('');
     setPartialText('');
 
@@ -81,11 +78,7 @@ export function PersistentAssistantBar({
 
     if (ownsMic.current || isCapturing) {
       ownsMic.current = false;
-      if (speechCapability.mode === 'audio_recording') {
-        await sdk.stopVoiceListening();
-      } else {
-        await sdk.stopVoiceListening();
-      }
+      await sdk.stopVoiceListening();
       return;
     }
 
@@ -121,6 +114,7 @@ export function PersistentAssistantBar({
             setMicNote(err.userMessage);
           }
         },
+        'persistent_bar',
       );
     } catch (err) {
       ownsMic.current = false;
@@ -270,6 +264,26 @@ export function PersistentAssistantBar({
           </Text>
         </Pressable>
       </View>
+
+      {isCapturing ? (
+        <View
+          accessibilityLiveRegion="polite"
+          style={{
+            height: 6,
+            borderRadius: 3,
+            backgroundColor: palette.paper,
+            overflow: 'hidden',
+          }}
+        >
+          <View
+            style={{
+              height: 6,
+              width: `${Math.max(8, Math.round(voiceAmplitude * 100))}%`,
+              backgroundColor: palette.accent,
+            }}
+          />
+        </View>
+      ) : null}
 
       {expanded ? (
         <View style={styles.expandedArea}>

@@ -351,3 +351,126 @@ test('SDK auto-detects Nigerian Pidgin and maintains Pidgin ambiguity and spendi
 
   await sdk.dispose();
 });
+
+test('captureSpeechInput tracks real start confirmation, permission denial recovery, repeated activations, and redacts diagnostics', async () => {
+  let grantPermission = false;
+  let capturedHandlers: STTCallbacks | null = null;
+  let captureCount = 0;
+  const sim = new FinSightBankingSimulator({ preset: 'demo' });
+
+  const sdk = FinSightSDK.init({
+    bankingAdapter: sim,
+    initialPreferences: { autoContinueListening: true, speakSensitiveInfo: true },
+    ttsProvider: {
+      id: 'test-tts',
+      speak: async () => {},
+      stop: async () => {},
+      isSpeaking: async () => false,
+    },
+    sttProvider: {
+      id: 'adaptive-speech-provider',
+      mode: 'audio_recording',
+      isAvailable: async () => true,
+      getPermissionStatus: async () => (grantPermission ? 'granted' : 'undetermined'),
+      requestPermission: async () => grantPermission,
+      startListening: async (_lang, handlers, options) => {
+        captureCount += 1;
+        capturedHandlers = handlers;
+        options?.onDiagnostic?.({
+          selectedSpeechProvider: 'expo-audio-recording-stt',
+          providerFallbackReason: null,
+        });
+        handlers.onListeningStart?.();
+        handlers.onVolumeChange?.(0.42);
+      },
+      stopListening: async () => {},
+      abort: async () => {},
+    },
+  });
+
+  sdk.registerScreenContext({
+    screenId: 'guided_register',
+    title: 'Voice-Guided Registration',
+    summary: 'Speak your name or email',
+    availableActions: ['Speak response'],
+    requiresAuth: false,
+  });
+
+  // 1. Permission denied fails cleanly without entering listening
+  let permErrorCode = '';
+  await assert.rejects(
+    sdk.captureSpeechInput({
+      source: 'register_voice',
+      purpose: 'onboarding',
+      onTranscript: async () => {},
+      onError: (err) => {
+        permErrorCode = err.code;
+      },
+    }),
+  );
+  assert.equal(permErrorCode, 'SPEECH_PERMISSION_DENIED');
+  assert.equal(sdk.voiceStateMachine.getState(), 'error');
+  assert.equal(sdk.voiceStateMachine.getRuntimeSnapshot().micPermissionStatus, 'denied');
+  assert.equal(sdk.voiceStateMachine.getRuntimeSnapshot().actualRecordingActive, false);
+
+  // 2. Grant permission & verify first activation captures and populates telemetry cleanly
+  grantPermission = true;
+  const capturedTranscripts: string[] = [];
+  await sdk.captureSpeechInput({
+    source: 'register_voice',
+    purpose: 'onboarding',
+    onTranscript: async (txt) => {
+      capturedTranscripts.push(txt);
+    },
+  });
+  assert.equal(sdk.voiceStateMachine.getState(), 'listening');
+  assert.equal(sdk.voiceStateMachine.getRuntimeSnapshot().actualRecordingActive, true);
+  assert.equal(sdk.voiceStateMachine.getRuntimeSnapshot().liveAmplitude, 0.42);
+  await capturedHandlers!.onFinalResult('Samuel account 0123456789 bearer sk_secret_12345');
+  assert.deepEqual(capturedTranscripts, ['Samuel account 0123456789 bearer sk_secret_12345']);
+  const snapAfterTurn = sdk.voiceStateMachine.getRuntimeSnapshot();
+  assert.ok(!snapAfterTurn.transcriptionResultSnippet?.includes('0123456789'));
+  assert.ok(!snapAfterTurn.transcriptionResultSnippet?.includes('sk_secret_12345'));
+
+  // 3. Second activation still works without stuck locks
+  await sdk.captureSpeechInput({
+    source: 'register_voice',
+    purpose: 'onboarding',
+    onTranscript: async (txt) => {
+      capturedTranscripts.push(txt);
+    },
+  });
+  assert.equal(captureCount, 2);
+  await capturedHandlers!.onFinalResult('Yes');
+  assert.deepEqual(capturedTranscripts, ['Samuel account 0123456789 bearer sk_secret_12345', 'Yes']);
+
+  // 4. Completed conversational turn keeps shouldContinueListening true when autoContinueListening is enabled
+  let completedTurnContinue = false;
+  await sdk.startVoiceListening(undefined, (res) => {
+    completedTurnContinue = res.shouldContinueListening;
+  });
+  await capturedHandlers!.onFinalResult('What is my balance?');
+  assert.equal(completedTurnContinue, true);
+  assert.equal(sdk.voiceStateMachine.getState(), 'awaiting_follow_up');
+
+  // 5. Sensitive step locks capture immediately
+  sdk.registerScreenContext({
+    screenId: 'create_password',
+    title: 'Create Password',
+    summary: 'Sensitive password step',
+    availableActions: ['Create password'],
+    requiresAuth: true,
+  });
+  let forbiddenCode = '';
+  await sdk.captureSpeechInput({
+    source: 'register_password',
+    purpose: 'onboarding',
+    onTranscript: async () => {},
+    onError: (err) => {
+      forbiddenCode = err.code;
+    },
+  });
+  assert.equal(forbiddenCode, 'FORBIDDEN');
+
+  await sdk.dispose();
+});

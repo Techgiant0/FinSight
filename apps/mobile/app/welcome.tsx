@@ -116,6 +116,12 @@ export default function WelcomeScreen() {
             onPress={() => router.push('/partner-demo')}
             accessibilityHint="Demonstrates the same FinSight Accessibility SDK running inside a second fictional bank"
           />
+          <AccessibleButton
+            label="Voice diagnostics & setup help"
+            variant="ghost"
+            onPress={() => router.push('/voice-diagnostics' as never)}
+            accessibilityHint="Inspect microphone permissions, live speech capture, audio fallback, and spoken feedback health"
+          />
         </View>
       </ScrollView>
 

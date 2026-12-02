@@ -1,0 +1,522 @@
+import React from 'react';
+import { AppState, Keyboard, Text } from 'react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import {
+  AdaptiveSpeechRecognitionProvider,
+  ExpoAudioRecordingSTTProvider,
+  ExpoTTSProvider,
+  FinSightProvider,
+  NativeSpeechRecognitionProvider,
+  PersistentAssistantBar,
+  useScreenContext,
+} from '@finsight/accessibility-react-native';
+import { FinSightBankingSimulator } from '@finsight/banking-simulator';
+import type { STTCallbacks } from '@finsight/voice-engine';
+
+const mockRouter = {
+  push: jest.fn(),
+  replace: jest.fn(),
+  back: jest.fn(),
+  canGoBack: () => false,
+};
+
+let mockSearchParams: Record<string, string> = {};
+
+jest.mock('expo-router', () => ({
+  useRouter: () => mockRouter,
+  useLocalSearchParams: () => mockSearchParams,
+  useFocusEffect: (cb: () => void | (() => void)) => {
+    const ReactModule = require('react');
+    ReactModule.useEffect(() => cb(), [cb]);
+  },
+}));
+
+const mockSetAudioModeAsync = jest.fn(async () => {});
+jest.mock('expo-audio', () => ({
+  AudioModule: {
+    AudioRecorder: jest.fn(() => ({
+      prepareToRecordAsync: jest.fn(async () => {}),
+      record: jest.fn(),
+      stop: jest.fn(async () => {}),
+      getStatus: jest.fn(() => ({ isRecording: true, canRecord: true, metering: -20 })),
+      uri: 'file:///mock-capture.m4a',
+    })),
+  },
+  RecordingPresets: { HIGH_QUALITY: {} },
+  requestRecordingPermissionsAsync: jest.fn(async () => ({ granted: true, status: 'granted' })),
+  getRecordingPermissionsAsync: jest.fn(async () => ({ granted: true, status: 'granted' })),
+  setAudioModeAsync: (...args: unknown[]) => mockSetAudioModeAsync(...(args as [])),
+}));
+
+jest.mock('expo-file-system', () => ({
+  File: jest.fn(() => ({
+    arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+  })),
+}));
+
+jest.mock('expo-clipboard', () => ({
+  setStringAsync: jest.fn(async () => true),
+}));
+
+jest.mock('expo-local-authentication', () => ({
+  hasHardwareAsync: jest.fn(async () => false),
+  isEnrolledAsync: jest.fn(async () => false),
+  authenticateAsync: jest.fn(async () => ({ success: false })),
+}));
+
+jest.mock('phosphor-react-native', () => {
+  const ReactModule = require('react');
+  const { Text: RNText } = require('react-native');
+  return new Proxy(
+    {},
+    {
+      get: (_target, prop) => {
+        if (prop === '__esModule') return true;
+        return () => ReactModule.createElement(RNText, null, String(prop));
+      },
+    },
+  );
+});
+
+const mockProbeTokenFn = jest.fn(async () => ({
+  ok: true,
+  statusText: 'token_ready (pre_auth)',
+}));
+
+const mockSttSetForcedModeFn = jest.fn();
+
+jest.mock('../lib/bankingClient.ts', () => {
+  const { FinSightBankingSimulator: Sim } = require('@finsight/banking-simulator');
+  return {
+    bankingSimulator: new Sim({ preset: 'demo' }),
+    sttProvider: {
+      id: 'mock-adaptive',
+      mode: 'audio_recording',
+      isAvailable: async () => true,
+      getPermissionStatus: async () => 'granted',
+      requestPermission: async () => true,
+      getDiagnosticInfo: async () => ({
+        nativeAvailable: false,
+        defaultService: 'com.google.android.googlequicksearchbox',
+        services: ['com.google.android.googlequicksearchbox'],
+        selectedProviderId: 'expo-audio-recording-stt',
+        mode: 'audio_recording',
+      }),
+      setForcedMode: (...args: unknown[]) => mockSttSetForcedModeFn(...args),
+      startListening: async () => {},
+      stopListening: async () => {},
+      abort: async () => {},
+    },
+    ttsProvider: {
+      id: 'mock-tts',
+      speak: jest.fn(async () => {}),
+      stop: jest.fn(async () => {}),
+      isSpeaking: jest.fn(async () => false),
+    },
+    probeOnboardingTokenHealth: () => mockProbeTokenFn(),
+  };
+});
+
+jest.mock('../lib/supabase.ts', () => ({
+  isSupabaseConfigured: () => true,
+  supabase: null,
+}));
+
+jest.mock('../components/ScreenShell.tsx', () => {
+  const ReactModule = require('react');
+  const { View, Text: RNText } = require('react-native');
+  return {
+    ScreenShell: ({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) =>
+      ReactModule.createElement(
+        View,
+        null,
+        ReactModule.createElement(RNText, null, title),
+        subtitle ? ReactModule.createElement(RNText, null, subtitle) : null,
+        children,
+      ),
+  };
+});
+
+import GuidedRegisterScreen from '../../app/auth/register.tsx';
+import LoginScreen from '../../app/auth/login.tsx';
+import VoiceDiagnosticsScreen from '../../app/voice-diagnostics.tsx';
+
+function makeSilentTts() {
+  return {
+    id: 'test-tts',
+    speak: jest.fn(async () => {}),
+    stop: jest.fn(async () => {}),
+    isSpeaking: jest.fn(async () => false),
+  };
+}
+
+describe('FinSight Android Voice Blocker Regression Tests', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockSearchParams = {};
+  });
+
+  it('enables volumeChangeEventOptions on NativeSpeechRecognitionProvider and streams real RMS values', async () => {
+    let capturedStartOpts: Record<string, unknown> | null = null;
+    const listeners: Record<string, Array<(payload: unknown) => void>> = {};
+    const mockNative = {
+      isRecognitionAvailable: () => true,
+      requestPermissionsAsync: async () => ({ granted: true }),
+      getPermissionsAsync: async () => ({ granted: true, status: 'granted' }),
+      start: (opts: Record<string, unknown>) => {
+        capturedStartOpts = opts;
+        listeners.audiostart?.forEach((cb) => cb({}));
+        listeners.volumechange?.forEach((cb) => cb({ value: 5 }));
+      },
+      stop: () => listeners.end?.forEach((cb) => cb({})),
+      abort: () => {},
+      addListener: (event: string, cb: (payload: unknown) => void) => {
+        listeners[event] = [...(listeners[event] ?? []), cb];
+        return { remove: () => {} };
+      },
+    };
+
+    const provider = new NativeSpeechRecognitionProvider(() => mockNative);
+    let started = false;
+    let observedVolume = -1;
+    await provider.startListening('en-NG', {
+      onListeningStart: () => {
+        started = true;
+      },
+      onVolumeChange: (lvl) => {
+        observedVolume = lvl;
+      },
+      onFinalResult: () => {},
+      onError: () => {},
+    });
+
+    expect(started).toBe(true);
+    expect(capturedStartOpts).toMatchObject({
+      lang: 'en-NG',
+      interimResults: true,
+      volumeChangeEventOptions: { enabled: true, intervalMillis: 120 },
+    });
+    expect(observedVolume).toBeGreaterThan(0);
+  });
+
+  it('fails over dynamically from broken native STT to audio fallback within the same turn', async () => {
+    const listeners: Record<string, Array<(payload: unknown) => void>> = {};
+    const brokenNative = new NativeSpeechRecognitionProvider(() => ({
+      isRecognitionAvailable: () => true,
+      requestPermissionsAsync: async () => ({ granted: true }),
+      start: () => {
+        listeners.error?.forEach((cb) => cb({ error: 'service-not-allowed', message: 'Speech service unavailable' }));
+      },
+      stop: () => {},
+      abort: () => {},
+      addListener: (event: string, cb: (payload: unknown) => void) => {
+        listeners[event] = [...(listeners[event] ?? []), cb];
+        return { remove: () => {} };
+      },
+    }));
+
+    let fallbackStarted = false;
+    const mockFallback = {
+      id: 'expo-audio-recording-stt',
+      mode: 'audio_recording' as const,
+      isAvailable: async () => true,
+      getPermissionStatus: async () => 'granted' as const,
+      requestPermission: async () => true,
+      startListening: async (_lang: 'en-NG' | 'pcm-NG', cb: STTCallbacks) => {
+        fallbackStarted = true;
+        cb.onListeningStart?.();
+        await cb.onFinalResult('How much remain for my account?');
+      },
+      stopListening: async () => {},
+      abort: async () => {},
+    };
+
+    const adaptive = new AdaptiveSpeechRecognitionProvider({
+      nativeProvider: brokenNative,
+      audioFallbackProvider: mockFallback as never,
+      startupTimeoutMs: 50,
+    });
+
+    const diagUpdates: Array<Record<string, unknown>> = [];
+    let finalTranscript = '';
+    await adaptive.startListening(
+      'en-NG',
+      {
+        onFinalResult: (txt) => {
+          finalTranscript = txt;
+        },
+        onError: () => {},
+      },
+      {
+        onDiagnostic: (patch) => diagUpdates.push(patch as Record<string, unknown>),
+      },
+    );
+
+    expect(fallbackStarted).toBe(true);
+    expect(finalTranscript).toBe('How much remain for my account?');
+    expect(adaptive.mode).toBe('audio_recording');
+    expect(diagUpdates.some((d) => d.selectedSpeechProvider === 'expo-audio-recording-stt')).toBe(true);
+  });
+
+  it('keeps capture alive when AppState becomes inactive for the Android mic permission dialog and dismisses keyboard', async () => {
+    let appStateHandler: ((nextState: string) => void) | undefined;
+    const addListenerSpy = jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, handler) => {
+      appStateHandler = handler as (nextState: string) => void;
+      return { remove: jest.fn() };
+    });
+    const dismissSpy = jest.spyOn(Keyboard, 'dismiss').mockImplementation(() => {});
+
+    let resolvePerm!: (granted: boolean) => void;
+    let captureStarted = false;
+    const stt = {
+      id: 'perm-test-stt',
+      mode: 'audio_recording' as const,
+      isAvailable: async () => true,
+      getPermissionStatus: async () => 'undetermined' as const,
+      requestPermission: () =>
+        new Promise<boolean>((resolve) => {
+          resolvePerm = resolve;
+        }),
+      startListening: async (_lang: 'en-NG' | 'pcm-NG', cb: STTCallbacks) => {
+        captureStarted = true;
+        cb.onListeningStart?.();
+      },
+      stopListening: async () => {},
+      abort: async () => {},
+    };
+
+    function NonSensitiveHome() {
+      useScreenContext({
+        screenId: 'home',
+        title: 'Home',
+        summary: 'Ready',
+        availableActions: ['Check balance'],
+        requiresAuth: false,
+      });
+      return <PersistentAssistantBar />;
+    }
+
+    const { getByLabelText } = await render(
+      <FinSightProvider
+        config={{
+          bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }),
+          ttsProvider: makeSilentTts(),
+          sttProvider: stt,
+        }}
+      >
+        <NonSensitiveHome />
+      </FinSightProvider>,
+    );
+
+    fireEvent.press(getByLabelText('Speak to assistant'));
+    expect(dismissSpy).toHaveBeenCalled();
+
+    // Android permission dialog opens -> AppState transitions to 'inactive', must NOT abort pending request!
+    act(() => {
+      appStateHandler?.('inactive');
+      appStateHandler?.('active');
+    });
+
+    await waitFor(() => expect(typeof resolvePerm).toBe('function'));
+    await act(async () => {
+      resolvePerm(true);
+    });
+
+    await waitFor(() => expect(captureStarted).toBe(true));
+    expect(getByLabelText('Stop listening and send speech')).toBeTruthy();
+
+    addListenerSpy.mockRestore();
+    dismissSpy.mockRestore();
+  });
+
+  it('auto-triggers voice onboarding capture on ?voice=1 after permission grant and locks password step', async () => {
+    mockSearchParams = { voice: '1' };
+    let capturedHandlers: STTCallbacks | null = null;
+    let listenCalls = 0;
+
+    const stt = {
+      id: 'reg-test-stt',
+      mode: 'audio_recording' as const,
+      isAvailable: async () => true,
+      getPermissionStatus: async () => 'granted' as const,
+      requestPermission: async () => true,
+      startListening: async (_lang: 'en-NG' | 'pcm-NG', cb: STTCallbacks) => {
+        listenCalls += 1;
+        capturedHandlers = cb;
+        cb.onListeningStart?.();
+      },
+      stopListening: async () => {},
+      abort: async () => {},
+    };
+
+    const { getByText, getByLabelText, queryByLabelText } = await render(
+      <FinSightProvider
+        config={{
+          bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }),
+          ttsProvider: makeSilentTts(),
+          sttProvider: stt,
+        }}
+      >
+        <GuidedRegisterScreen />
+      </FinSightProvider>,
+    );
+
+    await waitFor(() => expect(listenCalls).toBeGreaterThanOrEqual(1));
+
+    // Advance voice onboarding cleanly until review_profile -> Create password step
+    await act(async () => {
+      await capturedHandlers!.onFinalResult('Create an account');
+    });
+    await act(async () => {
+      await capturedHandlers!.onFinalResult('Chinedu Okafor');
+    });
+    await act(async () => {
+      await capturedHandlers!.onFinalResult('Yes');
+    });
+    await act(async () => {
+      await capturedHandlers!.onFinalResult('chinedu at example dot com');
+    });
+    await act(async () => {
+      await capturedHandlers!.onFinalResult('Yes');
+    });
+
+    // Advance manually to password creation step where voice MUST lock
+    await fireEvent.press(getByLabelText('Confirm details'));
+    await waitFor(() => expect(getByText(/Microphone recording is paused on this step/i)).toBeTruthy());
+    expect(queryByLabelText('Speak onboarding answer')).toBeNull();
+  });
+
+  it('allows voice email assistance on LoginScreen while locking voice during password entry', async () => {
+    let captureStarted = false;
+    let capturedHandlers: STTCallbacks | null = null;
+    const dismissSpy = jest.spyOn(Keyboard, 'dismiss').mockImplementation(() => {});
+
+    const stt = {
+      id: 'login-test-stt',
+      mode: 'audio_recording' as const,
+      isAvailable: async () => true,
+      getPermissionStatus: async () => 'granted' as const,
+      requestPermission: async () => true,
+      startListening: async (_lang: 'en-NG' | 'pcm-NG', cb: STTCallbacks) => {
+        captureStarted = true;
+        capturedHandlers = cb;
+        cb.onListeningStart?.();
+      },
+      stopListening: async () => {},
+      abort: async () => {},
+    };
+
+    const { getByLabelText, getByDisplayValue, getByText, queryByLabelText } = await render(
+      <FinSightProvider
+        config={{
+          bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }),
+          ttsProvider: makeSilentTts(),
+          sttProvider: stt,
+        }}
+      >
+        <LoginScreen />
+      </FinSightProvider>,
+    );
+
+    await fireEvent.press(getByLabelText('Speak email or option'));
+    expect(dismissSpy).toHaveBeenCalled();
+    await waitFor(() => expect(captureStarted).toBe(true));
+
+    await act(async () => {
+      await capturedHandlers!.onFinalResult('samuel at finsight dot ng');
+    });
+    await waitFor(() => expect(getByDisplayValue('samuel@finsight.ng')).toBeTruthy());
+
+    // Focusing password input enforces strict sensitive-input lock
+    await act(async () => {
+      fireEvent(getByLabelText('Password. Microphone pauses automatically here.'), 'focus');
+    });
+    await waitFor(() => expect(getByText('Microphone paused during password entry')).toBeTruthy());
+    expect(queryByLabelText('Speak email or option')).toBeNull();
+    dismissSpy.mockRestore();
+  });
+
+  it('renders VoiceDiagnosticsScreen with telemetry fields, redacted logs, and live probe controls', async () => {
+    const stt = {
+      id: 'diag-test-stt',
+      mode: 'audio_recording' as const,
+      isAvailable: async () => true,
+      getPermissionStatus: async () => 'granted' as const,
+      requestPermission: async () => true,
+      getDiagnosticInfo: async () => ({
+        nativeAvailable: false,
+        defaultService: 'com.google.android.googlequicksearchbox',
+        services: ['com.google.android.googlequicksearchbox'],
+        selectedProviderId: 'expo-audio-recording-stt',
+        mode: 'audio_recording' as const,
+      }),
+      startListening: async (_lang: 'en-NG' | 'pcm-NG', cb: STTCallbacks) => {
+        cb.onListeningStart?.();
+      },
+      stopListening: async () => {},
+      abort: async () => {},
+    };
+
+    const { getByText, getAllByText, getByLabelText } = await render(
+      <FinSightProvider
+        config={{
+          bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }),
+          ttsProvider: makeSilentTts(),
+          sttProvider: stt,
+        }}
+      >
+        <VoiceDiagnosticsScreen />
+      </FinSightProvider>,
+    );
+
+    await waitFor(() => expect(getByText('Voice diagnostics')).toBeTruthy());
+    await fireEvent.press(getByLabelText('Test pre-auth onboarding token'));
+    await waitFor(() => expect(mockProbeTokenFn).toHaveBeenCalled());
+    await waitFor(() => expect(getAllByText(/token_ready/).length).toBeGreaterThanOrEqual(1));
+
+    await fireEvent.press(getByLabelText('Refresh hardware probe'));
+    await waitFor(() => expect(getAllByText(/Permission: granted/).length).toBeGreaterThanOrEqual(1));
+  });
+
+  it('resets audio recording mode before ExpoTTSProvider speaks', async () => {
+    mockSetAudioModeAsync.mockClear();
+    const tts = new ExpoTTSProvider();
+    await tts.speak('Hello FinSight', { language: 'en-NG' });
+    expect(mockSetAudioModeAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ allowsRecording: false }),
+    );
+  });
+
+  it('acquires pre-auth onboarding token and maps NO_AUDIBLE_SPEECH cleanly in ExpoAudioRecordingSTTProvider', async () => {
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ transcript: 'NO_AUDIBLE_SPEECH' }),
+    } as Response);
+
+    try {
+      const provider = new ExpoAudioRecordingSTTProvider({
+        transcribeEndpointUrl: 'https://example.invalid/functions/v1/stt-transcribe',
+        getAccessToken: async () => null,
+        getOnboardingToken: async () => 'onb_test_token_123',
+      });
+
+      let errorCode = '';
+      await provider.startListening('en-NG', {
+        onFinalResult: () => {},
+        onError: (_msg, code) => {
+          errorCode = code ?? '';
+        },
+      });
+      await new Promise((r) => setTimeout(r, 290));
+      await provider.stopListening();
+
+      expect(errorCode).toBe('NO_SPEECH');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const reqHeaders = (fetchMock.mock.calls[0]?.[1]?.headers ?? {}) as Record<string, string>;
+      expect(reqHeaders['x-finsight-onboarding-token']).toBe('onb_test_token_123');
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+});

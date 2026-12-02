@@ -101,11 +101,11 @@ export function VoiceOrbVisualizer({
 
   useEffect(() => {
     if (reducedMotion) {
-      ampAnim.setValue(isListening ? Math.max(0.2, amplitude) : isSpeaking ? 0.45 : 0.1);
+      ampAnim.setValue(isListening ? Math.max(0.03, amplitude) : isSpeaking ? 0.45 : 0.08);
       return;
     }
     Animated.timing(ampAnim, {
-      toValue: isListening ? Math.max(0.18, amplitude) : isSpeaking ? 0.52 : isBusy ? 0.35 : 0.12,
+      toValue: isListening ? Math.min(1, Math.max(0.03, amplitude)) : isSpeaking ? 0.5 : isBusy ? 0.3 : 0.08,
       duration: 90,
       useNativeDriver: false,
     }).start();

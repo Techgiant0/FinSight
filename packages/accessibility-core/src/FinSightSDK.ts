@@ -24,6 +24,7 @@ import {
   type TTSProvider,
   type TTSVoiceInfo,
   type TTSVoiceSummary,
+  type VoiceRuntimeSnapshot,
   type VoiceState,
   VoiceStateMachine,
   detectNigerianPidgin,
@@ -203,10 +204,42 @@ export class FinSightSDK {
 
   public registerScreenContext(context: ScreenContext): void {
     this.screenContext = context;
+    this.voiceStateMachine.updateRuntimeSnapshot({
+      currentScreen: `${context.screenId} (${context.title})`,
+    });
   }
 
   public getScreenContext(): ScreenContext {
     return this.screenContext;
+  }
+
+  public getVoiceRuntimeSnapshot(): VoiceRuntimeSnapshot {
+    return this.voiceStateMachine.getRuntimeSnapshot();
+  }
+
+  public subscribeVoiceSnapshot(listener: (snapshot: VoiceRuntimeSnapshot) => void): () => void {
+    return this.voiceStateMachine.subscribeSnapshot(listener);
+  }
+
+  public async probeSpeechDiagnostics(): Promise<VoiceRuntimeSnapshot> {
+    const diag = (await this.stt?.getDiagnosticInfo?.()) ?? {
+      nativeAvailable: false,
+      defaultService: 'unknown',
+      services: [],
+      selectedProviderId: this.stt?.id ?? 'none',
+      mode: this.stt?.mode ?? 'unavailable',
+    };
+    const perm = (await this.stt?.getPermissionStatus?.()) ?? 'undetermined';
+    const ttsSummary = await this.getActiveTTSSummary().catch(() => null);
+    this.voiceStateMachine.updateRuntimeSnapshot({
+      micPermissionStatus: perm,
+      nativeRecognitionAvailable: diag.nativeAvailable,
+      nativeRecognitionServices: diag.services ?? [],
+      defaultRecognitionService: diag.defaultService ?? 'unknown',
+      selectedSpeechProvider: diag.selectedProviderId ?? this.stt?.id ?? 'none',
+      ttsLocale: ttsSummary?.selectedVoiceLocale ?? this.preferences.preferredLanguage,
+    });
+    return this.voiceStateMachine.getRuntimeSnapshot();
   }
 
   public getSupportedCapabilities(): BankingCapability[] {
@@ -280,22 +313,72 @@ export class FinSightSDK {
     if (this.voiceStateMachine.getState() === 'speaking') {
       this.voiceStateMachine.transition('idle');
     }
+    this.voiceStateMachine.updateRuntimeSnapshot({ ttsStatus: 'idle' });
   }
 
-  public async startVoiceListening(
-    onPartial?: (text: string) => void,
-    onResult?: (res: AssistantTurnResult) => void,
-    onError?: (error: FinSightError) => void,
-  ): Promise<void> {
+  private mapSTTError(msg: string, code?: string): FinSightError {
+    const userMessage =
+      code === 'PERMISSION_DENIED'
+        ? 'FinSight needs microphone permission to hear you. Tap Retry Permission, enable microphone in phone Settings, or type your request.'
+        : code === 'NETWORK_ERROR'
+          ? 'Your internet connection appears to be unavailable. Check your connection or type your request.'
+          : code === 'AUTH_REQUIRED'
+            ? 'Cloud voice transcription requires an active session or onboarding token. Check Voice Diagnostics or type your request.'
+            : code === 'STARTUP_FAILED' || code === 'UNAVAILABLE'
+              ? msg || 'Microphone capture could not start on this device. Please try again or type below.'
+              : msg || "I didn't hear anything clearly. Tap to try again or type below.";
+    return new FinSightError({
+      code:
+        code === 'PERMISSION_DENIED'
+          ? 'SPEECH_PERMISSION_DENIED'
+          : code === 'NETWORK_ERROR'
+            ? 'NETWORK_TIMEOUT'
+            : 'SPEECH_RECOGNITION_FAILED',
+      message: msg,
+      userMessage,
+    });
+  }
+
+  /**
+   * Shared, single-source-of-truth voice capture routine used across all screens
+   * (assistant studio, persistent bar, guided signup, and sign-in email assistance).
+   * Always blocks sensitive `requiresAuth` steps, handles permission prompts without losing
+   * intent, tracks live amplitude/duration/provider telemetry, and avoids faking `'listening'`
+   * before a provider confirms actual capture started.
+   */
+  public async captureSpeechInput(params: {
+    source?: string;
+    purpose?: 'standard' | 'onboarding';
+    onPartial?: (text: string) => void;
+    onTranscript: (transcript: string) => Promise<void> | void;
+    onError?: (error: FinSightError) => void;
+  }): Promise<void> {
     if (this.disposed) return;
+    const source = params.source ?? this.screenContext.screenId;
+    this.voiceStateMachine.updateRuntimeSnapshot({
+      lastActivationAtIso: new Date().toISOString(),
+      lastActivationSource: source,
+      lastError: null,
+      recordingStartResult: 'pending',
+      actualRecordingActive: false,
+      recordingDurationMs: 0,
+      liveAmplitude: 0,
+      transcriptionRequestStatus: 'idle',
+      transcriptionResultSnippet: '',
+    });
+
     if (this.screenContext.requiresAuth) {
       const err = new FinSightError({
         code: 'FORBIDDEN',
-        message: 'Microphone blocked on sensitive authentication screen',
-        userMessage: 'Voice recording is disabled on PIN and password screens for your security.',
+        message: 'Microphone blocked on sensitive authentication step',
+        userMessage: 'Voice recording is paused on password, PIN, and verification code fields for your security.',
       });
       this.voiceStateMachine.recordDiagnostic({ state: 'paused', event: 'mic_blocked_auth_screen' });
-      onError?.(err);
+      this.voiceStateMachine.updateRuntimeSnapshot({
+        recordingStartResult: 'failed',
+        lastError: err.userMessage,
+      });
+      params.onError?.(err);
       return;
     }
 
@@ -303,20 +386,37 @@ export class FinSightSDK {
     const generation = ++this.listeningGeneration;
     const sessionId = this.voiceStateMachine.beginSession();
 
-    // Immediate (<10ms) visual & tactile state feedback before async permission/hardware waits
     this.voiceStateMachine.transition('initializing', {
       providerId: this.stt?.id ?? 'none',
-      event: 'mic_pressed',
+      event: `mic_pressed:${source}`,
     });
     void this.coordinator.triggerHaptic('listening_start');
 
     if (!this.stt || !(await this.stt.isAvailable())) {
       if (generation !== this.listeningGeneration) return;
+      this.voiceStateMachine.updateRuntimeSnapshot({
+        nativeRecognitionAvailable: false,
+        selectedSpeechProvider: 'none',
+        recordingStartResult: 'failed',
+        lastError: 'No speech recognition or recording provider available.',
+      });
       this.voiceStateMachine.transition('unavailable', { providerId: this.stt?.id ?? 'none' });
-      throw new FinSightError({
+      const err = new FinSightError({
         code: 'SPEECH_RECOGNITION_FAILED',
         message: 'Speech recognition unavailable in this environment',
-        userMessage: 'Voice recognition is currently unavailable. You can type your request or try again.',
+        userMessage: 'Voice recognition is currently unavailable. You can type your request or open Voice Diagnostics.',
+      });
+      params.onError?.(err);
+      throw err;
+    }
+
+    const diag = await this.stt.getDiagnosticInfo?.().catch(() => null);
+    if (diag) {
+      this.voiceStateMachine.updateRuntimeSnapshot({
+        nativeRecognitionAvailable: diag.nativeAvailable,
+        nativeRecognitionServices: diag.services ?? [],
+        defaultRecognitionService: diag.defaultService ?? 'unknown',
+        selectedSpeechProvider: diag.selectedProviderId ?? this.stt.id,
       });
     }
 
@@ -324,17 +424,30 @@ export class FinSightSDK {
     if (generation !== this.listeningGeneration) return;
 
     this.voiceStateMachine.transition('requesting_permission', { providerId: this.stt.id });
+    this.voiceStateMachine.updateRuntimeSnapshot({ micPermissionStatus: 'requesting' });
     const granted = await this.stt.requestPermission();
     if (generation !== this.listeningGeneration) return;
+
     if (!granted) {
+      this.voiceStateMachine.updateRuntimeSnapshot({
+        micPermissionStatus: 'denied',
+        recordingStartResult: 'failed',
+        actualRecordingActive: false,
+        lastError: 'Microphone permission denied by Android or user.',
+      });
       this.voiceStateMachine.transition('error', { providerId: this.stt.id, event: 'permission_denied' });
-      throw new FinSightError({
+      const err = new FinSightError({
         code: 'SPEECH_PERMISSION_DENIED',
         message: 'Microphone permission denied',
         userMessage:
-          'FinSight needs microphone permission to hear you. You can enable it in your phone settings or type your request.',
+          'FinSight needs microphone permission to hear you. Allow Microphone in Android Settings and tap Speak again.',
       });
+      this.emit({ type: 'error', error: err });
+      params.onError?.(err);
+      throw err;
     }
+
+    this.voiceStateMachine.updateRuntimeSnapshot({ micPermissionStatus: 'granted' });
 
     // Timeout protection so no STT failure can leave UI stuck in listening/transcribing
     this.voiceStateMachine.setTimeoutWatchdog(25_000, sessionId, () => {
@@ -342,8 +455,13 @@ export class FinSightSDK {
       this.listeningGeneration += 1;
       void this.stt?.abort();
       this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
+      this.voiceStateMachine.updateRuntimeSnapshot({
+        actualRecordingActive: false,
+        liveAmplitude: 0,
+        lastError: 'Voice session timed out after 25s.',
+      });
       this.voiceStateMachine.transition('error', { providerId: this.stt?.id, event: 'capture_timeout' });
-      onError?.(
+      params.onError?.(
         new FinSightError({
           code: 'SPEECH_RECOGNITION_FAILED',
           message: 'Voice session timed out',
@@ -353,9 +471,16 @@ export class FinSightSDK {
     });
 
     let captureAnnounced = false;
+    let captureStartedAtMs = 0;
     const ensureListeningState = () => {
       if (captureAnnounced || generation !== this.listeningGeneration) return;
       captureAnnounced = true;
+      captureStartedAtMs = Date.now();
+      this.voiceStateMachine.updateRuntimeSnapshot({
+        recordingStartResult: this.stt?.mode === 'audio_recording' ? 'fallback_started' : 'started',
+        actualRecordingActive: true,
+        selectedSpeechProvider: this.stt?.id ?? 'unknown',
+      });
       this.voiceStateMachine.transition('listening', {
         providerId: this.stt?.id,
         event: 'capture_started',
@@ -363,50 +488,118 @@ export class FinSightSDK {
       });
     };
 
-    await this.stt.startListening(this.preferences.preferredLanguage, {
-      onListeningStart: () => {
-        ensureListeningState();
+    await this.stt.startListening(
+      this.preferences.preferredLanguage,
+      {
+        onListeningStart: () => {
+          ensureListeningState();
+        },
+        onSpeechDetected: () => {
+          if (generation !== this.listeningGeneration) return;
+          ensureListeningState();
+          if (this.voiceStateMachine.getState() !== 'speech_detected') {
+            this.voiceStateMachine.transition('speech_detected', { providerId: this.stt?.id });
+          }
+        },
+        onVolumeChange: (level) => {
+          if (generation === this.listeningGeneration) {
+            this.emit({ type: 'voice_amplitude_changed', amplitude: level });
+            this.voiceStateMachine.updateRuntimeSnapshot({
+              liveAmplitude: Number(level.toFixed(3)),
+              recordingDurationMs: captureStartedAtMs ? Date.now() - captureStartedAtMs : 0,
+            });
+          }
+        },
+        onTranscribing: () => {
+          if (generation !== this.listeningGeneration) return;
+          this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
+          this.voiceStateMachine.updateRuntimeSnapshot({
+            actualRecordingActive: false,
+            liveAmplitude: 0,
+          });
+          this.voiceStateMachine.transition('transcribing', { providerId: this.stt?.id });
+        },
+        onPartialResult: (text) => {
+          if (generation !== this.listeningGeneration) return;
+          ensureListeningState();
+          params.onPartial?.(text);
+        },
+        onFinalResult: async (transcript) => {
+          if (generation !== this.listeningGeneration) return;
+          this.voiceStateMachine.clearTimeoutWatchdog();
+          this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
+          this.voiceStateMachine.updateRuntimeSnapshot({
+            actualRecordingActive: false,
+            liveAmplitude: 0,
+            recordingDurationMs: captureStartedAtMs ? Date.now() - captureStartedAtMs : 0,
+            transcriptionResultSnippet: transcript,
+          });
+          await this.stt?.abort();
+          if (generation !== this.listeningGeneration) return;
+          await params.onTranscript(transcript);
+        },
+        onError: (msg, code) => {
+          if (generation !== this.listeningGeneration) return;
+          this.voiceStateMachine.clearTimeoutWatchdog();
+          this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
+          const nextState = code === 'UNAVAILABLE' ? 'unavailable' : 'error';
+          const err = this.mapSTTError(msg, code);
+          this.voiceStateMachine.updateRuntimeSnapshot({
+            recordingStartResult: captureAnnounced ? this.voiceStateMachine.getRuntimeSnapshot().recordingStartResult : 'failed',
+            actualRecordingActive: false,
+            liveAmplitude: 0,
+            lastError: `[${code ?? 'ERROR'}] ${err.message}`,
+          });
+          this.voiceStateMachine.transition(nextState, { providerId: this.stt?.id, detail: code ?? err.message });
+          void this.coordinator.triggerHaptic('error');
+          this.emit({ type: 'error', error: err });
+          params.onError?.(err);
+        },
       },
-      onSpeechDetected: () => {
-        if (generation !== this.listeningGeneration) return;
-        ensureListeningState();
-        if (this.voiceStateMachine.getState() !== 'speech_detected') {
-          this.voiceStateMachine.transition('speech_detected', { providerId: this.stt?.id });
-        }
+      {
+        playCue: this.preferences.listeningSoundsEnabled,
+        purpose: params.purpose ?? 'standard',
+        onDiagnostic: (patch) => {
+          if (generation === this.listeningGeneration) {
+            this.voiceStateMachine.updateRuntimeSnapshot(patch);
+          }
+        },
       },
-      onVolumeChange: (level) => {
-        if (generation === this.listeningGeneration) {
-          this.emit({ type: 'voice_amplitude_changed', amplitude: level });
-        }
-      },
-      onTranscribing: () => {
-        if (generation !== this.listeningGeneration) return;
-        this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
-        this.voiceStateMachine.transition('transcribing', { providerId: this.stt?.id });
-      },
-      onPartialResult: (text) => {
-        if (generation !== this.listeningGeneration) return;
-        ensureListeningState();
-        onPartial?.(text);
-      },
-      onFinalResult: async (transcript) => {
-        if (generation !== this.listeningGeneration) return;
-        this.voiceStateMachine.clearTimeoutWatchdog();
-        this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
-        await this.stt?.abort();
+    );
+  }
+
+  public async startVoiceListening(
+    onPartial?: (text: string) => void,
+    onResult?: (res: AssistantTurnResult) => void,
+    onError?: (error: FinSightError) => void,
+    source?: string,
+  ): Promise<void> {
+    const generation = this.listeningGeneration + 1;
+    await this.captureSpeechInput({
+      source: source ?? this.screenContext.screenId,
+      purpose: 'standard',
+      onPartial,
+      onError,
+      onTranscript: async (transcript) => {
         if (generation !== this.listeningGeneration) return;
         const result = await this.processUserUtterance(transcript, { speakReply: false });
         if (generation !== this.listeningGeneration) return;
         this.voiceStateMachine.transition('speaking', { providerId: this.coordinator ? 'tts' : undefined });
+        this.voiceStateMachine.updateRuntimeSnapshot({
+          ttsStatus: 'speaking',
+          ttsLocale: this.preferences.preferredLanguage,
+        });
         await this.coordinator.announce({
           text: result.replyText,
           priority: 'interrupt',
           containsSensitiveInfo: result.containsSensitiveInfo,
         });
         if (result.shouldContinueListening && this.tts?.waitForIdle) {
+          this.voiceStateMachine.updateRuntimeSnapshot({ ttsStatus: 'waiting_idle' });
           await this.tts.waitForIdle(14_000);
         }
         if (generation !== this.listeningGeneration) return;
+        this.voiceStateMachine.updateRuntimeSnapshot({ ttsStatus: 'completed' });
         if (result.shouldContinueListening) {
           this.voiceStateMachine.transition('awaiting_follow_up');
         } else {
@@ -414,34 +607,7 @@ export class FinSightSDK {
         }
         onResult?.(result);
       },
-      onError: (msg, code) => {
-        if (generation !== this.listeningGeneration) return;
-        this.voiceStateMachine.clearTimeoutWatchdog();
-        this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
-        const nextState = code === 'UNAVAILABLE' ? 'unavailable' : 'error';
-        this.voiceStateMachine.transition(nextState, { providerId: this.stt?.id, detail: code });
-        const userMessage =
-          code === 'PERMISSION_DENIED'
-            ? 'FinSight needs microphone permission to hear you. You can enable it in your phone settings or type your request.'
-            : code === 'NETWORK_ERROR'
-              ? 'Your internet connection appears to be unavailable. You can still use supported offline features.'
-              : msg || "I didn't hear anything. Would you like to try again?";
-        const err = new FinSightError({
-          code:
-            code === 'PERMISSION_DENIED'
-              ? 'SPEECH_PERMISSION_DENIED'
-              : code === 'NETWORK_ERROR'
-                ? 'NETWORK_TIMEOUT'
-                : 'SPEECH_RECOGNITION_FAILED',
-          message: msg,
-          userMessage,
-        });
-        this.emit({ type: 'error', error: err });
-        onError?.(err);
-      },
-    }, { playCue: this.preferences.listeningSoundsEnabled });
-    // Native streaming adapters that emit events asynchronously without explicit 'start' still enter listening safely
-    ensureListeningState();
+    });
   }
 
   public async stopVoiceListening(): Promise<void> {
@@ -453,6 +619,11 @@ export class FinSightSDK {
     this.listeningGeneration++;
     this.voiceStateMachine.clearTimeoutWatchdog();
     this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
+    this.voiceStateMachine.updateRuntimeSnapshot({
+      actualRecordingActive: false,
+      liveAmplitude: 0,
+      ttsStatus: 'idle',
+    });
     await this.stt?.abort();
     await this.stopSpeaking();
     const st = this.voiceStateMachine.getState();
@@ -1413,6 +1584,9 @@ export class FinSightSDK {
     this.lastReply = params.replyText;
     this.lastReplyIsSensitive = params.containsSensitiveInfo ?? false;
     const latencyMs = Date.now() - params.startMs;
+    this.voiceStateMachine.updateRuntimeSnapshot({
+      intentRecognitionResult: `${params.providerLabel} -> ${params.nextState}`,
+    });
     this.voiceStateMachine.transition(params.nextState);
     this.emit({
       type: 'assistant_reply',
@@ -1429,7 +1603,10 @@ export class FinSightSDK {
 
     const shouldContinueListening =
       this.preferences.autoContinueListening &&
-      (params.nextState === 'awaiting_clarification' || params.nextState === 'awaiting_confirmation');
+      !this.screenContext.requiresAuth &&
+      (params.nextState === 'completed' ||
+        params.nextState === 'awaiting_clarification' ||
+        params.nextState === 'awaiting_confirmation');
 
     if (params.speakReply) {
       await this.coordinator.announce({

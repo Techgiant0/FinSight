@@ -303,6 +303,36 @@ const getScopedOnboardingToken = async (): Promise<string | null> => {
   }
 };
 
+export async function probeOnboardingTokenHealth(): Promise<{ ok: boolean; statusText: string }> {
+  const endpoint = getEdgeFunctionUrl('stt-transcribe');
+  if (!endpoint || !supabaseAnonKey) {
+    return { ok: false, statusText: 'unavailable (missing Supabase env config)' };
+  }
+  try {
+    const installId = await getOrCreateInstallId();
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: supabaseAnonKey,
+      },
+      body: JSON.stringify({ action: 'issue_onboarding_token', installId }),
+    });
+    if (!resp.ok) {
+      return { ok: false, statusText: `failed (HTTP ${resp.status})` };
+    }
+    const data = (await resp.json()) as { onboardingToken?: string };
+    return data.onboardingToken
+      ? { ok: true, statusText: 'granted (HTTP 200)' }
+      : { ok: false, statusText: 'failed (empty token payload)' };
+  } catch (err) {
+    return {
+      ok: false,
+      statusText: `network error (${err instanceof Error ? err.message : 'unknown'})`,
+    };
+  }
+}
+
 export const ttsProvider = new ExpoTTSProvider();
 export const sttProvider = new AdaptiveSpeechRecognitionProvider({
   audioFallbackConfig: {

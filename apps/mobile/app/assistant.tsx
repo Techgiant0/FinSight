@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Keyboard, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import type { AssistantTurnResult } from '@finsight/accessibility-core';
 import {
@@ -91,11 +91,11 @@ export default function AssistantScreen() {
     preferences,
     voiceState,
     voiceAmplitude,
+    voiceSnapshot,
     voiceDiagnostics,
     lastTurn: lastTypedTurn,
     pendingReview,
     clearPendingReview,
-    isScreenReaderActive,
     isSpeechCaptureAvailable,
     speechCapability,
     updatePreferences,
@@ -106,6 +106,7 @@ export default function AssistantScreen() {
   const [inputText, setInputText] = useState('');
   const [partialTranscript, setPartialTranscript] = useState('');
   const [micWarning, setMicWarning] = useState('');
+  const [pausedAutoListen, setPausedAutoListen] = useState(false);
   const [voiceTurn, setVoiceTurn] = useState<{ sdk: typeof sdk; result: AssistantTurnResult } | null>(null);
   const [historyState, setHistoryState] = useState<{ sdk: typeof sdk; items: ConversationMessage[] }>({
     sdk,
@@ -159,19 +160,11 @@ export default function AssistantScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      activeRef.current = AppState.currentState === null || AppState.currentState === 'active';
-      const suspend = () => {
+      activeRef.current = true;
+      return () => {
         activeRef.current = false;
         stopFollowUp();
         void sdk.suspendVoiceInteraction();
-      };
-      const subscription = AppState.addEventListener('change', (state) => {
-        if (state === 'active') activeRef.current = true;
-        else suspend();
-      });
-      return () => {
-        subscription.remove();
-        suspend();
       };
     }, [sdk, stopFollowUp]),
   );
@@ -204,6 +197,7 @@ export default function AssistantScreen() {
   };
 
   const handleRunCommand = async (cmd: string) => {
+    Keyboard?.dismiss?.();
     const sessionRevision = useAppStore.getState().sessionRevision;
     stopFollowUp();
     await sdk.suspendVoiceInteraction();
@@ -218,11 +212,13 @@ export default function AssistantScreen() {
   };
 
   const handlePushToTalk = async () => {
+    Keyboard?.dismiss?.();
     if (!activeRef.current || isBusy) return;
     stopFollowUp();
     setMicWarning('');
     setPartialTranscript('');
     cancelledRef.current = false;
+    setPausedAutoListen(false);
 
     if (!isSpeechCaptureAvailable) {
       setMicWarning('Voice capture is unavailable on this device right now. Type your request or use a sample phrase below.');
@@ -239,12 +235,18 @@ export default function AssistantScreen() {
           setPartialTranscript('');
           appendTurnToHistory(res.transcript, res);
           if (res.preview) syncPreviewToStore(res.preview);
-          if (!res.shouldContinueListening || isScreenReaderActive || cancelledRef.current) return;
+          if (!res.shouldContinueListening || pausedAutoListen || cancelledRef.current) return;
           followUpTimer.current = setTimeout(() => {
-            if (!cancelledRef.current && activeRef.current) {
-              void handlePushToTalk();
-            }
-          }, 180);
+            void (async () => {
+              const speakingNow = await ttsProvider.isSpeaking().catch(() => false);
+              if (speakingNow) {
+                await new Promise((resolve) => setTimeout(resolve, 450));
+              }
+              if (!cancelledRef.current && activeRef.current && !pausedAutoListen) {
+                void handlePushToTalk();
+              }
+            })();
+          }, 350);
         },
         (error) => {
           if (!activeRef.current) return;
@@ -261,12 +263,15 @@ export default function AssistantScreen() {
   };
 
   const handleFinishRecording = () => {
+    Keyboard?.dismiss?.();
     stopFollowUp();
     void sdk.stopVoiceListening();
   };
 
   const handleStopOrCancel = async () => {
+    Keyboard?.dismiss?.();
     stopFollowUp();
+    setPausedAutoListen(true);
     setPartialTranscript('');
     setTransferPreview(null);
     clearPendingReview();
@@ -275,12 +280,14 @@ export default function AssistantScreen() {
   };
 
   const handleOrbPress = () => {
+    Keyboard?.dismiss?.();
     if (isListening) {
       handleFinishRecording();
       return;
     }
     if (isSpeaking) {
       stopFollowUp();
+      setPausedAutoListen(true);
       void ttsProvider.stop();
       return;
     }
@@ -583,14 +590,44 @@ export default function AssistantScreen() {
             </Text>
             <Switch
               value={preferences.autoContinueListening}
-              onValueChange={(v) => updatePreferences({ autoContinueListening: v })}
+              onValueChange={(v) => {
+                setPausedAutoListen(false);
+                updatePreferences({ autoContinueListening: v });
+              }}
               accessibilityLabel="Auto-listen for follow-up questions"
             />
           </View>
 
+          {preferences.autoContinueListening ? (
+            <AccessibleButton
+              label={pausedAutoListen ? 'Resume auto-listening' : 'Pause auto-listening'}
+              variant="secondary"
+              onPress={() => {
+                if (pausedAutoListen) {
+                  setPausedAutoListen(false);
+                  void handlePushToTalk();
+                } else {
+                  stopFollowUp();
+                  setPausedAutoListen(true);
+                }
+              }}
+              accessibilityHint="Temporarily pause or resume hands-free follow-up listening"
+            />
+          ) : null}
+
           {isListening || isBusy || currentPreview ? (
             <AccessibleButton label="Cancel" variant="ghost" onPress={handleStopOrCancel} />
           ) : null}
+
+          <AccessibleButton
+            label="Open Voice Diagnostics"
+            variant="ghost"
+            onPress={() => {
+              stopFollowUp();
+              router.push('/voice-diagnostics' as never);
+            }}
+            accessibilityHint="Inspect live microphone status, permission state, speech provider, and audio fallback self-tests"
+          />
 
           <Text style={[styles.hint, { color: palette.muted, fontFamily: TYPOGRAPHY.uiRegular }]}>
             Never speak PINs or passwords. Review every transfer before authenticating.

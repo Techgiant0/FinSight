@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Platform } from 'react-native';
+import { AccessibilityInfo, AppState, Platform } from 'react-native';
 import {
   type AssistantTurnResult,
   FinSightSDK,
@@ -9,7 +9,7 @@ import {
 import type { TransferPreview } from '@finsight/banking-contracts';
 import { resolveThemePalette, type ThemePalette } from '@finsight/design-system';
 import type { AccessibilityPreferences } from '@finsight/shared-types';
-import type { VoiceDiagnosticEntry, VoiceState } from '@finsight/voice-engine';
+import type { VoiceDiagnosticEntry, VoiceRuntimeSnapshot, VoiceState } from '@finsight/voice-engine';
 
 export interface SpeechCapabilityInfo {
   available: boolean;
@@ -24,6 +24,7 @@ interface FinSightContextValue {
   voiceState: VoiceState;
   voiceAmplitude: number;
   voiceDiagnostics: VoiceDiagnosticEntry[];
+  voiceSnapshot: VoiceRuntimeSnapshot;
   lastTurn: AssistantTurnResult | null;
   pendingReview: TransferPreview | null;
   isScreenReaderActive: boolean;
@@ -76,6 +77,7 @@ export function FinSightProvider({ config, sessionKey, onPreferencesChanged, chi
   const [voiceState, setVoiceState] = useState<VoiceState>(() => sdk.voiceStateMachine.getState());
   const [voiceAmplitude, setVoiceAmplitude] = useState(0);
   const [voiceDiagnostics, setVoiceDiagnostics] = useState<VoiceDiagnosticEntry[]>(() => sdk.getVoiceDiagnostics());
+  const [voiceSnapshot, setVoiceSnapshot] = useState<VoiceRuntimeSnapshot>(() => sdk.getVoiceRuntimeSnapshot());
   const [sessionTurn, setLastTurn] = useState<{ sdk: FinSightSDK; result: AssistantTurnResult } | null>(null);
   const [sessionReview, setPendingReview] = useState<{ sdk: FinSightSDK; preview: TransferPreview } | null>(null);
   const [screenRequiresAuth, setScreenRequiresAuth] = useState(false);
@@ -115,11 +117,23 @@ export function FinSightProvider({ config, sessionKey, onPreferencesChanged, chi
       setIsScreenReaderActive(enabled);
       sdk.coordinator.setScreenReaderEnabled(enabled);
     });
+    const appStateSub = AppState?.addEventListener?.('change', (nextState) => {
+      // Only suspend voice when app truly backgrounds, and NEVER abort an active OS permission dialog!
+      if (nextState === 'background' && sdk.voiceStateMachine.getState() !== 'requesting_permission') {
+        void sdk.suspendVoiceInteraction();
+      }
+    });
     const unsubDiag = sdk.voiceStateMachine.subscribeDiagnostics((entries) => {
       setVoiceDiagnostics(entries);
     });
+    const unsubSnap = sdk.subscribeVoiceSnapshot((snap) => {
+      setVoiceSnapshot(snap);
+    });
     const unsubSdk = sdk.subscribe((evt) => {
-      if (evt.type === 'voice_state_changed') setVoiceState(evt.state);
+      if (evt.type === 'voice_state_changed') {
+        setVoiceState(evt.state);
+        void sdk.getSpeechCapability().then(setSpeechCapability).catch(() => {});
+      }
       if (evt.type === 'voice_amplitude_changed') setVoiceAmplitude(evt.amplitude);
       if (evt.type === 'preferences_updated') {
         preferencesRef.current = evt.preferences;
@@ -130,7 +144,9 @@ export function FinSightProvider({ config, sessionKey, onPreferencesChanged, chi
     });
     return () => {
       sub.remove();
+      appStateSub?.remove?.();
       unsubDiag();
+      unsubSnap();
       unsubSdk();
     };
   }, [sdk]);
@@ -203,6 +219,7 @@ export function FinSightProvider({ config, sessionKey, onPreferencesChanged, chi
     voiceState,
     voiceAmplitude,
     voiceDiagnostics,
+    voiceSnapshot,
     lastTurn,
     pendingReview,
     isScreenReaderActive,

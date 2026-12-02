@@ -163,6 +163,7 @@ export default function RootLayout() {
             beneficiaries: '/services/beneficiaries',
             receive: '/receive',
             notifications: '/notifications',
+            voice_diagnostics: '/voice-diagnostics',
             help: '/settings/help',
           };
           if (Object.hasOwn(map, target)) router.push(map[target] as never);

@@ -30,7 +30,32 @@ export type STTErrorCode =
   | 'NO_SPEECH'
   | 'UNAVAILABLE'
   | 'NETWORK_ERROR'
-  | 'AUTH_REQUIRED';
+  | 'AUTH_REQUIRED'
+  | 'STARTUP_FAILED';
+
+export interface VoiceRuntimeSnapshot {
+  currentScreen: string;
+  lastActivationAtIso: string | null;
+  lastActivationSource: string;
+  micPermissionStatus: 'granted' | 'denied' | 'undetermined' | 'requesting';
+  nativeRecognitionAvailable: boolean;
+  nativeRecognitionServices: string[];
+  defaultRecognitionService: string;
+  selectedSpeechProvider: string;
+  providerFallbackReason: string | null;
+  recordingStartResult: 'idle' | 'pending' | 'started' | 'fallback_started' | 'failed';
+  actualRecordingActive: boolean;
+  liveAmplitude: number;
+  recordingDurationMs: number;
+  onboardingTokenStatus: string;
+  transcriptionRequestStatus: string;
+  transcriptionResultSnippet: string;
+  intentRecognitionResult: string;
+  ttsStatus: 'idle' | 'speaking' | 'waiting_idle' | 'completed' | 'error';
+  ttsLocale: string;
+  lastError: string | null;
+  currentVoiceState: VoiceState;
+}
 
 export interface STTCallbacks {
   onListeningStart?: () => void;
@@ -45,6 +70,15 @@ export interface STTCallbacks {
 export interface STTListenOptions {
   playCue?: boolean;
   purpose?: 'standard' | 'onboarding';
+  onDiagnostic?: (patch: Partial<VoiceRuntimeSnapshot>) => void;
+}
+
+export interface STTDiagnosticInfo {
+  nativeAvailable: boolean;
+  defaultService?: string;
+  services?: string[];
+  selectedProviderId?: string;
+  mode?: 'native_streaming' | 'audio_recording' | 'unavailable';
 }
 
 export interface STTProvider {
@@ -54,6 +88,7 @@ export interface STTProvider {
   requestPermission(): Promise<boolean>;
   getPermissionStatus?(): Promise<'granted' | 'denied' | 'undetermined'>;
   prewarm?(): Promise<void>;
+  getDiagnosticInfo?(): Promise<STTDiagnosticInfo>;
   startListening(language: SupportedPrototypeLanguage, callbacks: STTCallbacks, options?: STTListenOptions): Promise<void>;
   stopListening(): Promise<void>;
   abort(): Promise<void>;

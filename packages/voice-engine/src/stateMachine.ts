@@ -1,4 +1,4 @@
-import type { VoiceState } from './providers.ts';
+import type { VoiceRuntimeSnapshot, VoiceState } from './providers.ts';
 
 export interface VoiceDiagnosticEntry {
   timestampIso: string;
@@ -12,18 +12,47 @@ export interface VoiceDiagnosticEntry {
 const MAX_DIAGNOSTIC_ENTRIES = 40;
 
 const REDACT_DIAG_PATTERNS: Array<[RegExp, string]> = [
-  [/\bpin\s*(?:is|:)?\s*\d{4}\b/gi, '[REDACTED_PIN]'],
+  [/\b(?:pin|passcode|password|otp|code)\s*(?:is|:)?\s*\S+/gi, '[REDACTED_CREDENTIAL]'],
   [/\b\d{10}\b/g, '[REDACTED_ACCOUNT]'],
+  [/\b\d{4,6}\b/g, '[REDACTED_DIGITS]'],
   [/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]'],
+  [/sb_secret_[A-Za-z0-9_-]+/gi, '[REDACTED_KEY]'],
+  [/AIzaSy[A-Za-z0-9_-]+/gi, '[REDACTED_KEY]'],
 ];
 
-function sanitizeDetail(detail?: string): string | undefined {
+export function sanitizeDiagnosticText(detail?: string | null): string | undefined {
   if (!detail) return undefined;
   let cleaned = detail;
   for (const [pattern, replacement] of REDACT_DIAG_PATTERNS) {
     cleaned = cleaned.replace(pattern, replacement);
   }
   return cleaned.slice(0, 200);
+}
+
+export function createInitialVoiceRuntimeSnapshot(): VoiceRuntimeSnapshot {
+  return {
+    currentScreen: 'welcome',
+    lastActivationAtIso: null,
+    lastActivationSource: 'none',
+    micPermissionStatus: 'undetermined',
+    nativeRecognitionAvailable: false,
+    nativeRecognitionServices: [],
+    defaultRecognitionService: 'unknown',
+    selectedSpeechProvider: 'none',
+    providerFallbackReason: null,
+    recordingStartResult: 'idle',
+    actualRecordingActive: false,
+    liveAmplitude: 0,
+    recordingDurationMs: 0,
+    onboardingTokenStatus: 'unused',
+    transcriptionRequestStatus: 'idle',
+    transcriptionResultSnippet: '',
+    intentRecognitionResult: 'none',
+    ttsStatus: 'idle',
+    ttsLocale: 'en-NG',
+    lastError: null,
+    currentVoiceState: 'idle',
+  };
 }
 
 export const ACTIVE_LISTENING_STATES: ReadonlySet<VoiceState> = new Set([
@@ -50,12 +79,50 @@ export class VoiceStateMachine {
   private state: VoiceState = 'idle';
   private listeners = new Set<(state: VoiceState) => void>();
   private diagListeners = new Set<(entries: VoiceDiagnosticEntry[]) => void>();
+  private snapshotListeners = new Set<(snapshot: VoiceRuntimeSnapshot) => void>();
   private diagnostics: VoiceDiagnosticEntry[] = [];
+  private runtimeSnapshot: VoiceRuntimeSnapshot = createInitialVoiceRuntimeSnapshot();
   private activeTimer: ReturnType<typeof setTimeout> | undefined;
   private activeSessionId = 0;
 
   public getState(): VoiceState {
     return this.state;
+  }
+
+  public getRuntimeSnapshot(): VoiceRuntimeSnapshot {
+    return { ...this.runtimeSnapshot };
+  }
+
+  public subscribeSnapshot(listener: (snapshot: VoiceRuntimeSnapshot) => void): () => void {
+    this.snapshotListeners.add(listener);
+    return () => {
+      this.snapshotListeners.delete(listener);
+    };
+  }
+
+  public updateRuntimeSnapshot(patch: Partial<VoiceRuntimeSnapshot>): void {
+    const cleaned: Partial<VoiceRuntimeSnapshot> = { ...patch };
+    if (typeof cleaned.lastError === 'string') {
+      cleaned.lastError = sanitizeDiagnosticText(cleaned.lastError) ?? null;
+    }
+    if (typeof cleaned.transcriptionResultSnippet === 'string') {
+      cleaned.transcriptionResultSnippet = sanitizeDiagnosticText(cleaned.transcriptionResultSnippet) ?? '';
+    }
+    if (typeof cleaned.intentRecognitionResult === 'string') {
+      cleaned.intentRecognitionResult = sanitizeDiagnosticText(cleaned.intentRecognitionResult) ?? '';
+    }
+    if (typeof cleaned.providerFallbackReason === 'string') {
+      cleaned.providerFallbackReason = sanitizeDiagnosticText(cleaned.providerFallbackReason) ?? null;
+    }
+    this.runtimeSnapshot = {
+      ...this.runtimeSnapshot,
+      ...cleaned,
+      currentVoiceState: this.state,
+    };
+    const snapCopy = this.getRuntimeSnapshot();
+    for (const listener of this.snapshotListeners) {
+      listener(snapCopy);
+    }
   }
 
   public getSessionId(): number {
@@ -97,6 +164,15 @@ export class VoiceStateMachine {
         listener(next);
       }
     }
+    this.runtimeSnapshot = {
+      ...this.runtimeSnapshot,
+      currentVoiceState: next,
+      ...(meta?.providerId ? { selectedSpeechProvider: meta.providerId } : {}),
+    };
+    const snapCopy = this.getRuntimeSnapshot();
+    for (const listener of this.snapshotListeners) {
+      listener(snapCopy);
+    }
     this.recordDiagnostic({
       state: next,
       event: meta?.event ?? `state:${next}`,
@@ -112,7 +188,7 @@ export class VoiceStateMachine {
       state: entry.state,
       event: entry.event,
       providerId: entry.providerId,
-      detail: sanitizeDetail(entry.detail),
+      detail: sanitizeDiagnosticText(entry.detail),
       latencyMs: entry.latencyMs,
     };
     this.diagnostics = [safe, ...this.diagnostics].slice(0, MAX_DIAGNOSTIC_ENTRIES);
