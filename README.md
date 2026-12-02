@@ -85,14 +85,14 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) and [SDK_INTEGRATION.md](SDK_INTEGRATION.
 
 ## Installation & Running
 
-### Android APK (`v1.0.0`)
+### Android APK (`v1.0.1`)
 
 - **Web Showcase:** https://finsight-five-gilt.vercel.app
-- **GitHub Releases:** https://github.com/Techgiant0/FinSight/releases/tag/v1.0.0
-- **Direct APK Download:** https://github.com/Techgiant0/FinSight/releases/download/v1.0.0/FinSight-v1.0.0-android.apk (`102.6 MB`, SHA-256 `41e2b8c38bc7162d69a8b2600b7622ae67282822430298ab810cac5bc694a58e`)
+- **GitHub Releases:** https://github.com/Techgiant0/FinSight/releases/tag/v1.0.1
+- **Direct APK Download:** https://github.com/Techgiant0/FinSight/releases/download/v1.0.1/FinSight-v1.0.1-android.apk (`102.7 MB`, SHA-256 `58a8c25f454a9f1496d34780cc227697cb3197a5573ced7d31ee94b3931c0ea1`)
 
 **Install on Android (Android 7.0+ / API 24+, no Expo Go or PC required):**
-1. Download `FinSight-v1.0.0-android.apk` directly on your Android phone.
+1. Download `FinSight-v1.0.1-android.apk` directly on your Android phone.
 2. Tap the downloaded APK and grant permission for your browser/file manager to install this trusted hackathon package when prompted.
 3. Open **FinSight** (internet access required for live Supabase cloud accounts and Gemini features; local demo fixture also works offline).
 
@@ -139,7 +139,7 @@ FinSight detects Android TalkBack via React Native `AccessibilityInfo`, announce
 
 - **Implemented & Automated Tests Passing:** Monorepo workspace typechecks (`tsc --noEmit`), unit tests across all packages (`voice-engine`, `accessibility-core`, `accessibility-react-native`, `banking-contracts`, `banking-simulator`, `design-system`, `shared-types`), Jest React Native component suite (`apps/mobile`), acceptance/integration flows, and ledger security tests.
 - **Verified Against Hosted Backend:** All 7 PostgreSQL migrations applied, live two-user (`₦128,450 -> ₦123,450 / ₦133,450`) internal `₦5,000` transfer & ledger reconciliation verified, authenticated & scoped onboarding `stt-transcribe` checks verified.
-- **Pending Physical Device Validation:** Standalone v1.0.0 APK installation, on-device `ExpoSpeechRecognition`, hardware TTS voice quality, and TalkBack end-to-end walkthrough on physical Android phones.
+- **Pending Physical Device Validation:** Standalone v1.0.1 APK verification on physical Android phones (`ExpoSpeechRecognition`, hardware TTS voice quality, audio fallback, and TalkBack end-to-end walkthrough).
 - **Future Production Improvements:** Commercial bank / NIBSS licensing & settlement integration, optional Azure `en-NG` neural voice synthesis, and verified Yoruba/Hausa/Igbo STT+TTS datasets.
 
 ---

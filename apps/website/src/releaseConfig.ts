@@ -18,16 +18,16 @@ export interface ReleaseMetadata {
  * and published as a public GitHub Release asset.
  */
 export const RELEASE_CONFIG: ReleaseMetadata = {
-  version: '1.0.0',
+  version: '1.0.1',
   packageId: 'ng.finsight.mobile',
   minAndroidVersion: 'Android 7.0+ (API 24+)',
   minSdk: 24,
   githubRepoUrl: 'https://github.com/Techgiant0/FinSight',
-  githubReleaseUrl: 'https://github.com/Techgiant0/FinSight/releases/tag/v1.0.0',
-  apkDownloadUrl: 'https://github.com/Techgiant0/FinSight/releases/download/v1.0.0/FinSight-v1.0.0-android.apk',
-  apkFileName: 'FinSight-v1.0.0-android.apk',
-  apkFileSize: '102.6 MB (107,611,963 bytes)',
-  apkSha256: '41e2b8c38bc7162d69a8b2600b7622ae67282822430298ab810cac5bc694a58e',
+  githubReleaseUrl: 'https://github.com/Techgiant0/FinSight/releases/tag/v1.0.1',
+  apkDownloadUrl: 'https://github.com/Techgiant0/FinSight/releases/download/v1.0.1/FinSight-v1.0.1-android.apk',
+  apkFileName: 'FinSight-v1.0.1-android.apk',
+  apkFileSize: '102.7 MB (107,654,387 bytes)',
+  apkSha256: '58a8c25f454a9f1496d34780cc227697cb3197a5573ced7d31ee94b3931c0ea1',
   apkAvailable: true,
 };
 

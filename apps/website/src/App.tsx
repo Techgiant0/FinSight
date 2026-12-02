@@ -533,7 +533,7 @@ export function App() {
                 >
                   Download FinSight for Android
                 </a>
-                <p className="apk-meta num">Android 7.0 or later · 107.6 MB · v{RELEASE_CONFIG.version}</p>
+                <p className="apk-meta num">Android 7.0 or later · 107.7 MB · v{RELEASE_CONFIG.version}</p>
               </div>
 
               <p className="download-install-copy">
@@ -563,7 +563,7 @@ export function App() {
                   </div>
                   <div>
                     <dt>Exact file size</dt>
-                    <dd className="num">107,611,963 bytes</dd>
+                    <dd className="num">107,654,387 bytes</dd>
                   </div>
                   <div>
                     <dt>SHA-256</dt>
