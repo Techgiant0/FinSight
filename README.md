@@ -87,9 +87,9 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) and [SDK_INTEGRATION.md](SDK_INTEGRATION.
 
 ### Android APK (`v1.0.0`)
 
+- **Web Showcase:** https://finsight-five-gilt.vercel.app
 - **GitHub Releases:** https://github.com/Techgiant0/FinSight/releases/tag/v1.0.0
-- **Direct APK Download:** https://github.com/Techgiant0/FinSight/releases/download/v1.0.0/FinSight-v1.0.0-android.apk
-- **Web Showcase:** Deployed alongside this repository (see release / hackathon submission).
+- **Direct APK Download:** https://github.com/Techgiant0/FinSight/releases/download/v1.0.0/FinSight-v1.0.0-android.apk (`102.6 MB`, SHA-256 `41e2b8c38bc7162d69a8b2600b7622ae67282822430298ab810cac5bc694a58e`)
 
 **Install on Android (Android 7.0+ / API 24+, no Expo Go or PC required):**
 1. Download `FinSight-v1.0.0-android.apk` directly on your Android phone.

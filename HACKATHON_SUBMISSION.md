@@ -26,10 +26,10 @@ FinSight reimagines mobile banking as an accessibility-first, conversational exp
 - **Verification:** Node `--test`, Jest + `@testing-library/react-native`, PostgreSQL audit tests
 
 ## Links
-- **Primary Project Link (Public Website):** Pending Vercel deployment (to be updated upon deploy completion)
+- **Primary Project Link (Public Website):** https://finsight-five-gilt.vercel.app
 - **Source Code Link (GitHub):** https://github.com/Techgiant0/FinSight
 - **Release Page:** https://github.com/Techgiant0/FinSight/releases/tag/v1.0.0
-- **Android APK Download:** https://github.com/Techgiant0/FinSight/releases/download/v1.0.0/FinSight-v1.0.0-android.apk
+- **Android APK Download:** https://github.com/Techgiant0/FinSight/releases/download/v1.0.0/FinSight-v1.0.0-android.apk (`FinSight-v1.0.0-android.apk`, `102.6 MB` / `107,611,963 bytes`, SHA-256 `41e2b8c38bc7162d69a8b2600b7622ae67282822430298ab810cac5bc694a58e`)
 - **Demo Video:** *(No demonstration video provided yet)*
 
 ## Testing Instructions

@@ -30,3 +30,4 @@ export const RELEASE_CONFIG: ReleaseMetadata = {
   apkSha256: 'Pending final release upload',
   apkAvailable: false,
 };
+

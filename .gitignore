@@ -35,4 +35,5 @@ yarn-error.*
 Thumbs.db
 coverage/
 .turbo/
+.vercel/
 
