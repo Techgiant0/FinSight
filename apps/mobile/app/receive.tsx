@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Share, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDownLeft, Copy, ShieldCheck } from 'phosphor-react-native';
+import { ArrowDownLeft, Copy, ShareNetwork, ShieldCheck, SpeakerHigh } from 'phosphor-react-native';
 import {
   AccessibleButton,
   useFinSight,
@@ -31,18 +31,39 @@ export default function ReceiveMoneyScreen() {
   useScreenContext({
     screenId: 'receive',
     title: 'Receive Money',
-    summary: 'Review or copy your simulated account details.',
-    availableActions: localDemo ? ['Copy account details', 'Simulate incoming transfer'] : ['Copy account details'],
+    summary: account
+      ? `Your simulated FinSight account number is ${account.accountNumber}.`
+      : 'Review, copy, share, or hear your simulated account details.',
+    availableActions: localDemo
+      ? ['Copy account details', 'Share account details', 'Read account number aloud', 'Simulate incoming transfer']
+      : ['Copy account details', 'Share account details', 'Read account number aloud'],
   });
 
   const handleCopy = async () => {
     if (!account) return;
     try {
-      await Clipboard.setStringAsync(`FinSight Demo · ${account.accountName} · ${account.accountNumber}`);
-      setNotice('Demo account details copied.');
+      await Clipboard.setStringAsync(account.accountNumber);
+      setNotice(`Simulated account number ${account.accountNumber} copied.`);
     } catch {
-      setNotice(`Demo account number: ${account.accountNumber}`);
+      setNotice(`Simulated account number: ${account.accountNumber}`);
     }
+  };
+
+  const handleShare = async () => {
+    if (!account) return;
+    await Share.share({
+      title: 'FinSight Simulated Account Details',
+      message: `FinSight Simulated Account (Demo Only)\nName: ${account.accountName}\nBank: FinSight Simulated Bank (999001)\nAccount Number: ${account.accountNumber}\nNote: Simulated account — not connected to real banking networks.`,
+    });
+  };
+
+  const handleReadAloud = async () => {
+    if (!account) return;
+    await sdk.coordinator.announce({
+      text: `Your FinSight simulated account number is ${account.accountNumber}. This is a simulated demo account not connected to real banks.`,
+      priority: 'interrupt',
+      containsSensitiveInfo: false,
+    });
   };
 
   const handleSimulateIncoming = async () => {
@@ -67,10 +88,10 @@ export default function ReceiveMoneyScreen() {
   };
 
   return (
-    <ScreenShell title="Receive money" subtitle="Share these demo account details.">
+    <ScreenShell title="Account & receive details" subtitle="Share this simulated FinSight number with another registered FinSight user.">
       <View style={[styles.card, { backgroundColor: palette.soft }]}>
         <Text style={{ color: palette.muted, fontSize: 13, fontFamily: TYPOGRAPHY.uiRegular }}>
-          Account number
+          FinSight simulated account number (Free internal transfers)
         </Text>
         <Text
           selectable
@@ -79,24 +100,42 @@ export default function ReceiveMoneyScreen() {
           {account?.accountNumber ?? 'Account number unavailable'}
         </Text>
         <Text style={{ color: palette.ink, fontSize: 16, fontFamily: TYPOGRAPHY.uiMedium }}>
-          {account?.accountName ?? 'Simon Samuel'} · FinSight Demo
+          {account?.accountName ?? 'Simon Samuel'} · FinSight Simulated Bank
         </Text>
       </View>
 
       <AccessibleButton
-        label="Copy account details"
+        label="Copy account number"
         variant="secondary"
         leftIcon={<Copy size={18} color={palette.ink} />}
         disabled={!account}
         onPress={handleCopy}
       />
 
-      {localDemo ? <AccessibleButton
-        label="Simulate incoming transfer (+₦15,000.00)"
-        variant="accent"
-        leftIcon={<ArrowDownLeft size={18} color={palette.onAccent} />}
-        onPress={handleSimulateIncoming}
-      /> : null}
+      <AccessibleButton
+        label="Share account details"
+        variant="secondary"
+        leftIcon={<ShareNetwork size={18} color={palette.ink} />}
+        disabled={!account}
+        onPress={handleShare}
+      />
+
+      <AccessibleButton
+        label="Read account number aloud"
+        variant="secondary"
+        leftIcon={<SpeakerHigh size={18} color={palette.ink} />}
+        disabled={!account}
+        onPress={handleReadAloud}
+      />
+
+      {localDemo ? (
+        <AccessibleButton
+          label="Simulate incoming transfer (+₦15,000.00)"
+          variant="accent"
+          leftIcon={<ArrowDownLeft size={18} color={palette.onAccent} />}
+          onPress={handleSimulateIncoming}
+        />
+      ) : null}
 
       {notice ? (
         <Text accessibilityLiveRegion="polite" style={{ color: palette.brand, fontFamily: TYPOGRAPHY.uiSemiBold }}>
@@ -107,7 +146,7 @@ export default function ReceiveMoneyScreen() {
       <View style={styles.noteRow}>
         <ShieldCheck size={17} color={palette.muted} />
         <Text style={{ color: palette.muted, fontSize: 13, flex: 1, fontFamily: TYPOGRAPHY.uiRegular }}>
-          This is not a live bank account. Do not send real money to these details.
+          Simulated FinSight account and funds only. Not connected to NIBSS or real banking networks.
         </Text>
       </View>
     </ScreenShell>
@@ -118,17 +157,16 @@ const styles = StyleSheet.create({
   card: {
     borderRadius: 12,
     padding: 24,
-    gap: 10,
+    gap: 8,
+    alignItems: 'center',
   },
   accountNum: {
-    fontSize: 34,
+    fontSize: 30,
     letterSpacing: 2,
   },
   noteRow: {
     flexDirection: 'row',
-    alignItems: 'center',
     gap: 8,
-    marginTop: 8,
+    alignItems: 'center',
   },
 });
-

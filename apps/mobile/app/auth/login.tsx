@@ -41,6 +41,7 @@ export default function LoginScreen() {
     title: 'Welcome back',
     summary: 'Sign in with email and password, use biometrics, or enter the demo account.',
     availableActions: ['Sign in', 'Use biometrics', 'Forgot password', 'Explore demo'],
+    requiresAuth: true,
   });
 
   const handleBiometricLogin = async () => {

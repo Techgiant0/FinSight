@@ -146,7 +146,7 @@ export default function BankSelectionScreen() {
                   {b.shortName}
                 </Text>
                 <Text style={[styles.bankLegal, { color: palette.muted, fontSize: sizes.caption, fontFamily: TYPOGRAPHY.uiRegular }]}>
-                  {b.name}
+                  {b.code === '999001' ? `${b.name} · Free (₦0.00 fee)` : b.name}
                 </Text>
               </View>
               {isSelected ? <CheckCircle size={24} color={palette.brand} weight="fill" /> : null}

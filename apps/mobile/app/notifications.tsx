@@ -1,15 +1,27 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell } from 'phosphor-react-native';
 import { useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
+import { bankingSimulator, isCloudBackendActive } from '../src/lib/bankingClient.ts';
 import { useAppStore } from '../src/store/useAppStore.ts';
 import { ScreenShell } from '../src/components/ScreenShell.tsx';
 
 export default function NotificationsScreen() {
   const { palette } = useFinSight();
-  const notifications = useAppStore((s) => s.notifications);
-  const markNotificationRead = useAppStore((s) => s.markNotificationRead);
+  const queryClient = useQueryClient();
+  const localNotifications = useAppStore((s) => s.notifications);
+  const markLocalRead = useAppStore((s) => s.markNotificationRead);
+  const cloudActive = isCloudBackendActive();
+
+  const { data: cloudNotifications } = useQuery({
+    queryKey: ['notifications', cloudActive],
+    queryFn: () => bankingSimulator.getNotifications(),
+    enabled: cloudActive,
+  });
+
+  const notifications = cloudActive && cloudNotifications ? cloudNotifications : localNotifications;
 
   useScreenContext({
     screenId: 'notifications',
@@ -19,12 +31,21 @@ export default function NotificationsScreen() {
     nextStepHint: 'Tap any unread notification to mark it as read, or go back home.',
   });
 
+  const handleMarkRead = async (id: string) => {
+    if (cloudActive) {
+      await bankingSimulator.markNotificationRead(id);
+      await queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    } else {
+      markLocalRead(id);
+    }
+  };
+
   return (
-    <ScreenShell title="Notifications" subtitle="Activity, budget, and security alerts.">
+    <ScreenShell title="Notifications" subtitle="Incoming, outgoing, budget, and security alerts.">
       {notifications.map((n) => (
         <Pressable
           key={n.id}
-          onPress={() => markNotificationRead(n.id)}
+          onPress={() => void handleMarkRead(n.id)}
           accessible
           accessibilityRole="button"
           accessibilityLabel={`${n.isRead ? '' : 'Unread. '}${n.title}. ${n.body}`}
@@ -54,4 +75,3 @@ const styles = StyleSheet.create({
   card: { borderWidth: 1, borderRadius: 12, padding: 14, gap: 6 },
   top: { flexDirection: 'row', alignItems: 'center', gap: 8 },
 });
-

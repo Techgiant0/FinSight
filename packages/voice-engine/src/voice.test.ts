@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { DEFAULT_ACCESSIBILITY_PREFERENCES } from '@finsight/shared-types';
 import {
   AnnouncementCoordinator,
+  VoiceStateMachine,
+  detectNigerianPidgin,
   formatSpeechForNigerianLocale,
   parseDeterministicCommand,
   parseSpokenNairaAmount,
@@ -93,17 +95,76 @@ test('AnnouncementCoordinator avoids double-speaking over TalkBack and respects 
   assert.equal(spoken.length, 1);
 });
 
-test('formatSpeechForNigerianLocale normalizes naira symbols, banks, utilities, and Pidgin phrasing', () => {
+test('formatSpeechForNigerianLocale normalizes naira symbols, banks, MTN telecom, utilities, and Pidgin phrasing', () => {
   const sample = formatSpeechForNigerianLocale(
-    'Your ₦128,450.00 balance covers ₦2,500.50 to GTBank via NIBSS NIP or EKEDC.',
+    'Your ₦128,450.00 balance covers ₦2,500.50 to GTBank via NIBSS NIP, MTN airtime, or EKEDC.',
     'en-NG',
   );
   assert.equal(
     sample,
-    'Your 128,450 naira balance covers 2,500 naira and 50 kobo to G T Bank via Nibs N I P instant payment or Eko Electricity.',
+    'Your 128,450 naira balance covers 2,500 naira and 50 kobo to G T Bank via Nibs N I P instant payment, M T N airtime, or Eko Electricity.',
   );
 
   const pidgin = formatSpeechForNigerianLocale('Abeg wetin dey inside my OPay account?', 'pcm-NG');
   assert.equal(pidgin, 'ah-beg weh-tin day inside my O-Pay account?');
+});
+
+test('VoiceStateMachine supports explicit voice states, language switches, and sanitized diagnostics', () => {
+  const vm = new VoiceStateMachine();
+  const s1 = vm.beginSession();
+  vm.transition('requesting_permission', { providerId: 'expo-audio', detail: 'Bearer secretToken123 account 0123456789' });
+  vm.transition('listening', { providerId: 'expo-audio' });
+  assert.equal(vm.isActivelyCapturing(), true);
+  assert.equal(vm.isBusy(), true);
+
+  const diags = vm.getDiagnostics();
+  assert.equal(diags[1]?.detail?.includes('secretToken123'), false);
+  assert.equal(diags[1]?.detail?.includes('0123456789'), false);
+  assert.equal(vm.getSessionId(), s1);
+
+  assert.deepEqual(parseDeterministicCommand('Speak Pidgin'), { type: 'switch_language', language: 'pcm-NG' });
+  assert.deepEqual(parseDeterministicCommand('Speak English'), { type: 'switch_language', language: 'en-NG' });
+});
+
+test('handles Nigerian entities, NUBAN digit spacing, natural Pidgin phrases, and preference voice commands', () => {
+  const spoken = formatSpeechForNigerianLocale(
+    'Send via PalmPay, Moniepoint or GTBank to Samuel Okafor in Abuja with NIN and BVN for account 0123456789 using MTN.',
+    'en-NG',
+  );
+  assert.ok(spoken.includes('Palm-Pay'));
+  assert.ok(spoken.includes('Monie-point'));
+  assert.ok(spoken.includes('Oh-kah-for'));
+  assert.ok(spoken.includes('Ah-boo-jah'));
+  assert.ok(spoken.includes('N I N'));
+  assert.ok(spoken.includes('B V N'));
+  assert.ok(spoken.includes('0 1 2, 3 4 5, 6 7 8 9'));
+  assert.ok(spoken.includes('M T N'));
+
+  assert.equal(detectNigerianPidgin('Abeg, how much I get for my account?'), true);
+  assert.equal(detectNigerianPidgin('What is my balance?'), false);
+
+  assert.deepEqual(parseDeterministicCommand('Abeg, how much I get for my account?'), { type: 'check_balance' });
+  assert.deepEqual(parseDeterministicCommand('Abeg, talk am again'), { type: 'repeat_last' });
+  assert.deepEqual(parseDeterministicCommand('Cancel everything'), { type: 'cancel_or_stop' });
+
+  const meant = parseDeterministicCommand('No, I meant three thousand naira');
+  assert.equal(meant.type, 'update_draft_amount');
+  if (meant.type === 'update_draft_amount') {
+    assert.equal(meant.amountKobo, 300_000);
+  }
+
+  const prefCmd = parseDeterministicCommand('Turn off listening sounds');
+  assert.equal(prefCmd.type, 'update_preference');
+  if (prefCmd.type === 'update_preference') {
+    assert.equal(prefCmd.patch.listeningSoundsEnabled, false);
+  }
+
+  assert.deepEqual(parseDeterministicCommand('Read my account number'), { type: 'read_account_number' });
+  const internalBank = parseDeterministicCommand('Send 5000 to FinSight 8012345678');
+  assert.equal(internalBank.type, 'initiate_transfer');
+  if (internalBank.type === 'initiate_transfer') {
+    assert.equal(internalBank.bankCode, '999001');
+    assert.equal(internalBank.accountNumber, '8012345678');
+  }
 });
 

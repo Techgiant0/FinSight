@@ -86,6 +86,7 @@ export class AnnouncementCoordinator {
     const speechText = formatSpeechForNigerianLocale(request.text, this.preferences.preferredLanguage);
     await this.tts.speak(speechText, {
       language: this.preferences.preferredLanguage,
+      voiceId: this.preferences.preferredVoiceId,
       rate: this.preferences.speechRate,
       onDone: request.onDone,
     });

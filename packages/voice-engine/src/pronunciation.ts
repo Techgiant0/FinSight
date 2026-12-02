@@ -39,9 +39,44 @@ export const NIGERIAN_PRONUNCIATION_DICTIONARY: PronunciationRule[] = [
     description: 'Pronounce Guaranty Trust Bank clearly',
   },
   {
+    pattern: /\bMTN\b/gi,
+    replacement: 'M T N',
+    description: 'Ensure MTN is spoken as M T N, never mountain',
+  },
+  {
+    pattern: /\bGlo\b/g,
+    replacement: 'Glow',
+    description: 'Pronounce Glo telecom clearly',
+  },
+  {
+    pattern: /\bAirtel\b/gi,
+    replacement: 'Air-tell',
+    description: 'Pronounce Airtel clearly',
+  },
+  {
+    pattern: /\bFirstBank\b/gi,
+    replacement: 'First Bank',
+    description: 'Separate First Bank cleanly for TTS',
+  },
+  {
+    pattern: /\bKuda\b/gi,
+    replacement: 'Koo-dah',
+    description: 'Pronounce Kuda naturally',
+  },
+  {
     pattern: /\bOPay\b/gi,
     replacement: 'O-Pay',
     description: 'Pronounce OPay cleanly as two clear syllables',
+  },
+  {
+    pattern: /\bPalmPay\b/gi,
+    replacement: 'Palm-Pay',
+    description: 'Pronounce PalmPay clearly as two syllables',
+  },
+  {
+    pattern: /\bMoniepoint\b/gi,
+    replacement: 'Monie-point',
+    description: 'Pronounce Moniepoint clearly',
   },
   {
     pattern: /\bUBA\b/g,
@@ -89,6 +124,11 @@ export const NIGERIAN_PRONUNCIATION_DICTIONARY: PronunciationRule[] = [
     description: 'Spell Bank Verification Number letters clearly',
   },
   {
+    pattern: /\bNIN\b/g,
+    replacement: 'N I N',
+    description: 'Spell National Identification Number letters clearly',
+  },
+  {
     pattern: /\bOTP\b/g,
     replacement: 'O T P',
     description: 'Spell One-Time Password letters clearly',
@@ -97,6 +137,48 @@ export const NIGERIAN_PRONUNCIATION_DICTIONARY: PronunciationRule[] = [
     pattern: /\bDISCOs?\b/g,
     replacement: 'electricity provider',
     description: 'Clarify Nigerian electricity distribution term',
+  },
+  // 10-digit NUBAN account numbers read cleanly digit-by-digit in groups
+  {
+    pattern: /\b(\d)(\d)(\d)(\d)(\d)(\d)(\d)(\d)(\d)(\d)\b/g,
+    replacement: '$1 $2 $3, $4 $5 $6, $7 $8 $9 $10',
+    description: 'Read 10-digit NUBAN account numbers digit-by-digit instead of billions',
+  },
+  // Common Nigerian names & cities for intelligible synthesis even on fallback TTS engines
+  {
+    pattern: /\bAdeyemi\b/gi,
+    replacement: 'Ah-deh-yeh-mee',
+    description: 'Pronounce Adeyemi clearly',
+  },
+  {
+    pattern: /\bOkafor\b/gi,
+    replacement: 'Oh-kah-for',
+    description: 'Pronounce Okafor clearly',
+  },
+  {
+    pattern: /\bOgunleye\b/gi,
+    replacement: 'Oh-goon-leh-yeh',
+    description: 'Pronounce Ogunleye clearly',
+  },
+  {
+    pattern: /\bChukwuemeka\b/gi,
+    replacement: 'Choo-koo-eh-meh-kah',
+    description: 'Pronounce Chukwuemeka clearly',
+  },
+  {
+    pattern: /\bLekki\b/gi,
+    replacement: 'Leh-kee',
+    description: 'Pronounce Lekki clearly',
+  },
+  {
+    pattern: /\bIkeja\b/gi,
+    replacement: 'Ee-keh-jah',
+    description: 'Pronounce Ikeja clearly',
+  },
+  {
+    pattern: /\bAbuja\b/gi,
+    replacement: 'Ah-boo-jah',
+    description: 'Pronounce Abuja clearly',
   },
   // Nigerian Pidgin phonetic smoothing for standard English TTS voices
   {
@@ -109,6 +191,18 @@ export const NIGERIAN_PRONUNCIATION_DICTIONARY: PronunciationRule[] = [
     pattern: /\bwetin\b/gi,
     replacement: 'weh-tin',
     description: 'Pidgin question word ("what")',
+    languages: ['pcm-NG', 'en-NG'],
+  },
+  {
+    pattern: /\bmake\s+i\b/gi,
+    replacement: 'mayk I',
+    description: 'Pidgin natural clause ("let me")',
+    languages: ['pcm-NG'],
+  },
+  {
+    pattern: /\boya\b/gi,
+    replacement: 'oh-yah',
+    description: 'Pidgin ready/go-ahead cue',
     languages: ['pcm-NG', 'en-NG'],
   },
   {

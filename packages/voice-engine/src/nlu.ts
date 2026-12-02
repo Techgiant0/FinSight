@@ -1,4 +1,9 @@
-import { nairaToKobo, type KoboAmount, type SupportedPrototypeLanguage } from '@finsight/shared-types';
+import {
+  nairaToKobo,
+  type AccessibilityPreferences,
+  type KoboAmount,
+  type SupportedPrototypeLanguage,
+} from '@finsight/shared-types';
 
 export interface LanguageDescriptor {
   code: 'en-NG' | 'pcm-NG' | 'yo-NG' | 'ha-NG' | 'ig-NG';
@@ -39,6 +44,8 @@ export type DeterministicIntent =
   | { type: 'start_again' }
   | { type: 'repeat_last' }
   | { type: 'speak_slower' }
+  | { type: 'switch_language'; language: 'en-NG' | 'pcm-NG' }
+  | { type: 'update_preference'; patch: Partial<AccessibilityPreferences>; confirmationText: string }
   | { type: 'where_am_i' }
   | { type: 'what_can_i_do' }
   | { type: 'what_next' }
@@ -47,6 +54,7 @@ export type DeterministicIntent =
   | { type: 'navigate_home' }
   | { type: 'navigate_screen'; target: NavigationScreenTarget }
   | { type: 'check_balance' }
+  | { type: 'read_account_number' }
   | { type: 'transaction_history'; limit?: number; direction?: 'credit' | 'debit' | 'all'; query?: string; timeframe?: 'today' | 'yesterday' | 'week' | 'all' }
   | { type: 'spending_summary'; period?: 'daily' | 'weekly' | 'monthly'; category?: string; askBiggest?: boolean }
   | { type: 'savings_status' }
@@ -95,6 +103,7 @@ const CONFUSABLE_PAIRS: Record<number, string> = {
 };
 
 const BANK_MATCHERS: Array<{ pattern: RegExp; code: string; name: string }> = [
+  { pattern: /\b(finsight|fin sight)\b/i, code: '999001', name: 'FinSight' },
   { pattern: /\b(gtbank|gtb|gt bank|guaranty trust)\b/i, code: '058', name: 'GTBank' },
   { pattern: /\b(access bank|access)\b/i, code: '044', name: 'Access Bank' },
   { pattern: /\b(firstbank|first bank)\b/i, code: '011', name: 'FirstBank' },
@@ -127,7 +136,7 @@ export function parseSpokenNairaAmount(text: string): { amountKobo?: KoboAmount;
   let clean = text.toLowerCase().replace(/[,₦]/g, ' ').replace(/\s+/g, ' ').trim();
   clean = clean.replace(/\b\d{10}\b/g, ' ');
 
-  const correctionClause = clean.match(/\b(?:na|instead|make it|actually)\s+(.+)$/i);
+  const correctionClause = clean.match(/\b(?:na|instead|make it|actually|i meant|meant)\s+(.+)$/i);
   if (correctionClause?.[1]) {
     const corrected = parseSpokenNairaAmount(correctionClause[1]);
     if (corrected.amountKobo) return corrected;
@@ -210,6 +219,13 @@ export function extractRecipientQuery(text: string): string | undefined {
   return candidate;
 }
 
+export function detectNigerianPidgin(rawText: string): boolean {
+  const low = rawText.toLowerCase();
+  return /\b(abeg|wetin|how much (?:i get|remain|i don)|no be\b.+\bna\b|talk am|say am|leave am|i wan|make i|oya\b|dey\b|una\b|give (?:my|david|bola|amina))\b/i.test(
+    low,
+  );
+}
+
 export function parseDeterministicCommand(
   rawText: string,
   _language: SupportedPrototypeLanguage = 'en-NG',
@@ -220,25 +236,64 @@ export function parseDeterministicCommand(
   if (/^(stop speaking|quiet|hush|shut up)\b/i.test(low)) {
     return { type: 'stop_speaking' };
   }
-  if (/^(stop|cancel|abort|never mind|forget it|leave am)\b/i.test(low) || /\bcancel (?:the )?(?:transfer|transaction|action)\b/i.test(low)) {
+  if (
+    /^(stop|cancel|abort|never mind|forget it|leave am)\b/i.test(low) ||
+    /\bcancel (?:everything|all|(?:the )?(?:transfer|transaction|action|operation))\b/i.test(low)
+  ) {
     return { type: 'cancel_or_stop' };
   }
   if (/\b(start again|start over|reset draft|begin again)\b/i.test(low)) {
     return { type: 'start_again' };
   }
-  if (/\b(repeat|say that again|read (?:the )?(?:transaction )?again|come again|wetin you talk)\b/i.test(low)) {
+  if (/\b(repeat|say (?:that|am) again|talk am again|read (?:the )?(?:transaction )?(?:details )?again|come again|wetin you talk)\b/i.test(low)) {
     return { type: 'repeat_last' };
   }
-  if (/\b(speak slower|slow down|too fast|talk slowly)\b/i.test(low)) {
+  if (/\b(speak slower|slow down|too fast|talk slowly|talk slow small)\b/i.test(low)) {
     return { type: 'speak_slower' };
+  }
+  if (/\b(speak pidgin|switch to pidgin|talk pidgin|use pidgin)\b/i.test(low)) {
+    return { type: 'switch_language', language: 'pcm-NG' };
+  }
+  if (/\b(speak english|switch to english|talk english|use english)\b/i.test(low)) {
+    return { type: 'switch_language', language: 'en-NG' };
+  }
+  if (/\b(turn on|enable) listening sounds\b/i.test(low)) {
+    return { type: 'update_preference', patch: { listeningSoundsEnabled: true }, confirmationText: 'Listening sounds enabled.' };
+  }
+  if (/\b(turn off|disable) listening sounds\b/i.test(low)) {
+    return { type: 'update_preference', patch: { listeningSoundsEnabled: false }, confirmationText: 'Listening sounds muted.' };
+  }
+  if (/\b(turn on|enable) (?:auto[- ]?listen|follow[- ]?up listening)\b/i.test(low)) {
+    return { type: 'update_preference', patch: { autoContinueListening: true }, confirmationText: 'Automatic follow-up listening enabled.' };
+  }
+  if (/\b(turn off|disable) (?:auto[- ]?listen|follow[- ]?up listening)\b/i.test(low)) {
+    return { type: 'update_preference', patch: { autoContinueListening: false }, confirmationText: 'Automatic follow-up listening turned off.' };
+  }
+  if (/\b(turn on|enable) (?:auto language|automatic language detection)\b/i.test(low)) {
+    return { type: 'update_preference', patch: { autoDetectLanguage: true }, confirmationText: 'Automatic Nigerian English and Pidgin detection enabled.' };
+  }
+  if (/\b(turn off|disable) (?:auto language|automatic language detection)\b/i.test(low)) {
+    return { type: 'update_preference', patch: { autoDetectLanguage: false }, confirmationText: 'Automatic language detection turned off.' };
+  }
+  if (/\b(turn on|enable) spoken guidance\b/i.test(low)) {
+    return { type: 'update_preference', patch: { spokenGuidanceEnabled: true }, confirmationText: 'Spoken screen guidance enabled.' };
+  }
+  if (/\b(turn off|disable) spoken guidance\b/i.test(low)) {
+    return { type: 'update_preference', patch: { spokenGuidanceEnabled: false }, confirmationText: 'Spoken screen guidance turned off.' };
+  }
+  if (/\b(turn on|enable) haptic/i.test(low)) {
+    return { type: 'update_preference', patch: { hapticsEnabled: true }, confirmationText: 'Haptic feedback enabled.' };
+  }
+  if (/\b(turn off|disable) haptic/i.test(low)) {
+    return { type: 'update_preference', patch: { hapticsEnabled: false }, confirmationText: 'Haptic feedback turned off.' };
   }
   if (/\b(where am i|which screen|what screen)\b/i.test(low)) {
     return { type: 'where_am_i' };
   }
-  if (/\b(what should i do next|what next|wetin i go do next)\b/i.test(low)) {
+  if (/\b(what should i do next|what next|wetin i go do next|help me complete this form)\b/i.test(low)) {
     return { type: 'what_next' };
   }
-  if (/\b(what can i do|help me|available actions|how does this work)\b/i.test(low) && !/savings goal/i.test(low)) {
+  if (/\b(what can i do|help me|available actions|read (?:the )?options(?: available)?|how does this work)\b/i.test(low) && !/savings goal/i.test(low)) {
     return { type: 'what_can_i_do' };
   }
   if (/\b(read this screen|read screen|read everything)\b/i.test(low)) {
@@ -255,7 +310,7 @@ export function parseDeterministicCommand(
     return { type: 'hear_receipt' };
   }
 
-  if (/\b(make it|change (?:the )?amount|instead|no be .+ na)\b/i.test(low)) {
+  if (/\b(make it|change (?:the )?amount|instead|meant|no be .+ na)\b/i.test(low)) {
     const parsed = parseSpokenNairaAmount(low);
     if (parsed.amountKobo) {
       return { type: 'update_draft_amount', amountKobo: parsed.amountKobo, confusableWarning: parsed.confusableWarning };
@@ -266,12 +321,20 @@ export function parseDeterministicCommand(
     return { type: 'update_draft_recipient', recipientQuery: rec };
   }
 
-  if (/^(yes|confirm|proceed|continue|review|go ahead|yes review|yes continue)\b/i.test(low)) {
+  if (
+    /\b(what is my account number|read (?:my )?account number|give me my account number|wetin be my account number|share my account number|my finsight account number)\b/i.test(
+      low,
+    )
+  ) {
+    return { type: 'read_account_number' };
+  }
+
+  if (/^(yes|confirm|proceed|continue|review|go ahead|yes review|yes continue|na so|oya|yes abeg)\b/i.test(low)) {
     return { type: 'confirm_action' };
   }
 
   if (
-    /\b(balance|how much (?:money )?(?:do i have|remain|left|dey)|wetin remain|remaining balance|check my account|available balance)\b/i.test(low) &&
+    /\b(balance|how much (?:money )?(?:do i have|i get|remain|left|dey)|wetin remain|remaining balance|check my account|available balance)\b/i.test(low) &&
     !/what does available balance mean/i.test(low)
   ) {
     return { type: 'check_balance' };

@@ -322,6 +322,45 @@ export class SupabaseBankingAdapter implements BankingAdapter {
     }
     const beneficiaries = await this.getBeneficiaries();
     const known = beneficiaries.find((b) => b.accountNumber === cleanAcc && b.bankCode === request.bankCode);
+
+    if (bank.code === '999001') {
+      const { data: lookup, error: lookupErr } = await this.client.rpc('resolve_finsight_recipient', {
+        p_account_number: cleanAcc,
+      });
+      if (lookupErr) {
+        const isRateLimit = lookupErr.message.includes('RATE_LIMITED');
+        throw new FinSightError({
+          code: isRateLimit ? 'NETWORK_TIMEOUT' : 'INVALID_INPUT',
+          message: lookupErr.message,
+          userMessage: isRateLimit
+            ? 'Too many account lookups in a row. Please wait a minute before trying again.'
+            : lookupErr.message,
+        });
+      }
+      if (!lookup?.found) {
+        throw new FinSightError({
+          code: 'NOT_FOUND',
+          message: 'FinSight recipient account not found',
+          userMessage: 'No registered FinSight simulated account matches that 10-digit account number.',
+        });
+      }
+      if (lookup.is_self) {
+        throw new FinSightError({
+          code: 'INVALID_INPUT',
+          message: 'Self transfer blocked',
+          userMessage: 'You cannot send a transfer to your own FinSight account number.',
+        });
+      }
+      return {
+        accountNumber: cleanAcc,
+        bankCode: '999001',
+        bankName: 'FinSight',
+        accountName: String(lookup.account_name),
+        isKnownBeneficiary: Boolean(known),
+        beneficiaryId: known?.id,
+      };
+    }
+
     if (known) {
       return {
         accountNumber: cleanAcc,
@@ -358,7 +397,7 @@ export class SupabaseBankingAdapter implements BankingAdapter {
       bankCode: request.recipientBankCode,
     });
     const recipientName = request.recipientName?.trim() || resolved.accountName;
-    const feeKobo = TRANSFER_FEE_KOBO;
+    const feeKobo: KoboAmount = resolved.bankCode === '999001' ? 0 : TRANSFER_FEE_KOBO;
     const totalDebitKobo = amountKobo + feeKobo;
     const balance = await this.getBalance(request.senderAccountId);
 
@@ -827,5 +866,43 @@ export class SupabaseBankingAdapter implements BankingAdapter {
       recordedLedgerKobo: parseBigIntKobo(data[0].recorded_ledger_kobo),
       computedLedgerKobo: parseBigIntKobo(data[0].computed_ledger_kobo),
     };
+  }
+
+  public async getNotifications(): Promise<
+    Array<{
+      id: string;
+      category: 'incoming' | 'outgoing' | 'failed' | 'security' | 'budget' | 'savings' | 'insight';
+      title: string;
+      body: string;
+      createdAtLabel: string;
+      isRead: boolean;
+    }>
+  > {
+    await this.ensureWorkspace();
+    const { data, error } = await this.client
+      .from('notifications')
+      .select('id, category, title, body, is_read, created_at')
+      .order('created_at', { ascending: false })
+      .limit(40);
+    if (error) {
+      throw new FinSightError({
+        code: 'NETWORK_TIMEOUT',
+        message: error.message,
+        userMessage: 'Could not load cloud notifications.',
+      });
+    }
+    return (data ?? []).map((n) => ({
+      id: String(n.id),
+      category: String(n.category) as 'incoming' | 'outgoing' | 'failed' | 'security' | 'budget' | 'savings' | 'insight',
+      title: String(n.title),
+      body: String(n.body),
+      createdAtLabel: new Date(String(n.created_at)).toLocaleString(),
+      isRead: Boolean(n.is_read),
+    }));
+  }
+
+  public async markNotificationRead(id: string): Promise<void> {
+    await this.requireSession();
+    await this.client.from('notifications').update({ is_read: true }).eq('id', id);
   }
 }

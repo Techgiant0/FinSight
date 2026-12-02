@@ -58,8 +58,11 @@ export interface AccessibilityPreferences {
   reducedMotion: boolean;
   speechRate: number; // 0.6 to 1.5
   preferredLanguage: SupportedPrototypeLanguage;
+  autoDetectLanguage: boolean;
+  preferredVoiceId?: string;
   futureLanguagePreference?: AppLanguage;
   hapticsEnabled: boolean;
+  listeningSoundsEnabled: boolean;
   autoReadBalance: boolean;
   autoReadTransactions: boolean;
   speakSensitiveInfo: boolean;
@@ -79,14 +82,16 @@ export const DEFAULT_ACCESSIBILITY_PREFERENCES: AccessibilityPreferences = {
   reducedMotion: false,
   speechRate: 0.95,
   preferredLanguage: 'en-NG',
+  autoDetectLanguage: true,
   hapticsEnabled: true,
+  listeningSoundsEnabled: true,
   autoReadBalance: false,
   autoReadTransactions: false,
   speakSensitiveInfo: false,
   headphoneOnlyAudio: false,
   assistantSpeechEnabled: true,
   hideBalancesVisually: false,
-  autoContinueListening: false,
+  autoContinueListening: true,
   spokenGuidanceEnabled: false,
   hasCompletedFirstLaunch: false,
 };

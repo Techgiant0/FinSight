@@ -212,3 +212,142 @@ test('AccessibleOnboardingEngine guides blind users step-by-step without speakin
   const s3 = guide.submitSpokenOrTypedStep('Confirm');
   assert.equal(s3.step, 'create_password');
 });
+
+test('SDK supports live voice language switching between Nigerian English and Pidgin', async () => {
+  const { sdk } = createTestSDK('demo');
+
+  const swPidgin = await sdk.processUserUtterance('Speak Pidgin');
+  assert.equal(sdk.getPreferences().preferredLanguage, 'pcm-NG');
+  assert.ok(swPidgin.replyText.includes('Pidgin'));
+
+  const pidginBal = await sdk.processUserUtterance('How much remain for my account?');
+  assert.ok(pidginBal.replyText.includes('for your account'));
+
+  const swEnglish = await sdk.processUserUtterance('Switch to English');
+  assert.equal(sdk.getPreferences().preferredLanguage, 'en-NG');
+  assert.ok(swEnglish.replyText.includes('Nigerian English'));
+});
+
+test('SDK blocks microphone capture on sensitive authentication screens and awaits TTS waitForIdle before follow-up', async () => {
+  let sttCallbacks!: STTCallbacks;
+  let stateBeforeCaptureStart = '';
+  let ttsIdleResolved = false;
+  let resolveTtsIdle!: () => void;
+  let resultObservedBeforeIdle = false;
+
+  const sdk = FinSightSDK.init({
+    bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }),
+    initialPreferences: { autoContinueListening: true },
+    sttProvider: {
+      id: 'mock-stt',
+      mode: 'native_streaming',
+      isAvailable: async () => true,
+      requestPermission: async () => true,
+      startListening: async (_lang, handlers) => {
+        stateBeforeCaptureStart = sdk.voiceStateMachine.getState();
+        sttCallbacks = handlers;
+        handlers.onListeningStart?.();
+      },
+      stopListening: async () => {},
+      abort: async () => {},
+    },
+    ttsProvider: {
+      id: 'mock-tts',
+      speak: async () => {},
+      stop: async () => {},
+      isSpeaking: async () => !ttsIdleResolved,
+      waitForIdle: () =>
+        new Promise<void>((resolve) => {
+          resolveTtsIdle = () => {
+            ttsIdleResolved = true;
+            resolve();
+          };
+        }),
+    },
+  });
+
+  // 1. Sensitive screen blocks mic capture
+  sdk.registerScreenContext({
+    screenId: 'transfer_pin',
+    title: 'Authorise Transfer',
+    summary: 'Enter 4-digit PIN',
+    availableActions: ['Enter PIN'],
+    requiresAuth: true,
+  });
+  let blockedErrorCode = '';
+  await sdk.startVoiceListening(undefined, undefined, (err) => {
+    blockedErrorCode = err.code;
+  });
+  assert.equal(blockedErrorCode, 'FORBIDDEN');
+
+  // 2. Non-sensitive screen allows capture and waits for TTS idle before signalling follow-up
+  sdk.registerScreenContext({
+    screenId: 'assistant',
+    title: 'Assistant',
+    summary: 'Speak a request',
+    availableActions: ['Start voice'],
+    requiresAuth: false,
+  });
+
+  let followUpResultCount = 0;
+  await sdk.startVoiceListening(undefined, (res) => {
+    if (!ttsIdleResolved) resultObservedBeforeIdle = true;
+    followUpResultCount += 1;
+    assert.equal(res.shouldContinueListening, true);
+  });
+  assert.equal(stateBeforeCaptureStart, 'requesting_permission');
+  assert.equal(sdk.voiceStateMachine.getState(), 'listening');
+
+  const pendingTurn = sttCallbacks.onFinalResult('Send 5000 to David');
+  // Yield microtasks so SDK enters announce/waitForIdle
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(followUpResultCount, 0);
+  resolveTtsIdle();
+  await pendingTurn;
+  assert.equal(followUpResultCount, 1);
+  assert.equal(resultObservedBeforeIdle, false);
+  assert.equal(sdk.voiceStateMachine.getState(), 'awaiting_follow_up');
+  await sdk.dispose();
+});
+
+test('AccessibleOnboardingEngine supports full voice confirmation dialogue and correction', () => {
+  const guide = new AccessibleOnboardingEngine({ includeWelcomeIntro: true });
+  assert.equal(guide.getState().step, 'welcome_intro');
+
+  const s1 = guide.submitVoiceAnswer('Create an account');
+  assert.equal(s1.step, 'collect_name');
+
+  const s2 = guide.submitVoiceAnswer('Samuel');
+  assert.equal(s2.step, 'confirm_name');
+  assert.ok(s2.lastPrompt.includes('I heard Samuel. Is that correct?'));
+
+  const s3 = guide.submitVoiceAnswer('Yes');
+  assert.equal(s3.step, 'collect_email');
+
+  const s4 = guide.submitVoiceAnswer('samuel at example dot com');
+  assert.equal(s4.step, 'confirm_email');
+  assert.ok(s4.lastPrompt.includes('samuel@example.com'));
+
+  const s5 = guide.submitVoiceAnswer('Yes');
+  assert.equal(s5.step, 'review_profile');
+});
+
+test('SDK auto-detects Nigerian Pidgin and maintains Pidgin ambiguity and spending phrasing', async () => {
+  const { sdk } = createTestSDK('demo');
+
+  const bal = await sdk.processUserUtterance('Abeg, how much I get for my account?');
+  assert.equal(sdk.getPreferences().preferredLanguage, 'pcm-NG');
+  assert.ok(bal.replyText.includes('You get'));
+
+  const ambig = await sdk.processUserUtterance('Send five K give David');
+  assert.equal(ambig.voiceState, 'awaiting_clarification');
+  assert.ok(ambig.replyText.includes('You wan send'));
+
+  const spend = await sdk.processUserUtterance('How much I don spend this week?');
+  assert.ok(spend.replyText.includes('don spend'));
+
+  const accRead = await sdk.processUserUtterance('Read my account number');
+  assert.ok(accRead.replyText.includes('0123456789'));
+
+  await sdk.dispose();
+});

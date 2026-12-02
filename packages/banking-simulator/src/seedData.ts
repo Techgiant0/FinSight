@@ -2,6 +2,7 @@ import type { BankInfo, Beneficiary, Budget, SavingsGoal, Transaction } from '@f
 import { nairaToKobo } from '@finsight/shared-types';
 
 export const NIGERIAN_BANKS: BankInfo[] = [
+  { code: '999001', name: 'FinSight Simulated Bank', shortName: 'FinSight', badgeColor: '#073B3A', badgeText: 'FS' },
   { code: '058', name: 'Guaranty Trust Bank Plc', shortName: 'GTBank', badgeColor: '#DD4F05', badgeText: 'GT' },
   { code: '044', name: 'Access Bank Plc', shortName: 'Access Bank', badgeColor: '#EF7D00', badgeText: 'AB' },
   { code: '011', name: 'First Bank of Nigeria Ltd', shortName: 'FirstBank', badgeColor: '#003B6F', badgeText: 'FB' },

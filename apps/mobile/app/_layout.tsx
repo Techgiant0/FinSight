@@ -1,4 +1,6 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { AccessibilityPreferences } from '@finsight/shared-types';
 import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
@@ -70,9 +72,13 @@ function ThemedStack() {
   );
 }
 
+const PREFS_STORAGE_KEY = 'finsight_accessibility_prefs_v1';
+
 export default function RootLayout() {
   const router = useRouter();
   const sessionRevision = useAppStore((state) => state.sessionRevision);
+  const [savedPrefs, setSavedPrefs] = useState<Partial<AccessibilityPreferences> | undefined>(undefined);
+  const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [fontsLoaded, fontError] = useFonts({
     DMSans_400Regular,
     DMSans_500Medium,
@@ -83,16 +89,31 @@ export default function RootLayout() {
   });
 
   useEffect(() => {
+    AsyncStorage.getItem(PREFS_STORAGE_KEY)
+      .then((raw) => {
+        if (raw) {
+          setSavedPrefs(JSON.parse(raw) as Partial<AccessibilityPreferences>);
+        }
+      })
+      .catch(() => {})
+      .finally(() => setPrefsLoaded(true));
+  }, []);
+
+  const persistPreferences = useCallback((prefs: AccessibilityPreferences) => {
+    void AsyncStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs)).catch(() => {});
+  }, []);
+
+  useEffect(() => {
     return useAppStore.subscribe((state, previous) => {
       if (state.sessionRevision !== previous.sessionRevision) queryClient.clear();
     });
   }, []);
 
   useEffect(() => {
-    if (fontsLoaded || fontError) {
+    if ((fontsLoaded || fontError) && prefsLoaded) {
       SplashScreen.hideAsync().catch(() => {});
     }
-  }, [fontsLoaded, fontError]);
+  }, [fontsLoaded, fontError, prefsLoaded]);
 
   useEffect(() => {
     if (!supabase) return;
@@ -119,6 +140,7 @@ export default function RootLayout() {
   const sdkConfig = useMemo(
     () => ({
       bankingAdapter: bankingSimulator,
+      initialPreferences: savedPrefs,
       ttsProvider,
       sttProvider,
       llmProvider,
@@ -151,16 +173,16 @@ export default function RootLayout() {
         goHome: () => router.replace('/(tabs)'),
       },
     }),
-    [router],
+    [router, savedPrefs],
   );
 
-  if (!fontsLoaded && !fontError) {
+  if ((!fontsLoaded && !fontError) || !prefsLoaded) {
     return null;
   }
 
   return (
     <QueryClientProvider client={queryClient}>
-      <FinSightProvider config={sdkConfig} sessionKey={sessionRevision}>
+      <FinSightProvider config={sdkConfig} sessionKey={sessionRevision} onPreferencesChanged={persistPreferences}>
         <ThemedStack />
       </FinSightProvider>
     </QueryClientProvider>

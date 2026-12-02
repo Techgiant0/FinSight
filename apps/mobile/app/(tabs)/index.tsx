@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ImageBackground, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ImageBackground, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
@@ -17,6 +17,7 @@ import {
   Moon,
   PhoneCall,
   PiggyBank,
+  ShareNetwork,
   ShieldCheck,
   SpeakerHigh,
   Sun,
@@ -105,6 +106,18 @@ export default function HomeDashboardScreen() {
       setCopyBanner(`Account number: ${primaryAccount.accountNumber}`);
     }
     setTimeout(() => setCopyBanner(''), 3000);
+  };
+
+  const handleShareAccount = async () => {
+    if (!primaryAccount) return;
+    try {
+      await Share.share({
+        title: 'FinSight Simulated Account Details',
+        message: `FinSight Simulated Account (Demo Only)\nName: ${primaryAccount.accountName}\nBank: FinSight Simulated Bank (999001)\nAccount Number: ${primaryAccount.accountNumber}\nNote: Simulated funds only, not connected to real banking networks.`,
+      });
+    } catch {
+      // Ignore user cancel
+    }
   };
 
   const handleSpeakBalance = async () => {
@@ -247,27 +260,38 @@ export default function HomeDashboardScreen() {
               onPress={handleCopyAccount}
               accessible
               accessibilityRole="button"
-              accessibilityLabel={`Account number ${primaryAccount?.accountNumber ?? '0123456789'}. Tap to copy`}
+              accessibilityLabel={`Simulated FinSight account number ${primaryAccount?.accountNumber ?? '0123456789'}. Tap to copy`}
               style={styles.accountRow}
             >
               <Text style={[styles.balanceSub, { color: palette.balanceCardSubtext, fontFamily: TYPOGRAPHY.uiRegular }]}>
-                FinSight demo · {primaryAccount?.accountNumber ?? '0123456789'}
+                FinSight Simulated · {primaryAccount?.accountNumber ?? '0123456789'}
               </Text>
               <Copy size={14} color={palette.balanceCardSubtext} />
             </Pressable>
 
-            <Pressable
-              onPress={handleSpeakBalance}
-              accessible
-              accessibilityRole="button"
-              accessibilityLabel="Read balance aloud"
-              style={styles.speakBalBtn}
-            >
-              <SpeakerHigh size={16} color={palette.balanceCardText} />
-              <Text style={[styles.speakBalText, { color: palette.balanceCardText, fontFamily: TYPOGRAPHY.uiSemiBold }]}>
-                Speak
-              </Text>
-            </Pressable>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Pressable
+                onPress={handleShareAccount}
+                accessible
+                accessibilityRole="button"
+                accessibilityLabel="Share simulated account details"
+                style={styles.speakBalBtn}
+              >
+                <ShareNetwork size={15} color={palette.balanceCardText} />
+              </Pressable>
+              <Pressable
+                onPress={handleSpeakBalance}
+                accessible
+                accessibilityRole="button"
+                accessibilityLabel="Read balance aloud"
+                style={styles.speakBalBtn}
+              >
+                <SpeakerHigh size={16} color={palette.balanceCardText} />
+                <Text style={[styles.speakBalText, { color: palette.balanceCardText, fontFamily: TYPOGRAPHY.uiSemiBold }]}>
+                  Speak
+                </Text>
+              </Pressable>
+            </View>
           </View>
         </ImageBackground>
 
@@ -305,7 +329,10 @@ export default function HomeDashboardScreen() {
           <AccessibleButton
             label="Talk to FinSight"
             variant="accent"
-            onPress={() => router.push('/assistant')}
+            onPress={() => {
+              void sdk.coordinator.triggerHaptic('listening_start');
+              router.push('/assistant');
+            }}
             leftIcon={<Microphone size={22} color={palette.onAccent} weight="fill" />}
             rightIcon={<ArrowRight size={20} color={palette.onAccent} weight="bold" />}
             accessibilityHint="Ask for your balance, send money by voice, or understand spending"

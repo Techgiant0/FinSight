@@ -28,6 +28,7 @@ export default function ResetPasswordScreen() {
     availableActions: ['Enter recovery code', 'Enter new password', 'Confirm password', 'Save password'],
     validationError: error,
     nextStepHint: 'Enter your 6-digit recovery code from email and a new password of at least 8 characters.',
+    requiresAuth: true,
   });
 
   const handleSave = async () => {

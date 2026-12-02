@@ -3,15 +3,21 @@
     "name": "FinSight",
     "slug": "finsight",
     "scheme": "finsight",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "automatic",
     "android": {
       "package": "ng.finsight.mobile",
+      "versionCode": 1,
+      "icon": "./assets/images/icon.png",
       "adaptiveIcon": {
+        "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#073B3A"
       },
       "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.VIBRATE",
         "android.permission.RECORD_AUDIO",
         "android.permission.USE_BIOMETRIC",
         "android.permission.USE_FINGERPRINT",
@@ -27,6 +33,14 @@
     "plugins": [
       "expo-router",
       "expo-secure-store",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#073B3A",
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 200
+        }
+      ],
       [
         "expo-local-authentication",
         {

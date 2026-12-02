@@ -1,17 +1,22 @@
-import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowCounterClockwise,
   Bell,
   CaretRight,
+  Copy,
   Eye,
   Gear,
   Microphone,
   Question,
+  ShareNetwork,
   ShieldCheck,
   SignOut,
+  SpeakerHigh,
   UserCircle,
   Users,
 } from 'phosphor-react-native';
@@ -22,19 +27,27 @@ import {
   useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { SPACING, TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
-import { useQueryClient } from '@tanstack/react-query';
+import { bankingSimulator } from '../../src/lib/bankingClient.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 
 export default function ProfileScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { palette, preferences } = useFinSight();
+  const { sdk, palette, preferences } = useFinSight();
   const sizes = getScaledFontSizes(preferences);
 
   const userFullName = useAppStore((s) => s.userFullName);
   const userEmail = useAppStore((s) => s.userEmail);
+  const demoPreset = useAppStore((s) => s.demoPreset);
   const resetDemoData = useAppStore((s) => s.resetDemoData);
   const signOutUser = useAppStore((s) => s.signOutUser);
+  const [accountNotice, setAccountNotice] = useState('');
+
+  const { data: accounts } = useQuery({
+    queryKey: ['accounts', demoPreset],
+    queryFn: () => bankingSimulator.getAccounts(),
+  });
+  const primaryAccount = accounts?.[0];
 
   useScreenContext({
     screenId: 'profile',
@@ -76,9 +89,78 @@ export default function ProfileScreen() {
             {userFullName}
           </Text>
           <Text style={{ color: palette.muted, fontSize: 13, fontFamily: TYPOGRAPHY.uiRegular }}>
-            {userEmail} · Demo profile
+            {userEmail} · Simulated Demo Profile
           </Text>
         </View>
+
+        {primaryAccount ? (
+          <View style={[styles.acctCard, { backgroundColor: palette.soft, borderColor: palette.line }]}>
+            <Text style={{ color: palette.muted, fontSize: 12, fontFamily: TYPOGRAPHY.uiSemiBold }}>
+              Simulated FinSight Account Number (Free P2P transfers)
+            </Text>
+            <Text
+              selectable
+              style={{ color: palette.ink, fontSize: 24, letterSpacing: 1.5, fontFamily: TYPOGRAPHY.numericBold }}
+            >
+              {primaryAccount.accountNumber}
+            </Text>
+            <View style={styles.acctBtnRow}>
+              <Pressable
+                onPress={async () => {
+                  try {
+                    await Clipboard.setStringAsync(primaryAccount.accountNumber);
+                    setAccountNotice(`Copied ${primaryAccount.accountNumber}`);
+                  } catch {
+                    setAccountNotice(`Account: ${primaryAccount.accountNumber}`);
+                  }
+                }}
+                accessible
+                accessibilityRole="button"
+                accessibilityLabel={`Copy simulated account number ${primaryAccount.accountNumber}`}
+                style={[styles.acctBtn, { borderColor: palette.line }]}
+              >
+                <Copy size={16} color={palette.ink} />
+                <Text style={{ color: palette.ink, fontSize: 13, fontFamily: TYPOGRAPHY.uiSemiBold }}>Copy</Text>
+              </Pressable>
+              <Pressable
+                onPress={async () => {
+                  await Share.share({
+                    title: 'FinSight Simulated Account',
+                    message: `FinSight Simulated Account (Demo Only)\nName: ${primaryAccount.accountName}\nBank: FinSight Simulated Bank (999001)\nAccount Number: ${primaryAccount.accountNumber}`,
+                  });
+                }}
+                accessible
+                accessibilityRole="button"
+                accessibilityLabel="Share simulated account details"
+                style={[styles.acctBtn, { borderColor: palette.line }]}
+              >
+                <ShareNetwork size={16} color={palette.ink} />
+                <Text style={{ color: palette.ink, fontSize: 13, fontFamily: TYPOGRAPHY.uiSemiBold }}>Share</Text>
+              </Pressable>
+              <Pressable
+                onPress={() =>
+                  sdk.coordinator.announce({
+                    text: `Your simulated FinSight account number is ${primaryAccount.accountNumber}. This is a simulated demo account not connected to real banks.`,
+                    priority: 'interrupt',
+                    containsSensitiveInfo: false,
+                  })
+                }
+                accessible
+                accessibilityRole="button"
+                accessibilityLabel="Read simulated account number aloud"
+                style={[styles.acctBtn, { borderColor: palette.line }]}
+              >
+                <SpeakerHigh size={16} color={palette.ink} />
+                <Text style={{ color: palette.ink, fontSize: 13, fontFamily: TYPOGRAPHY.uiSemiBold }}>Read aloud</Text>
+              </Pressable>
+            </View>
+            {accountNotice ? (
+              <Text accessibilityLiveRegion="polite" style={{ color: palette.brand, fontSize: 12, fontFamily: TYPOGRAPHY.uiSemiBold }}>
+                {accountNotice}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
 
         <View>
           {menuItems.map(({ label, route, Icon }) => (
@@ -145,6 +227,26 @@ const styles = StyleSheet.create({
   intro: {
     alignItems: 'center',
     paddingVertical: 12,
+    gap: 6,
+  },
+  acctCard: {
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 14,
+    gap: 8,
+  },
+  acctBtnRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  acctBtn: {
+    flex: 1,
+    minHeight: TOUCH_TARGETS.minControlHeight,
+    borderWidth: 1,
+    borderRadius: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
   },
   menuRow: {

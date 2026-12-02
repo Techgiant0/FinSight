@@ -21,6 +21,7 @@ export default function ChangePinScreen() {
     title: 'Change Transaction PIN',
     summary: 'Verify your current 4-digit PIN and enter a new 4-digit PIN.',
     availableActions: ['Enter current PIN', 'Enter new PIN', 'Save PIN'],
+    requiresAuth: true,
   });
 
   const handleNext = async () => {

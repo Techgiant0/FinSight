@@ -22,8 +22,11 @@ import {
   type LLMProvider,
   type STTProvider,
   type TTSProvider,
+  type TTSVoiceInfo,
+  type TTSVoiceSummary,
   type VoiceState,
   VoiceStateMachine,
+  detectNigerianPidgin,
   extractAccountNumber,
   extractNigerianBank,
   parseDeterministicCommand,
@@ -64,6 +67,7 @@ export interface FinSightSDKConfig {
 
 export type FinSightSDKEvent =
   | { type: 'voice_state_changed'; state: VoiceState }
+  | { type: 'voice_amplitude_changed'; amplitude: number }
   | { type: 'assistant_reply'; replyText: string; isFallback: boolean; providerLabel: string; latencyMs: number }
   | { type: 'transfer_review_ready'; preview: TransferPreview }
   | { type: 'transfer_auth_requested'; preview: TransferPreview }
@@ -84,6 +88,7 @@ interface PendingTransferDraft {
 }
 
 export interface AssistantTurnResult {
+  transcript?: string;
   replyText: string;
   voiceState: VoiceState;
   isFallback: boolean;
@@ -125,6 +130,7 @@ export class FinSightSDK {
 
   private preferences: AccessibilityPreferences;
   private stt?: STTProvider;
+  private tts?: TTSProvider;
   private llm?: LLMProvider;
   private analytics?: AnalyticsProvider;
   private navigation?: NavigationBridge;
@@ -149,6 +155,7 @@ export class FinSightSDK {
     }
     this.banking = config.bankingAdapter;
     this.stt = config.sttProvider;
+    this.tts = config.ttsProvider;
     this.llm = config.llmProvider;
     this.analytics = config.analyticsProvider;
     this.navigation = config.navigation;
@@ -213,6 +220,40 @@ export class FinSightSDK {
     return await this.stt.isAvailable();
   }
 
+  public async getSpeechCapability(): Promise<{
+    available: boolean;
+    mode: 'native_streaming' | 'audio_recording' | 'unavailable';
+    providerId: string;
+  }> {
+    if (!this.stt) {
+      return { available: false, mode: 'unavailable', providerId: 'none' };
+    }
+    const available = await this.stt.isAvailable();
+    const mode = available ? (this.stt.mode ?? 'native_streaming') : 'unavailable';
+    return {
+      available,
+      mode,
+      providerId: this.stt.id,
+    };
+  }
+
+  public async prewarmSpeech(): Promise<void> {
+    await this.stt?.prewarm?.();
+  }
+
+  public getVoiceDiagnostics() {
+    return this.voiceStateMachine.getDiagnostics();
+  }
+
+  public async getAvailableTTSVoices(): Promise<TTSVoiceInfo[]> {
+    return (await this.tts?.getAvailableVoices?.()) ?? [];
+  }
+
+  public async getActiveTTSSummary(): Promise<TTSVoiceSummary | null> {
+    if (!this.tts?.getActiveVoiceSummary) return null;
+    return await this.tts.getActiveVoiceSummary(this.preferences.preferredVoiceId);
+  }
+
   public async notifyTransferOutcome(result: TransferResult): Promise<void> {
     this.lastCompletedTransfer = result;
     this.draft = null;
@@ -247,72 +288,177 @@ export class FinSightSDK {
     onError?: (error: FinSightError) => void,
   ): Promise<void> {
     if (this.disposed) return;
+    if (this.screenContext.requiresAuth) {
+      const err = new FinSightError({
+        code: 'FORBIDDEN',
+        message: 'Microphone blocked on sensitive authentication screen',
+        userMessage: 'Voice recording is disabled on PIN and password screens for your security.',
+      });
+      this.voiceStateMachine.recordDiagnostic({ state: 'paused', event: 'mic_blocked_auth_screen' });
+      onError?.(err);
+      return;
+    }
+
+    const pressStartMs = Date.now();
     const generation = ++this.listeningGeneration;
+    const sessionId = this.voiceStateMachine.beginSession();
+
+    // Immediate (<10ms) visual & tactile state feedback before async permission/hardware waits
+    this.voiceStateMachine.transition('initializing', {
+      providerId: this.stt?.id ?? 'none',
+      event: 'mic_pressed',
+    });
+    void this.coordinator.triggerHaptic('listening_start');
+
     if (!this.stt || !(await this.stt.isAvailable())) {
+      if (generation !== this.listeningGeneration) return;
+      this.voiceStateMachine.transition('unavailable', { providerId: this.stt?.id ?? 'none' });
       throw new FinSightError({
         code: 'SPEECH_RECOGNITION_FAILED',
-        message: 'Native speech recognition unavailable in this environment',
-        userMessage:
-          'Live microphone recognition requires an Android development build or APK. You can type your request or use the simulated sample phrases below.',
+        message: 'Speech recognition unavailable in this environment',
+        userMessage: 'Voice recognition is currently unavailable. You can type your request or try again.',
       });
     }
+
     await this.stopSpeaking();
     if (generation !== this.listeningGeneration) return;
+
+    this.voiceStateMachine.transition('requesting_permission', { providerId: this.stt.id });
     const granted = await this.stt.requestPermission();
     if (generation !== this.listeningGeneration) return;
     if (!granted) {
-      this.voiceStateMachine.transition('error');
+      this.voiceStateMachine.transition('error', { providerId: this.stt.id, event: 'permission_denied' });
       throw new FinSightError({
         code: 'SPEECH_PERMISSION_DENIED',
         message: 'Microphone permission denied',
-        userMessage: 'Microphone permission is needed for voice commands. You can still type your request.',
+        userMessage:
+          'FinSight needs microphone permission to hear you. You can enable it in your phone settings or type your request.',
       });
     }
 
-    await this.coordinator.triggerHaptic('listening_start');
-    if (generation !== this.listeningGeneration) return;
-    this.voiceStateMachine.transition('listening');
+    // Timeout protection so no STT failure can leave UI stuck in listening/transcribing
+    this.voiceStateMachine.setTimeoutWatchdog(25_000, sessionId, () => {
+      if (generation !== this.listeningGeneration) return;
+      this.listeningGeneration += 1;
+      void this.stt?.abort();
+      this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
+      this.voiceStateMachine.transition('error', { providerId: this.stt?.id, event: 'capture_timeout' });
+      onError?.(
+        new FinSightError({
+          code: 'SPEECH_RECOGNITION_FAILED',
+          message: 'Voice session timed out',
+          userMessage: 'I stopped listening because nothing came through in time. Tap the microphone to try again.',
+        }),
+      );
+    });
+
+    let captureAnnounced = false;
+    const ensureListeningState = () => {
+      if (captureAnnounced || generation !== this.listeningGeneration) return;
+      captureAnnounced = true;
+      this.voiceStateMachine.transition('listening', {
+        providerId: this.stt?.id,
+        event: 'capture_started',
+        latencyMs: Date.now() - pressStartMs,
+      });
+    };
 
     await this.stt.startListening(this.preferences.preferredLanguage, {
+      onListeningStart: () => {
+        ensureListeningState();
+      },
+      onSpeechDetected: () => {
+        if (generation !== this.listeningGeneration) return;
+        ensureListeningState();
+        if (this.voiceStateMachine.getState() !== 'speech_detected') {
+          this.voiceStateMachine.transition('speech_detected', { providerId: this.stt?.id });
+        }
+      },
+      onVolumeChange: (level) => {
+        if (generation === this.listeningGeneration) {
+          this.emit({ type: 'voice_amplitude_changed', amplitude: level });
+        }
+      },
+      onTranscribing: () => {
+        if (generation !== this.listeningGeneration) return;
+        this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
+        this.voiceStateMachine.transition('transcribing', { providerId: this.stt?.id });
+      },
       onPartialResult: (text) => {
-        if (generation === this.listeningGeneration) onPartial?.(text);
+        if (generation !== this.listeningGeneration) return;
+        ensureListeningState();
+        onPartial?.(text);
       },
       onFinalResult: async (transcript) => {
         if (generation !== this.listeningGeneration) return;
+        this.voiceStateMachine.clearTimeoutWatchdog();
+        this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
         await this.stt?.abort();
         if (generation !== this.listeningGeneration) return;
         const result = await this.processUserUtterance(transcript, { speakReply: false });
         if (generation !== this.listeningGeneration) return;
+        this.voiceStateMachine.transition('speaking', { providerId: this.coordinator ? 'tts' : undefined });
         await this.coordinator.announce({
           text: result.replyText,
           priority: 'interrupt',
           containsSensitiveInfo: result.containsSensitiveInfo,
         });
-        if (generation === this.listeningGeneration) onResult?.(result);
+        if (result.shouldContinueListening && this.tts?.waitForIdle) {
+          await this.tts.waitForIdle(14_000);
+        }
+        if (generation !== this.listeningGeneration) return;
+        if (result.shouldContinueListening) {
+          this.voiceStateMachine.transition('awaiting_follow_up');
+        } else {
+          this.voiceStateMachine.transition(result.voiceState);
+        }
+        onResult?.(result);
       },
       onError: (msg, code) => {
         if (generation !== this.listeningGeneration) return;
-        this.voiceStateMachine.transition('error');
+        this.voiceStateMachine.clearTimeoutWatchdog();
+        this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
+        const nextState = code === 'UNAVAILABLE' ? 'unavailable' : 'error';
+        this.voiceStateMachine.transition(nextState, { providerId: this.stt?.id, detail: code });
+        const userMessage =
+          code === 'PERMISSION_DENIED'
+            ? 'FinSight needs microphone permission to hear you. You can enable it in your phone settings or type your request.'
+            : code === 'NETWORK_ERROR'
+              ? 'Your internet connection appears to be unavailable. You can still use supported offline features.'
+              : msg || "I didn't hear anything. Would you like to try again?";
         const err = new FinSightError({
-          code: code === 'PERMISSION_DENIED' ? 'SPEECH_PERMISSION_DENIED' : 'SPEECH_RECOGNITION_FAILED',
+          code:
+            code === 'PERMISSION_DENIED'
+              ? 'SPEECH_PERMISSION_DENIED'
+              : code === 'NETWORK_ERROR'
+                ? 'NETWORK_TIMEOUT'
+                : 'SPEECH_RECOGNITION_FAILED',
           message: msg,
-          userMessage: msg || 'I did not catch that clearly. Try again or type your request.',
+          userMessage,
         });
         this.emit({ type: 'error', error: err });
         onError?.(err);
       },
-    });
+    }, { playCue: this.preferences.listeningSoundsEnabled });
+    // Native streaming adapters that emit events asynchronously without explicit 'start' still enter listening safely
+    ensureListeningState();
   }
 
   public async stopVoiceListening(): Promise<void> {
+    this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
     await this.stt?.stopListening();
   }
 
   public async suspendVoiceInteraction(): Promise<void> {
     this.listeningGeneration++;
+    this.voiceStateMachine.clearTimeoutWatchdog();
+    this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
     await this.stt?.abort();
     await this.stopSpeaking();
-    if (this.voiceStateMachine.getState() === 'listening') this.voiceStateMachine.transition('idle');
+    const st = this.voiceStateMachine.getState();
+    if (st === 'listening' || st === 'requesting_permission' || st === 'initializing' || st === 'speech_detected' || st === 'transcribing') {
+      this.voiceStateMachine.transition('idle');
+    }
   }
 
   public async dispose(): Promise<void> {
@@ -395,6 +541,14 @@ export class FinSightSDK {
 
       // 4. Deterministic Nigerian English & Pidgin NLU (0ms network latency)
       const intent = parseDeterministicCommand(trimmed, this.preferences.preferredLanguage);
+      if (
+        this.preferences.autoDetectLanguage &&
+        intent.type !== 'switch_language' &&
+        detectNigerianPidgin(trimmed) &&
+        this.preferences.preferredLanguage !== 'pcm-NG'
+      ) {
+        this.updatePreferences({ preferredLanguage: 'pcm-NG' });
+      }
       if (intent.type !== 'unknown') {
         return await this.handleDeterministicIntent(intent, trimmed, startMs, options?.speakReply ?? true);
       }
@@ -471,9 +625,10 @@ export class FinSightSDK {
       }
       case 'cancel_or_stop': {
         await this.cancelCurrentInteraction();
+        const pidgin = this.preferences.preferredLanguage === 'pcm-NG' || detectNigerianPidgin(utterance);
         return await this.finishTurn({
           utterance,
-          replyText: 'Action cancelled. You are still in control.',
+          replyText: pidgin ? 'Okay, I don cancel am. Na you get control.' : 'Action cancelled. You are still in control.',
           nextState: 'cancelled',
           isFallback: false,
           providerLabel: 'Deterministic Core',
@@ -486,9 +641,12 @@ export class FinSightSDK {
           await this.banking.invalidateConfirmation(this.draft.preview.confirmationSessionId);
         }
         this.draft = null;
+        const pidgin = this.preferences.preferredLanguage === 'pcm-NG';
         return await this.finishTurn({
           utterance,
-          replyText: 'Starting fresh. Tell me what you would like to do, such as checking your balance or sending money.',
+          replyText: pidgin
+            ? 'Okay, make we start afresh. Tell me wetin you wan do, like checking balance or sending money.'
+            : 'Starting fresh. Tell me what you would like to do, such as checking your balance or sending money.',
           nextState: 'idle',
           isFallback: false,
           providerLabel: 'Deterministic Core',
@@ -512,9 +670,40 @@ export class FinSightSDK {
       case 'speak_slower': {
         const nextRate = Math.max(0.65, Number((this.preferences.speechRate - 0.15).toFixed(2)));
         this.updatePreferences({ speechRate: nextRate });
+        const pidgin = this.preferences.preferredLanguage === 'pcm-NG';
         return await this.finishTurn({
           utterance,
-          replyText: `I will speak slower now. Speech speed set to ${Math.round(nextRate * 100)} percent.`,
+          replyText: pidgin
+            ? `Okay, I go talk slow small now. Speech speed don reach ${Math.round(nextRate * 100)} percent.`
+            : `I will speak slower now. Speech speed set to ${Math.round(nextRate * 100)} percent.`,
+          nextState: 'completed',
+          isFallback: false,
+          providerLabel: 'Deterministic Core',
+          startMs,
+          speakReply,
+        });
+      }
+      case 'switch_language': {
+        this.updatePreferences({ preferredLanguage: intent.language });
+        const replyText =
+          intent.language === 'pcm-NG'
+            ? 'No wahala, I go dey respond for Nigerian Pidgin now. Wetin you wan do?'
+            : 'Switched to Nigerian English. How can I help you today?';
+        return await this.finishTurn({
+          utterance,
+          replyText,
+          nextState: 'completed',
+          isFallback: false,
+          providerLabel: 'Deterministic Core',
+          startMs,
+          speakReply,
+        });
+      }
+      case 'update_preference': {
+        this.updatePreferences(intent.patch);
+        return await this.finishTurn({
+          utterance,
+          replyText: intent.confirmationText,
           nextState: 'completed',
           isFallback: false,
           providerLabel: 'Deterministic Core',
@@ -621,7 +810,32 @@ export class FinSightSDK {
           throw new FinSightError({ code: 'NOT_FOUND', message: 'No account available' });
         }
         const bal = await this.banking.getBalance(primary.id);
-        const reply = `Your available balance is ${koboToSpokenNaira(bal.availableBalanceKobo)} (${formatNaira(bal.availableBalanceKobo)}).`;
+        const isPidgin = this.preferences.preferredLanguage === 'pcm-NG' || /\b(abeg|dey|wetin|remain)\b/i.test(utterance);
+        const reply = isPidgin
+          ? `You get ${koboToSpokenNaira(bal.availableBalanceKobo)} (${formatNaira(bal.availableBalanceKobo)}) for your account. You wan check your recent transactions?`
+          : `Your available balance is ${koboToSpokenNaira(bal.availableBalanceKobo)} (${formatNaira(bal.availableBalanceKobo)}). Would you like to check your recent transactions?`;
+        return await this.finishTurn({
+          utterance,
+          replyText: reply,
+          nextState: 'completed',
+          isFallback: false,
+          providerLabel: 'Deterministic Core',
+          startMs,
+          speakReply,
+          containsSensitiveInfo: true,
+        });
+      }
+      case 'read_account_number': {
+        this.assertCapability('balance_enquiry', 'account details');
+        const accounts = await this.banking.getAccounts();
+        const primary = accounts[0];
+        if (!primary) {
+          throw new FinSightError({ code: 'NOT_FOUND', message: 'No account available' });
+        }
+        const pidgin = this.preferences.preferredLanguage === 'pcm-NG';
+        const reply = pidgin
+          ? `Your FinSight simulated account number na ${primary.accountNumber}. Note say dis account na demo only, no be real bank account.`
+          : `Your simulated FinSight account number is ${primary.accountNumber}. Reminder: this is a demo account not connected to real banking networks.`;
         return await this.finishTurn({
           utterance,
           replyText: reply,
@@ -684,9 +898,12 @@ export class FinSightSDK {
           (t) =>
             `${t.direction === 'credit' ? 'Received' : 'Sent'} ${koboToSpokenNaira(t.amountKobo)} ${t.direction === 'credit' ? 'from' : 'to'} ${t.counterpartyName} for ${t.narration || t.category}`,
         );
+        const pidgin = this.preferences.preferredLanguage === 'pcm-NG';
         return await this.finishTurn({
           utterance,
-          replyText: `Here are your matching transactions: ${summaryLines.join('. ')}.`,
+          replyText: pidgin
+            ? `See your recent transactions: ${summaryLines.join('. ')}.`
+            : `Here are your matching transactions: ${summaryLines.join('. ')}.`,
           containsSensitiveInfo: true,
           nextState: 'completed',
           isFallback: false,
@@ -702,14 +919,23 @@ export class FinSightSDK {
           throw new FinSightError({ code: 'CAPABILITY_UNSUPPORTED', message: 'Spending summary unavailable' });
         }
         const summary = await this.banking.getSpendingSummary(intent.period ?? 'monthly');
-        let reply = summary.narrativeSummary;
+        const pidgin = this.preferences.preferredLanguage === 'pcm-NG';
+        let reply = pidgin
+          ? `Make I check ${summary.periodLabel.toLowerCase()}: you don spend ${koboToSpokenNaira(summary.totalSpentKobo)}.`
+          : summary.narrativeSummary;
         if (intent.askBiggest && summary.highestCategory) {
-          reply = `Your biggest expense ${summary.periodLabel.toLowerCase()} is ${summary.highestCategory.category} at ${koboToSpokenNaira(summary.highestCategory.amountKobo)}, which is ${summary.highestCategory.percentage} percent of your total spending.`;
+          reply = pidgin
+            ? `Wetin chop pass ${summary.periodLabel.toLowerCase()} na ${summary.highestCategory.category} at ${koboToSpokenNaira(summary.highestCategory.amountKobo)}, ${summary.highestCategory.percentage} percent of your spending.`
+            : `Your biggest expense ${summary.periodLabel.toLowerCase()} is ${summary.highestCategory.category} at ${koboToSpokenNaira(summary.highestCategory.amountKobo)}, which is ${summary.highestCategory.percentage} percent of your total spending.`;
         } else if (intent.category) {
           const catMatch = summary.categories.find((c) => c.category.toLowerCase().includes(intent.category!.toLowerCase()));
           reply = catMatch
-            ? `You spent ${koboToSpokenNaira(catMatch.amountKobo)} on ${catMatch.category} (${catMatch.percentage} percent of your spending ${summary.periodLabel.toLowerCase()}).`
-            : `You have no recorded spending on ${intent.category} ${summary.periodLabel.toLowerCase()}.`;
+            ? pidgin
+              ? `You don spend ${koboToSpokenNaira(catMatch.amountKobo)} for ${catMatch.category} (${catMatch.percentage} percent ${summary.periodLabel.toLowerCase()}).`
+              : `You spent ${koboToSpokenNaira(catMatch.amountKobo)} on ${catMatch.category} (${catMatch.percentage} percent of your spending ${summary.periodLabel.toLowerCase()}).`
+            : pidgin
+              ? `No spending record dey for ${intent.category} ${summary.periodLabel.toLowerCase()}.`
+              : `You have no recorded spending on ${intent.category} ${summary.periodLabel.toLowerCase()}.`;
         }
         return await this.finishTurn({
           utterance,
@@ -958,12 +1184,20 @@ export class FinSightSDK {
 
     if (matches.length > 1) {
       this.draft = { ...this.draft, candidateMatches: matches };
+      const pidgin = this.preferences.preferredLanguage === 'pcm-NG';
       const optionsText = matches
         .map((m, idx) => `${idx + 1}: ${m.name} at ${m.bankName}`)
         .join(', or ');
+      const amountLead =
+        pidgin && this.draft?.amountKobo
+          ? `You wan send ${formatNaira(this.draft.amountKobo)} give ${query}. Which ${query} you mean? `
+          : pidgin
+            ? `I see ${matches.length} people wey bear ${query}. `
+            : `I found ${matches.length} beneficiaries named ${query}. `;
+      const ending = pidgin ? 'Talk the full name or number.' : 'Which one would you like?';
       return await this.finishTurn({
         utterance: query,
-        replyText: `I found ${matches.length} beneficiaries named ${query}. ${optionsText}. Which one would you like?`,
+        replyText: `${amountLead}${optionsText}. ${ending}`,
         nextState: 'awaiting_clarification',
         isFallback: false,
         providerLabel: 'Deterministic Core',
@@ -1071,14 +1305,18 @@ export class FinSightSDK {
     this.emit({ type: 'transfer_review_ready', preview });
     await this.coordinator.triggerHaptic('confirmation');
 
-    const confusableNotice = confusableWarning ? ` Please verify the amount: ${confusableWarning}.` : '';
+    const pidgin = this.preferences.preferredLanguage === 'pcm-NG';
+    const confusableNotice = confusableWarning ? ` Please check well: ${confusableWarning}.` : '';
     const warningText =
       preview.warnings.length > 0 ? ` Safety notice: ${preview.warnings[0]?.message}` : '';
 
-    const replyText =
-      `You are sending ${koboToSpokenNaira(preview.amountKobo)} to ${preview.recipientName} at ${preview.recipientBankName}. ` +
-      `Your transfer fee is ${koboToSpokenNaira(preview.feeKobo)}, making your total debit ${koboToSpokenNaira(preview.totalDebitKobo)} (${formatNaira(preview.totalDebitKobo)}).` +
-      `${confusableNotice}${warningText} Would you like to continue, change the amount, or cancel?`;
+    const replyText = pidgin
+      ? `You wan send ${koboToSpokenNaira(preview.amountKobo)} give ${preview.recipientName} for ${preview.recipientBankName}. ` +
+        `Fee na ${koboToSpokenNaira(preview.feeKobo)}, total wey go comot na ${koboToSpokenNaira(preview.totalDebitKobo)} (${formatNaira(preview.totalDebitKobo)}).` +
+        `${confusableNotice}${warningText} Make we continue, change amount, or cancel?`
+      : `You are sending ${koboToSpokenNaira(preview.amountKobo)} to ${preview.recipientName} at ${preview.recipientBankName}. ` +
+        `Your transfer fee is ${koboToSpokenNaira(preview.feeKobo)}, making your total debit ${koboToSpokenNaira(preview.totalDebitKobo)} (${formatNaira(preview.totalDebitKobo)}).` +
+        `${confusableNotice}${warningText} Would you like to continue, change the amount, or cancel?`;
 
     return await this.finishTurn({
       utterance: '',
@@ -1202,6 +1440,7 @@ export class FinSightSDK {
     }
 
     return {
+      transcript: params.utterance,
       replyText: params.replyText,
       voiceState: params.nextState,
       isFallback: params.isFallback,

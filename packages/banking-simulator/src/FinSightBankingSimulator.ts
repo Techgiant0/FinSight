@@ -337,6 +337,14 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
       });
     }
 
+    if (bank.code === '999001' && cleanAcc === this.account.accountNumber) {
+      throw new FinSightError({
+        code: 'INVALID_INPUT',
+        message: 'Cannot transfer to own FinSight account',
+        userMessage: 'You cannot send a transfer to your own FinSight simulated account number.',
+      });
+    }
+
     const known = this.beneficiaries.find(
       (b) => b.accountNumber === cleanAcc && b.bankCode === request.bankCode,
     );
@@ -380,7 +388,7 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
       bankCode: request.recipientBankCode,
     });
     const recipientName = request.recipientName?.trim() || resolved.accountName;
-    const feeKobo = this.feeKobo;
+    const feeKobo: KoboAmount = resolved.bankCode === '999001' ? 0 : this.feeKobo;
     const totalDebitKobo = amountKobo + feeKobo;
     const availableBalanceKobo = this.ledger.getBalance(this.account.id);
 

@@ -22,11 +22,12 @@ import type {
 import { FinSightBankingSimulator, type DemoPreset } from '@finsight/banking-simulator';
 import { type KoboAmount } from '@finsight/shared-types';
 import {
+  AdaptiveSpeechRecognitionProvider,
   EdgeFunctionLLMProvider,
   ExpoHapticsProvider,
   ExpoTTSProvider,
-  NativeSpeechRecognitionProvider,
 } from '@finsight/accessibility-react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getEdgeFunctionUrl, supabase, supabaseAnonKey } from './supabase.ts';
 import { SupabaseBankingAdapter } from './SupabaseBankingAdapter.ts';
 
@@ -189,6 +190,21 @@ class RoutingBankingAdapter implements BankingAdapter {
     return localBankingSimulator.reconcile();
   }
 
+  public async getNotifications() {
+    const cloud = this.active();
+    if (cloud) {
+      return await cloud.getNotifications();
+    }
+    return null;
+  }
+
+  public async markNotificationRead(id: string): Promise<void> {
+    const cloud = this.active();
+    if (cloud) {
+      await cloud.markNotificationRead(id);
+    }
+  }
+
   public async reconcileActiveAccount(): Promise<{
     isBalanced: boolean;
     recordedLedgerKobo: number;
@@ -227,16 +243,79 @@ class RoutingBankingAdapter implements BankingAdapter {
 
 export const bankingSimulator = new RoutingBankingAdapter();
 
+const getSupabaseAccessToken = async (): Promise<string | null> => {
+  if (!supabase) return null;
+  const { data } = await supabase.auth.getSession();
+  return data.session?.access_token ?? null;
+};
+
+const INSTALL_ID_KEY = 'finsight_install_id_v1';
+let cachedInstallId: string | null = null;
+let cachedOnboardingToken: { token: string; expiresAtMs: number } | null = null;
+
+async function getOrCreateInstallId(): Promise<string> {
+  if (cachedInstallId) return cachedInstallId;
+  try {
+    const existing = await AsyncStorage.getItem(INSTALL_ID_KEY);
+    if (existing && existing.length >= 16) {
+      cachedInstallId = existing;
+      return existing;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  const generated = `fs_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}${Math.random().toString(36).slice(2, 8)}`;
+  cachedInstallId = generated;
+  try {
+    await AsyncStorage.setItem(INSTALL_ID_KEY, generated);
+  } catch {
+    // Ignore storage write errors
+  }
+  return generated;
+}
+
+const getScopedOnboardingToken = async (): Promise<string | null> => {
+  const endpoint = getEdgeFunctionUrl('stt-transcribe');
+  if (!endpoint || !supabaseAnonKey) return null;
+  if (cachedOnboardingToken && cachedOnboardingToken.expiresAtMs - Date.now() > 30_000) {
+    return cachedOnboardingToken.token;
+  }
+  try {
+    const installId = await getOrCreateInstallId();
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: supabaseAnonKey,
+      },
+      body: JSON.stringify({ action: 'issue_onboarding_token', installId }),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { onboardingToken?: string; expiresAtMs?: number };
+    if (!data.onboardingToken) return null;
+    cachedOnboardingToken = {
+      token: data.onboardingToken,
+      expiresAtMs: data.expiresAtMs ?? Date.now() + 240_000,
+    };
+    return cachedOnboardingToken.token;
+  } catch {
+    return null;
+  }
+};
+
 export const ttsProvider = new ExpoTTSProvider();
-export const sttProvider = new NativeSpeechRecognitionProvider();
+export const sttProvider = new AdaptiveSpeechRecognitionProvider({
+  audioFallbackConfig: {
+    transcribeEndpointUrl: getEdgeFunctionUrl('stt-transcribe'),
+    apiKey: supabaseAnonKey,
+    getAccessToken: getSupabaseAccessToken,
+    getOnboardingToken: getScopedOnboardingToken,
+  },
+});
 export const hapticsProvider = new ExpoHapticsProvider();
 
 export const llmProvider = new EdgeFunctionLLMProvider({
   endpointUrl: getEdgeFunctionUrl('gemini-assistant'),
   apiKey: supabaseAnonKey,
-  getAccessToken: async () => {
-    if (!supabase) return null;
-    const { data } = await supabase.auth.getSession();
-    return data.session?.access_token ?? null;
-  },
+  getAccessToken: getSupabaseAccessToken,
 });

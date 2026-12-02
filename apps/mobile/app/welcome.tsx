@@ -85,7 +85,11 @@ export default function WelcomeScreen() {
         </Text>
 
         {/* First-Launch Accessibility Discovery & Mode Selector (available BEFORE registration) */}
-        <FirstLaunchAccessibilityCard />
+        <FirstLaunchAccessibilityCard
+          onStartVoiceGuidedSetup={() => router.push('/auth/register?voice=1' as never)}
+          onContinueStandard={() => router.push('/auth/register')}
+          onOpenAccessibilitySettings={() => router.push('/settings/accessibility')}
+        />
 
         <View style={styles.actions}>
           <AccessibleButton

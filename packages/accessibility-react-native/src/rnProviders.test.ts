@@ -3,17 +3,15 @@ import assert from 'node:assert/strict';
 
 /**
  * Regression test verifying that missing ExpoSpeechRecognition native module
- * (the exact Expo Go runtime condition) never throws uncaught errors and degrades cleanly.
+ * (the exact Expo Go runtime condition) falls back cleanly without throwing.
  */
 test('NativeSpeechRecognitionProvider handles missing ExpoSpeechRecognition module safely without throwing', async () => {
-  // Simulate probe returning null (Expo Go environment)
   let moduleProbed = false;
   const probeNull = () => {
     moduleProbed = true;
     return null;
   };
 
-  // Inline test against the exact provider contract logic
   const mockUnavailableProvider = {
     probe: probeNull,
     async isAvailable() {

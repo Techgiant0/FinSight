@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { TYPOGRAPHY, TOUCH_TARGETS, getScaledFontSizes } from '@finsight/design-system';
+import { ACTIVE_LISTENING_STATES } from '@finsight/voice-engine';
 import { useFinSight } from './FinSightProvider.tsx';
 
 export interface PersistentAssistantBarProps {
@@ -12,6 +13,7 @@ export interface PersistentAssistantBarProps {
 /**
  * Reusable, host-agnostic persistent assistant bar.
  * Placed AFTER screen content so TalkBack reads Screen Title -> Content -> Assistant Bar.
+ * Automatically hides on sensitive authentication/PIN screens (`requiresAuth: true`).
  */
 export function PersistentAssistantBar({
   onOpenFullAssistant,
@@ -24,7 +26,9 @@ export function PersistentAssistantBar({
     preferences,
     voiceState,
     lastTurn,
-    isNativeSpeechAvailable,
+    isSpeechCaptureAvailable,
+    speechCapability,
+    screenRequiresAuth,
     sendUtterance,
   } = useFinSight();
   const sizes = getScaledFontSizes(preferences);
@@ -58,24 +62,48 @@ export function PersistentAssistantBar({
     }
   }, [preferences.interactionMode]);
 
+  // Security Section 12 & 15: Never expose voice assistant controls on PIN/password screens
+  if (screenRequiresAuth) {
+    return null;
+  }
+
+  const isCapturing = ACTIVE_LISTENING_STATES.has(voiceState);
+  const isTranscribingOrProcessing = voiceState === 'transcribing' || voiceState === 'processing';
+
   const handleVoicePress = async () => {
     setMicNote('');
     setPartialText('');
-    if (!isNativeSpeechAvailable) {
-      setExpanded(true);
-      setMicNote('Live mic requires an Android Dev Build / APK. Type your request below or tap a quick command.');
+
+    if (voiceState === 'speaking') {
+      await sdk.stopSpeaking();
       return;
     }
-    if (ownsMic.current) {
+
+    if (ownsMic.current || isCapturing) {
       ownsMic.current = false;
-      await sdk.suspendVoiceInteraction();
+      if (speechCapability.mode === 'audio_recording') {
+        await sdk.stopVoiceListening();
+      } else {
+        await sdk.stopVoiceListening();
+      }
       return;
     }
+
     if (onOpenFullAssistant) {
+      // Trigger immediate haptic feedback before opening studio
+      void sdk.coordinator.triggerHaptic('listening_start');
       onOpenFullAssistant();
       return;
     }
+
+    if (!isSpeechCaptureAvailable) {
+      setExpanded(true);
+      setMicNote('Voice recognition is currently unavailable. Type your request below or tap Help.');
+      return;
+    }
+
     ownsMic.current = true;
+    setExpanded(true);
     try {
       await sdk.startVoiceListening(
         (partial) => {
@@ -84,6 +112,14 @@ export function PersistentAssistantBar({
         () => {
           ownsMic.current = false;
           if (mountedRef.current) setPartialText('');
+        },
+        (err) => {
+          ownsMic.current = false;
+          if (mountedRef.current) {
+            setPartialText('');
+            setExpanded(true);
+            setMicNote(err.userMessage);
+          }
         },
       );
     } catch (err) {
@@ -103,6 +139,25 @@ export function PersistentAssistantBar({
   const isLowVision = preferences.interactionMode === 'low_vision';
   const isVoiceFirst = preferences.interactionMode === 'voice_first';
 
+  const primaryLabel =
+    voiceState === 'initializing' || voiceState === 'requesting_permission'
+      ? 'Preparing mic…'
+      : voiceState === 'listening'
+        ? "I'm listening… Tap to stop"
+        : voiceState === 'speech_detected'
+          ? 'Hearing you… Tap to stop'
+          : voiceState === 'transcribing'
+            ? 'Transcribing…'
+            : voiceState === 'processing'
+              ? 'One moment…'
+              : voiceState === 'speaking'
+                ? 'Speaking… Tap to stop'
+                : isVoiceFirst
+                  ? 'Talk to FinSight'
+                  : isLowVision
+                    ? 'Talk / Ask'
+                    : 'Talk to FinSight';
+
   return (
     <View
       style={[
@@ -118,38 +173,40 @@ export function PersistentAssistantBar({
       <View style={styles.topRow}>
         <Pressable
           onPress={handleVoicePress}
+          disabled={isTranscribingOrProcessing}
           accessible
           accessibilityRole="button"
           accessibilityLabel={
-            voiceState === 'listening'
-              ? 'Stop listening'
-              : isNativeSpeechAvailable
-                ? onOpenFullAssistant ? 'Open voice assistant' : 'Speak to assistant'
+            isCapturing
+              ? 'Stop listening and send speech'
+              : isSpeechCaptureAvailable
+                ? onOpenFullAssistant
+                  ? 'Talk to FinSight voice assistant'
+                  : 'Speak to assistant'
                 : 'Open voice or text assistant'
           }
           accessibilityHint="Ask where you are, check balance, navigate, or start a transfer"
           style={[
             styles.primaryMicBtn,
             {
-              backgroundColor: voiceState === 'listening' ? palette.errorText : palette.brand,
+              backgroundColor: isCapturing
+                ? palette.accent
+                : voiceState === 'speaking'
+                  ? palette.errorText
+                  : palette.brand,
               minHeight: isLowVision || isVoiceFirst ? 56 : TOUCH_TARGETS.minControlHeight,
+              opacity: isTranscribingOrProcessing ? 0.7 : 1,
             },
           ]}
         >
           <Text
             style={{
-              color: palette.onBrand,
+              color: isCapturing ? palette.onAccent : palette.onBrand,
               fontFamily: TYPOGRAPHY.uiBold,
               fontSize: sizes.label,
             }}
           >
-            {voiceState === 'listening'
-              ? 'Listening… Tap to stop'
-              : isVoiceFirst
-                ? 'Ask FinSight (Voice / Text)'
-                : isLowVision
-                  ? 'Ask Assistant'
-                  : 'Ask FinSight'}
+            {primaryLabel}
           </Text>
         </Pressable>
 
@@ -189,7 +246,7 @@ export function PersistentAssistantBar({
             ]}
           >
             <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiSemiBold, fontSize: sizes.caption + 1 }}>
-              Full
+              Voice
             </Text>
           </Pressable>
         ) : null}
@@ -244,7 +301,7 @@ export function PersistentAssistantBar({
           ) : null}
 
           {micNote ? (
-            <Text style={{ color: palette.warningText, fontSize: 12, fontFamily: TYPOGRAPHY.uiRegular }}>
+            <Text accessibilityLiveRegion="assertive" style={{ color: palette.warningText, fontSize: 12, fontFamily: TYPOGRAPHY.uiRegular }}>
               {micNote}
             </Text>
           ) : null}

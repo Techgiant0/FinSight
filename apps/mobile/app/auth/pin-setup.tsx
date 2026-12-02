@@ -22,6 +22,7 @@ export default function PinSetupScreen() {
     availableActions: ['Enter 4-digit PIN', 'Save PIN'],
     validationError: error,
     nextStepHint: 'Use the secure keypad to choose 4 digits (e.g. 1234 for demo), then tap Save PIN & personalise.',
+    requiresAuth: true,
   });
 
   const handleSave = async () => {

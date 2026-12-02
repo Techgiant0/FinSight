@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo } from 'react-native';
+import { AccessibilityInfo, Platform } from 'react-native';
 import {
   type AssistantTurnResult,
   FinSightSDK,
@@ -9,17 +9,28 @@ import {
 import type { TransferPreview } from '@finsight/banking-contracts';
 import { resolveThemePalette, type ThemePalette } from '@finsight/design-system';
 import type { AccessibilityPreferences } from '@finsight/shared-types';
-import type { VoiceState } from '@finsight/voice-engine';
+import type { VoiceDiagnosticEntry, VoiceState } from '@finsight/voice-engine';
+
+export interface SpeechCapabilityInfo {
+  available: boolean;
+  mode: 'native_streaming' | 'audio_recording' | 'unavailable';
+  providerId: string;
+}
 
 interface FinSightContextValue {
   sdk: FinSightSDK;
   preferences: AccessibilityPreferences;
   palette: ThemePalette;
   voiceState: VoiceState;
+  voiceAmplitude: number;
+  voiceDiagnostics: VoiceDiagnosticEntry[];
   lastTurn: AssistantTurnResult | null;
   pendingReview: TransferPreview | null;
   isScreenReaderActive: boolean;
   isNativeSpeechAvailable: boolean;
+  isSpeechCaptureAvailable: boolean;
+  speechCapability: SpeechCapabilityInfo;
+  screenRequiresAuth: boolean;
   updatePreferences: (patch: Partial<AccessibilityPreferences>) => void;
   registerScreen: (context: ScreenContext) => void;
   sendUtterance: (text: string, speakReply?: boolean) => Promise<AssistantTurnResult>;
@@ -32,11 +43,15 @@ const FinSightReactContext = createContext<FinSightContextValue | null>(null);
 export interface FinSightProviderProps {
   config: Omit<FinSightSDKConfig, 'screenReaderAnnounceFn'>;
   sessionKey?: string | number;
+  onPreferencesChanged?: (preferences: AccessibilityPreferences) => void;
   children: React.ReactNode;
 }
 
-export function FinSightProvider({ config, sessionKey, children }: FinSightProviderProps) {
+export function FinSightProvider({ config, sessionKey, onPreferencesChanged, children }: FinSightProviderProps) {
   const preferencesRef = useRef<AccessibilityPreferences | undefined>(undefined);
+  const lastAnnouncedScreenRef = useRef<string | null>(null);
+  const onPrefsRef = useRef(onPreferencesChanged);
+  onPrefsRef.current = onPreferencesChanged;
   const sdk = useMemo(
     () =>
       FinSightSDK.init({
@@ -59,38 +74,63 @@ export function FinSightProvider({ config, sessionKey, children }: FinSightProvi
 
   const [preferences, setPreferences] = useState<AccessibilityPreferences>(() => sdk.getPreferences());
   const [voiceState, setVoiceState] = useState<VoiceState>(() => sdk.voiceStateMachine.getState());
+  const [voiceAmplitude, setVoiceAmplitude] = useState(0);
+  const [voiceDiagnostics, setVoiceDiagnostics] = useState<VoiceDiagnosticEntry[]>(() => sdk.getVoiceDiagnostics());
   const [sessionTurn, setLastTurn] = useState<{ sdk: FinSightSDK; result: AssistantTurnResult } | null>(null);
   const [sessionReview, setPendingReview] = useState<{ sdk: FinSightSDK; preview: TransferPreview } | null>(null);
+  const [screenRequiresAuth, setScreenRequiresAuth] = useState(false);
   const lastTurn = sessionTurn?.sdk === sdk ? sessionTurn.result : null;
   const pendingReview = sessionReview?.sdk === sdk ? sessionReview.preview : null;
   const [isScreenReaderActive, setIsScreenReaderActive] = useState(false);
-  const [isNativeSpeechAvailable, setIsNativeSpeechAvailable] = useState(false);
+  const [speechCapability, setSpeechCapability] = useState<SpeechCapabilityInfo>({
+    available: false,
+    mode: 'unavailable',
+    providerId: 'none',
+  });
 
   useEffect(() => {
     setVoiceState(sdk.voiceStateMachine.getState());
+    setVoiceAmplitude(0);
     setLastTurn(null);
     setPendingReview(null);
-    sdk.isNativeSpeechAvailable().then(setIsNativeSpeechAvailable).catch(() => setIsNativeSpeechAvailable(false));
+
+    sdk
+      .getSpeechCapability()
+      .then((cap) => {
+        setSpeechCapability(cap);
+        if (cap.available) {
+          void sdk.prewarmSpeech();
+        }
+      })
+      .catch(() => setSpeechCapability({ available: false, mode: 'unavailable', providerId: 'none' }));
+
     AccessibilityInfo.isScreenReaderEnabled()
       .then((enabled) => {
         setIsScreenReaderActive(enabled);
         sdk.coordinator.setScreenReaderEnabled(enabled);
       })
       .catch(() => {});
+
     const sub = AccessibilityInfo.addEventListener('screenReaderChanged', (enabled) => {
       setIsScreenReaderActive(enabled);
       sdk.coordinator.setScreenReaderEnabled(enabled);
     });
+    const unsubDiag = sdk.voiceStateMachine.subscribeDiagnostics((entries) => {
+      setVoiceDiagnostics(entries);
+    });
     const unsubSdk = sdk.subscribe((evt) => {
       if (evt.type === 'voice_state_changed') setVoiceState(evt.state);
+      if (evt.type === 'voice_amplitude_changed') setVoiceAmplitude(evt.amplitude);
       if (evt.type === 'preferences_updated') {
         preferencesRef.current = evt.preferences;
         setPreferences(evt.preferences);
+        onPrefsRef.current?.(evt.preferences);
       }
       if (evt.type === 'transfer_review_ready') setPendingReview({ sdk, preview: evt.preview });
     });
     return () => {
       sub.remove();
+      unsubDiag();
       unsubSdk();
     };
   }, [sdk]);
@@ -114,13 +154,22 @@ export function FinSightProvider({ config, sessionKey, children }: FinSightProvi
   const registerScreen = useCallback(
     (ctx: ScreenContext) => {
       sdk.registerScreenContext(ctx);
-      if (preferences.spokenGuidanceEnabled && !isScreenReaderActive) {
-        // Speak concise orientation when user opted into spoken guidance (without overlapping TalkBack)
-        void sdk.coordinator.announce({
-          text: `${ctx.title}. ${ctx.nextStepHint ?? ctx.summary}`,
-          priority: 'polite',
-          handledByScreenReader: false,
-        });
+      setScreenRequiresAuth(Boolean(ctx.requiresAuth));
+      if (ctx.requiresAuth) {
+        void sdk.suspendVoiceInteraction();
+      }
+      const isNewScreen = lastAnnouncedScreenRef.current !== ctx.screenId;
+      if (isNewScreen) {
+        lastAnnouncedScreenRef.current = ctx.screenId;
+        if (isScreenReaderActive && Platform?.OS !== 'web') {
+          AccessibilityInfo.announceForAccessibility(`${ctx.title}. ${ctx.nextStepHint ?? ''}`.trim());
+        } else if (preferences.spokenGuidanceEnabled && !isScreenReaderActive && !ctx.requiresAuth) {
+          void sdk.coordinator.announce({
+            text: `${ctx.title}. ${ctx.nextStepHint ?? ctx.summary}`,
+            priority: 'polite',
+            handledByScreenReader: false,
+          });
+        }
       }
     },
     [sdk, preferences.spokenGuidanceEnabled, isScreenReaderActive],
@@ -144,15 +193,23 @@ export function FinSightProvider({ config, sessionKey, children }: FinSightProvi
     sdk.updatePreferences({ themeMode: next });
   }, [preferences.themeMode, sdk]);
 
+  const isNativeSpeechAvailable = speechCapability.mode === 'native_streaming';
+  const isSpeechCaptureAvailable = speechCapability.available;
+
   const value: FinSightContextValue = {
     sdk,
     preferences,
     palette,
     voiceState,
+    voiceAmplitude,
+    voiceDiagnostics,
     lastTurn,
     pendingReview,
     isScreenReaderActive,
     isNativeSpeechAvailable,
+    isSpeechCaptureAvailable,
+    speechCapability,
+    screenRequiresAuth,
     updatePreferences,
     registerScreen,
     sendUtterance,
@@ -176,5 +233,5 @@ export function useScreenContext(context: ScreenContext): void {
   useEffect(() => {
     registerScreen(context);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [registerScreen, context.screenId, context.title, context.summary, context.validationError]);
+  }, [registerScreen, context.screenId, context.title, context.summary, context.validationError, context.requiresAuth]);
 }

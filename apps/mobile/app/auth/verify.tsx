@@ -34,6 +34,7 @@ export default function VerifyEmailScreen() {
     availableActions: ['Verify code', 'Resend code', 'Sign in'],
     validationError: error,
     nextStepHint: 'Enter the code from your inbox, then tap Verify and continue.',
+    requiresAuth: true,
   });
 
   const handleVerify = async () => {

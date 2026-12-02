@@ -1,7 +1,9 @@
 export type OnboardingStep =
   | 'welcome_intro'
   | 'collect_name'
+  | 'confirm_name'
   | 'collect_email'
+  | 'confirm_email'
   | 'review_profile'
   | 'create_password'
   | 'verify_email'
@@ -15,60 +17,89 @@ export interface OnboardingState {
   emailVerified: boolean;
   pinConfigured: boolean;
   lastPrompt: string;
+  wantsSignIn?: boolean;
   errorMessage?: string;
 }
 
-export function getFirstLaunchAnnouncement(institutionName: string, screenReaderActive: boolean): string {
-  const srHint = screenReaderActive
-    ? 'I noticed your screen reader is active, so I recommend Voice-first or Low-vision mode, and you can switch anytime.'
-    : 'You can choose Standard, Low-vision, or Voice-first mode, and you can switch anytime.';
-  return `Welcome to ${institutionName}, your accessible banking companion. I can help you manage your finances using your voice or standard navigation. ${srHint} Would you like help setting up your account?`;
+export function getFirstLaunchAnnouncement(_institutionName: string, screenReaderActive: boolean): string {
+  if (screenReaderActive) {
+    return 'Welcome to FinSight, your accessible banking assistant. I can guide you through creating an account, checking your balance and sending money. Double-tap Start voice-guided setup to begin.';
+  }
+  return 'Welcome to FinSight, your accessible banking assistant. You can start voice-guided setup, continue with standard setup, or choose your language and accessibility preferences below.';
 }
 
 /**
  * Reusable step-by-step accessible registration engine.
- * Voice/text input is accepted ONLY for non-sensitive fields (name, email).
+ * Voice/text input is accepted ONLY for non-sensitive fields (name, email, intent confirmation).
  * Passwords, OTPs, and PINs always use secure native masked input controls.
  */
 export class AccessibleOnboardingEngine {
-  private state: OnboardingState = {
-    step: 'collect_name',
-    fullName: '',
-    email: '',
-    emailVerified: false,
-    pinConfigured: false,
-    lastPrompt: "Let's create your account. Step 1 of 5: What is your full name? This is used to label your account.",
-  };
+  private state: OnboardingState;
+
+  constructor(options?: { includeWelcomeIntro?: boolean }) {
+    this.state = {
+      step: options?.includeWelcomeIntro ? 'welcome_intro' : 'collect_name',
+      fullName: '',
+      email: '',
+      emailVerified: false,
+      pinConfigured: false,
+      lastPrompt: options?.includeWelcomeIntro
+        ? 'Welcome. Would you like to create a new account or sign in?'
+        : "Let's create your account. Step 1 of 5: What is your full name? This is used to label your account.",
+    };
+  }
 
   public getState(): OnboardingState {
     return { ...this.state };
   }
 
-  public reset(): OnboardingState {
+  public reset(options?: { includeWelcomeIntro?: boolean }): OnboardingState {
     this.state = {
-      step: 'collect_name',
+      step: options?.includeWelcomeIntro ? 'welcome_intro' : 'collect_name',
       fullName: '',
       email: '',
       emailVerified: false,
       pinConfigured: false,
-      lastPrompt: "Let's create your account. Step 1 of 5: What is your full name? This is used to label your account.",
+      lastPrompt: options?.includeWelcomeIntro
+        ? 'Welcome. Would you like to create a new account or sign in?'
+        : "Let's create your account. Step 1 of 5: What is your full name? This is used to label your account.",
     };
     return this.getState();
   }
 
+  public submitVoiceAnswer(rawInput: string): OnboardingState {
+    return this.handleStep(rawInput, true);
+  }
+
   public submitSpokenOrTypedStep(rawInput: string): OnboardingState {
+    return this.handleStep(rawInput, false);
+  }
+
+  private handleStep(rawInput: string, confirmSpokenFields: boolean): OnboardingState {
     const input = rawInput.trim();
     const low = input.toLowerCase();
 
     if (/\b(start again|restart|begin again)\b/i.test(low)) {
-      return this.reset();
+      return this.reset({ includeWelcomeIntro: this.state.step === 'welcome_intro' });
     }
 
     if (/\b(go back|previous step|back)\b/i.test(low)) {
+      if (this.state.step === 'confirm_name') {
+        this.state.step = 'collect_name';
+        this.state.errorMessage = undefined;
+        this.state.lastPrompt = 'Okay. What should I call you?';
+        return this.getState();
+      }
       if (this.state.step === 'collect_email') {
         this.state.step = 'collect_name';
         this.state.errorMessage = undefined;
         this.state.lastPrompt = 'Returning to Step 1. What is your full name?';
+        return this.getState();
+      }
+      if (this.state.step === 'confirm_email') {
+        this.state.step = 'collect_email';
+        this.state.errorMessage = undefined;
+        this.state.lastPrompt = 'Okay. Please tell me or type your email address again.';
         return this.getState();
       }
       if (this.state.step === 'review_profile' || this.state.step === 'create_password') {
@@ -77,6 +108,23 @@ export class AccessibleOnboardingEngine {
         this.state.lastPrompt = 'Returning to Step 2. Please tell me or type your email address.';
         return this.getState();
       }
+    }
+
+    if (this.state.step === 'welcome_intro') {
+      if (/\b(sign in|log ?in|existing account|already have)\b/i.test(low)) {
+        this.state.wantsSignIn = true;
+        this.state.lastPrompt = 'Opening sign in. Enter your email and masked password securely.';
+        return this.getState();
+      }
+      if (/\b(create|new account|register|sign up|start|yes|get started|continue)\b/i.test(low)) {
+        this.state.step = 'collect_name';
+        this.state.errorMessage = undefined;
+        this.state.lastPrompt = "Great. Let's start with your name. What should I call you?";
+        return this.getState();
+      }
+      this.state.errorMessage = 'Please say "Create an account" or "Sign in".';
+      this.state.lastPrompt = 'Would you like to create a new account or sign in?';
+      return this.getState();
     }
 
     if (this.state.step === 'collect_name') {
@@ -88,26 +136,87 @@ export class AccessibleOnboardingEngine {
       }
       this.state.fullName = cleanedName;
       this.state.errorMessage = undefined;
-      this.state.step = 'collect_email';
-      this.state.lastPrompt = `Thank you, ${cleanedName}. Step 2 of 5: Next, I need your email address for account recovery and sign-in.`;
+      if (confirmSpokenFields) {
+        this.state.step = 'confirm_name';
+        this.state.lastPrompt = `I heard ${cleanedName}. Is that correct? Say yes to continue, or say your name again.`;
+      } else {
+        this.state.step = 'collect_email';
+        this.state.lastPrompt = `Thank you, ${cleanedName}. Step 2 of 5: Next, I need your email address for account recovery and sign-in.`;
+      }
+      return this.getState();
+    }
+
+    if (this.state.step === 'confirm_name') {
+      if (/^(yes|yeah|yep|correct|right|confirm|continue|na so|oya)\b/i.test(low)) {
+        this.state.step = 'collect_email';
+        this.state.errorMessage = undefined;
+        this.state.lastPrompt = `Great, ${this.state.fullName}. Step 2: What is your email address for recovery and sign-in?`;
+        return this.getState();
+      }
+      if (/^(no|nope|wrong|change|edit)\b/i.test(low) && low.split(/\s+/).length <= 2) {
+        this.state.step = 'collect_name';
+        this.state.errorMessage = undefined;
+        this.state.lastPrompt = 'Okay, what should I call you?';
+        return this.getState();
+      }
+      // User spoke a corrected name directly
+      const correctedName = input.replace(/^(no[, ]*|actually[, ]*|my name is|call me)\s*/i, '').trim();
+      if (correctedName.length >= 2) {
+        this.state.fullName = correctedName;
+        this.state.errorMessage = undefined;
+        this.state.lastPrompt = `I heard ${correctedName}. Is that correct?`;
+      }
       return this.getState();
     }
 
     if (this.state.step === 'collect_email') {
       const normalizedEmail = input
+        .replace(/^(my email is|email is|it is)\s+/i, '')
         .replace(/\s+at\s+/gi, '@')
         .replace(/\s+dot\s+/gi, '.')
         .replace(/\s+/g, '')
         .toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
         this.state.errorMessage = 'That does not look like a valid email address.';
-        this.state.lastPrompt = 'Please enter or spell a valid email address, such as name at example dot com.';
+        this.state.lastPrompt = 'Please enter or say a valid email address, such as name at example dot com.';
         return this.getState();
       }
       this.state.email = normalizedEmail;
       this.state.errorMessage = undefined;
-      this.state.step = 'review_profile';
-      this.state.lastPrompt = `Step 3 of 5: Please review your details. Name: ${this.state.fullName}. Email: ${this.state.email}. Say "confirm" to enter your password securely, or say "change name" or "change email".`;
+      if (confirmSpokenFields) {
+        this.state.step = 'confirm_email';
+        this.state.lastPrompt = `I heard ${normalizedEmail}. Is that correct? Say yes to continue, or say your email again.`;
+      } else {
+        this.state.step = 'review_profile';
+        this.state.lastPrompt = `Step 3 of 5: Please review your details. Name: ${this.state.fullName}. Email: ${this.state.email}. Say "confirm" to enter your password securely, or say "change name" or "change email".`;
+      }
+      return this.getState();
+    }
+
+    if (this.state.step === 'confirm_email') {
+      if (/^(yes|yeah|yep|correct|right|confirm|continue|na so|oya)\b/i.test(low)) {
+        this.state.step = 'review_profile';
+        this.state.errorMessage = undefined;
+        this.state.lastPrompt = `Please review your details. Name: ${this.state.fullName}. Email: ${this.state.email}. Say "confirm" to enter your password securely.`;
+        return this.getState();
+      }
+      if (/^(no|nope|wrong|change|edit)\b/i.test(low) && low.split(/\s+/).length <= 2) {
+        this.state.step = 'collect_email';
+        this.state.errorMessage = undefined;
+        this.state.lastPrompt = 'Okay, please tell me or type your email address.';
+        return this.getState();
+      }
+      const normalizedEmail = input
+        .replace(/^(no[, ]*|actually[, ]*|my email is)\s*/i, '')
+        .replace(/\s+at\s+/gi, '@')
+        .replace(/\s+dot\s+/gi, '.')
+        .replace(/\s+/g, '')
+        .toLowerCase();
+      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+        this.state.email = normalizedEmail;
+        this.state.errorMessage = undefined;
+        this.state.lastPrompt = `I heard ${normalizedEmail}. Is that correct?`;
+      }
       return this.getState();
     }
 
@@ -122,7 +231,7 @@ export class AccessibleOnboardingEngine {
         this.state.lastPrompt = 'Okay, what is your email address?';
         return this.getState();
       }
-      if (/\b(confirm|yes|continue|proceed|correct)\b/i.test(low)) {
+      if (/\b(confirm|yes|continue|proceed|correct|na so|oya)\b/i.test(low)) {
         this.state.step = 'create_password';
         this.state.lastPrompt = 'Step 4 of 5: Enter a secure password in the masked password box. Never speak passwords aloud.';
         return this.getState();

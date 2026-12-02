@@ -4,11 +4,13 @@ import { render, fireEvent, waitFor } from '@testing-library/react-native';
 import {
   AccessibleAmountText,
   AccessibleButton,
+  AdaptiveSpeechRecognitionProvider,
   EdgeFunctionLLMProvider,
   FinSightProvider,
   FirstLaunchAccessibilityCard,
   NativeSpeechRecognitionProvider,
   PersistentAssistantBar,
+  VoiceOrbVisualizer,
   useFinSight,
   useScreenContext,
 } from '@finsight/accessibility-react-native';
@@ -176,11 +178,20 @@ describe('FinSight Accessibility RN Components', () => {
 
     const { getByLabelText, getByText } = await render(
       <FinSightProvider config={config}>
-        <FirstLaunchAccessibilityCard onModeSelected={(m) => selectedModes.push(m)} />
+        <FirstLaunchAccessibilityCard
+          onModeSelected={(m) => selectedModes.push(m)}
+          onStartVoiceGuidedSetup={() => {}}
+          onContinueStandard={() => {}}
+          onOpenAccessibilitySettings={() => {}}
+        />
       </FinSightProvider>,
     );
 
     expect(getByText(/Screen reader detected|Choose how FinSight works for you/)).toBeTruthy();
+    expect(getByLabelText('Start voice-guided setup')).toBeTruthy();
+    expect(getByLabelText('Continue with standard setup')).toBeTruthy();
+    expect(getByLabelText('Accessibility preferences')).toBeTruthy();
+    expect(getByLabelText('Help')).toBeTruthy();
     fireEvent.press(getByLabelText(/Voice-first/));
     await waitFor(() => expect(selectedModes).toEqual(['voice_first']));
   });
@@ -222,6 +233,106 @@ describe('FinSight Accessibility RN Components', () => {
     await fireEvent.changeText(input, 'Read my balance');
     await fireEvent.press(getByLabelText('Send command'));
     await waitFor(() => expect(getByText(/seventy-five thousand, five hundred naira/)).toBeTruthy());
+  });
+
+  it('hides PersistentAssistantBar on sensitive requiresAuth screens', async () => {
+    const config = {
+      bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }),
+      ttsProvider: {
+        id: 'jest-tts',
+        speak: async () => {},
+        stop: async () => {},
+        isSpeaking: async () => false,
+      },
+      sttProvider: new NativeSpeechRecognitionProvider(() => null),
+    };
+
+    function SensitivePinScreen() {
+      useScreenContext({
+        screenId: 'transfer_pin',
+        title: 'Enter PIN',
+        summary: 'Sensitive PIN screen',
+        availableActions: ['Enter PIN'],
+        requiresAuth: true,
+      });
+      return <PersistentAssistantBar />;
+    }
+
+    const { queryByLabelText } = await render(
+      <FinSightProvider config={config}>
+        <SensitivePinScreen />
+      </FinSightProvider>,
+    );
+
+    await waitFor(() => expect(queryByLabelText('Talk to FinSight')).toBeNull());
+  });
+
+  it('renders VoiceOrbVisualizer states and NativeSpeechRecognitionProvider preserves lastPartial on end', async () => {
+    const listeners: Record<string, Array<(payload: unknown) => void>> = {};
+    const mockNative = {
+      isRecognitionAvailable: () => true,
+      requestPermissionsAsync: async () => ({ granted: true }),
+      start: () => {
+        listeners.start?.forEach((cb) => cb({}));
+      },
+      stop: () => {
+        listeners.result?.forEach((cb) => cb({ isFinal: false, results: [{ transcript: 'Check my balance' }] }));
+        listeners.end?.forEach((cb) => cb({}));
+      },
+      abort: () => {},
+      addListener: (event: string, cb: (payload: unknown) => void) => {
+        listeners[event] = [...(listeners[event] ?? []), cb];
+        return { remove: () => {} };
+      },
+    };
+
+    const stt = new NativeSpeechRecognitionProvider(() => mockNative);
+    expect(await stt.isAvailable()).toBe(true);
+
+    let capturedFinal = '';
+    let capturedError = '';
+    await stt.startListening('en-NG', {
+      onPartialResult: () => {},
+      onFinalResult: (txt) => {
+        capturedFinal = txt;
+      },
+      onError: (msg) => {
+        capturedError = msg;
+      },
+    });
+    await stt.stopListening();
+    expect(capturedFinal).toBe('Check my balance');
+    expect(capturedError).toBe('');
+
+    const adaptiveUnavailable = new AdaptiveSpeechRecognitionProvider({ nativeProvider: new NativeSpeechRecognitionProvider(() => null) });
+    expect(adaptiveUnavailable.mode).toBe('unavailable');
+
+    const config = {
+      bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }),
+      ttsProvider: {
+        id: 'jest-tts',
+        speak: async () => {},
+        stop: async () => {},
+        isSpeaking: async () => false,
+      },
+      sttProvider: stt,
+    };
+
+    const { getByText, getByLabelText } = await render(
+      <FinSightProvider config={config}>
+        <VoiceOrbVisualizer
+          state="listening"
+          amplitude={0.6}
+          onPress={() => {}}
+          accessibilityLabel="Listening orb"
+        >
+          <Text>MIC</Text>
+        </VoiceOrbVisualizer>
+      </FinSightProvider>,
+    );
+
+    expect(getByLabelText('Listening orb')).toBeTruthy();
+    expect(getByText(/listening/i)).toBeTruthy();
   });
 });
 
