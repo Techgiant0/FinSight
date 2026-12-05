@@ -22,13 +22,13 @@ import {
 } from 'phosphor-react-native';
 import {
   AccessibleButton,
-  PersistentAssistantBar,
   useFinSight,
   useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { SPACING, TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
 import { bankingSimulator } from '../../src/lib/bankingClient.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
+import { AskFinSightPill } from '../../src/components/AskFinSightPill.tsx';
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -69,19 +69,21 @@ export default function ProfileScreen() {
     { label: 'Security & transaction PIN', route: '/settings/security', Icon: ShieldCheck },
     { label: 'Saved beneficiaries', route: '/services/beneficiaries', Icon: Users },
     { label: 'Notifications', route: '/notifications', Icon: Bell },
-    { label: 'Help centre & FAQs', route: '/settings/help', Icon: Question },
-    { label: 'Partner SDK Demo (NairaTrust)', route: '/partner-demo', Icon: UserCircle },
+    { label: 'Help & diagnostics', route: '/settings/help', Icon: Question },
   ];
 
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: palette.paper }]} edges={['top', 'left', 'right']}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        <Text
-          accessibilityRole="header"
-          style={[styles.h1, { color: palette.ink, fontSize: sizes.h1, fontFamily: TYPOGRAPHY.uiBold }]}
-        >
-          Your account
-        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <Text
+            accessibilityRole="header"
+            style={[styles.h1, { color: palette.ink, fontSize: sizes.h1, fontFamily: TYPOGRAPHY.uiBold }]}
+          >
+            Your account
+          </Text>
+          <AskFinSightPill />
+        </View>
 
         <View style={styles.intro}>
           <UserCircle size={64} color={palette.brand} />
@@ -192,14 +194,6 @@ export default function ProfileScreen() {
             }}
           />
           <AccessibleButton
-            label="Load acceptance test fixture (₦75,500.00)"
-            variant="secondary"
-            onPress={async () => {
-              await resetDemoData('acceptance');
-              await queryClient.invalidateQueries();
-            }}
-          />
-          <AccessibleButton
             label="Log out"
             variant="ghost"
             leftIcon={<SignOut size={18} color={palette.errorText} />}
@@ -210,7 +204,6 @@ export default function ProfileScreen() {
           />
         </View>
       </ScrollView>
-      <PersistentAssistantBar onOpenFullAssistant={() => router.push('/assistant')} />
     </SafeAreaView>
   );
 }

@@ -109,6 +109,7 @@ export default function VoiceDiagnosticsScreen() {
     ['Fallback reason', voiceSnapshot.providerFallbackReason ?? 'None'],
     ['Recording start result', voiceSnapshot.recordingStartResult],
     ['Actual recording active', voiceSnapshot.actualRecordingActive ? 'Yes (capturing)' : 'No'],
+    ['Audio capture verified', `${voiceSnapshot.nonEmptyAudioVerified ? 'Yes' : 'No'} (${voiceSnapshot.audioFileBytes} bytes, ${voiceSnapshot.activeMeterSamples}/${voiceSnapshot.meterSampleCount} active frames, peak ${voiceSnapshot.peakAmplitudeDb.toFixed(1)} dB)`],
     ['Live microphone amplitude', `${Math.round(voiceAmplitude * 100)}% (${voiceSnapshot.liveAmplitude.toFixed(2)})`],
     ['Recording duration', `${voiceSnapshot.recordingDurationMs} ms`],
     ['Onboarding token status', voiceSnapshot.onboardingTokenStatus],

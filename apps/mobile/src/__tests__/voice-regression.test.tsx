@@ -141,6 +141,7 @@ import GuidedRegisterScreen from '../../app/auth/register.tsx';
 import LoginScreen from '../../app/auth/login.tsx';
 import AssistantScreen from '../../app/assistant.tsx';
 import VoiceDiagnosticsScreen from '../../app/voice-diagnostics.tsx';
+import WelcomeScreen from '../../app/welcome.tsx';
 
 function makeSilentTts() {
   return {
@@ -330,7 +331,7 @@ describe('FinSight Android Voice Blocker Regression Tests', () => {
     dismissSpy.mockRestore();
   });
 
-  it('auto-triggers voice onboarding capture on ?voice=1 after permission grant and locks password step', async () => {
+  it('auto-triggers unified voice onboarding on ?voice=1, supports multi-turn conversation, and locks password step', async () => {
     mockSearchParams = { voice: '1' };
     let capturedHandlers: STTCallbacks | null = null;
     let listenCalls = 0;
@@ -381,10 +382,11 @@ describe('FinSight Android Voice Blocker Regression Tests', () => {
       await capturedHandlers!.onFinalResult('Yes');
     });
 
-    // Advance manually to password creation step where voice MUST lock
-    await fireEvent.press(getByLabelText('Confirm details'));
-    await waitFor(() => expect(getByText(/Microphone recording is paused on this step/i)).toBeTruthy());
-    expect(queryByLabelText('Speak onboarding answer')).toBeNull();
+    // Advance manually to password creation step where voice MUST shut down completely
+    await fireEvent.press(getByLabelText('Confirm & set password'));
+    await waitFor(() => expect(getByText(/Microphone is off on this step/i)).toBeTruthy());
+    expect(queryByLabelText('Pause voice guidance')).toBeNull();
+    expect(queryByLabelText('Talk to FinSight')).toBeNull();
   });
 
   it('allows voice email assistance on LoginScreen while locking voice during password entry', async () => {
@@ -676,5 +678,91 @@ describe('FinSight Android Voice Blocker Regression Tests', () => {
     await fireEvent.press(getByText('End conversation'));
     await waitFor(() => expect(getByText('Conversation ended.')).toBeTruthy());
     expect(getByText('Start new conversation')).toBeTruthy();
+  });
+
+  it('renders clean WelcomeScreen without persistent bottom assistant bar or developer diagnostics links', async () => {
+    const { getByText, queryByLabelText, queryByText } = await render(
+      <FinSightProvider
+        config={{
+          bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }),
+          ttsProvider: makeSilentTts(),
+        }}
+      >
+        <WelcomeScreen />
+      </FinSightProvider>,
+    );
+
+    await waitFor(() => expect(getByText('Create an account')).toBeTruthy());
+    expect(getByText('Sign in')).toBeTruthy();
+    expect(getByText('Explore demo')).toBeTruthy();
+    expect(queryByLabelText('Talk to FinSight')).toBeNull();
+    expect(queryByText(/Voice diagnostics/i)).toBeNull();
+  });
+
+  it('recovers via audio recording fallback if native speech stalls after speechstart with no transcript', async () => {
+    jest.useFakeTimers();
+    const listeners = new Map<string, Array<(payload: unknown) => void>>();
+    const mockNativeMod = {
+      isRecognitionAvailable: () => true,
+      requestPermissionsAsync: async () => ({ granted: true }),
+      getPermissionsAsync: async () => ({ granted: true, status: 'granted' }),
+      start: jest.fn(() => {
+        setTimeout(() => {
+          listeners.get('start')?.forEach((fn) => fn({}));
+          listeners.get('speechstart')?.forEach((fn) => fn({}));
+        }, 10);
+      }),
+      stop: jest.fn(),
+      abort: jest.fn(),
+      addListener: (event: string, cb: (payload: unknown) => void) => {
+        const list = listeners.get(event) ?? [];
+        list.push(cb);
+        listeners.set(event, list);
+        return { remove: () => {} };
+      },
+    };
+
+    const nativeProvider = new NativeSpeechRecognitionProvider(() => mockNativeMod);
+    const fallbackMock = {
+      id: 'mock-audio-fallback',
+      mode: 'audio_recording' as const,
+      isAvailable: async () => true,
+      getPermissionStatus: async () => 'granted' as const,
+      requestPermission: async () => true,
+      startListening: jest.fn(async (_lang: 'en-NG' | 'pcm-NG', cb: STTCallbacks) => {
+        cb.onListeningStart?.();
+        cb.onFinalResult('Recovered transcript');
+      }),
+      stopListening: async () => {},
+      abort: async () => {},
+    };
+
+    const adaptive = new AdaptiveSpeechRecognitionProvider({
+      nativeProvider,
+      audioFallbackProvider: fallbackMock as unknown as ExpoAudioRecordingSTTProvider,
+      startupTimeoutMs: 500,
+    });
+
+    let finalText = '';
+    try {
+      await adaptive.startListening('en-NG', {
+        onFinalResult: (txt) => {
+          finalText = txt;
+        },
+        onError: () => {},
+      });
+
+      // Advance past start/speechstart (10ms) and post-speech stall watchdog (6500ms)
+      await act(async () => {
+        jest.advanceTimersByTime(6700);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(fallbackMock.startListening).toHaveBeenCalledTimes(1);
+      expect(finalText).toBe('Recovered transcript');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

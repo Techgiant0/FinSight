@@ -1,10 +1,16 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
+import { useAppStore } from '../../src/store/useAppStore.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 
 export default function HelpCentreScreen() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const resetDemoData = useAppStore((s) => s.resetDemoData);
   const { sdk, palette } = useFinSight();
 
   useScreenContext({
@@ -53,11 +59,36 @@ export default function HelpCentreScreen() {
           })
         }
       />
+
+      <View style={[styles.diagSection, { borderTopColor: palette.line }]}>
+        <Text style={{ color: palette.muted, fontSize: 13, fontFamily: TYPOGRAPHY.uiSemiBold }}>
+          Testing & diagnostics
+        </Text>
+        <AccessibleButton
+          label="Troubleshoot voice & microphone"
+          variant="ghost"
+          onPress={() => router.push('/voice-diagnostics' as never)}
+        />
+        <AccessibleButton
+          label="Partner SDK demo (NairaTrust)"
+          variant="ghost"
+          onPress={() => router.push('/partner-demo' as never)}
+        />
+        <AccessibleButton
+          label="Load acceptance test fixture (₦75,500.00)"
+          variant="ghost"
+          onPress={async () => {
+            await resetDemoData('acceptance');
+            await queryClient.invalidateQueries();
+          }}
+        />
+      </View>
     </ScreenShell>
   );
 }
 
 const styles = StyleSheet.create({
   faqCard: { padding: 16, borderRadius: 12, gap: 6 },
+  diagSection: { marginTop: 12, paddingTop: 14, borderTopWidth: 1, gap: 8 },
 });
 

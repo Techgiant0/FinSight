@@ -488,6 +488,8 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
   private currentCallbacks: STTCallbacks | null = null;
   private lastPartial = '';
   private settled = false;
+  private noSpeechTimer: ReturnType<typeof setTimeout> | undefined;
+  private postSpeechStallTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(probeFn: () => ExpoSpeechRecognitionLike | null = probeOptionalNativeSpeechModule) {
     this.probeFn = probeFn;
@@ -582,13 +584,58 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
     this.lastPartial = '';
     this.settled = false;
     let readyFired = false;
+    let speechDetected = false;
+    let hasPartialText = false;
+
+    const resetPostSpeechTimer = (ms = 6500) => {
+      if (this.postSpeechStallTimer) clearTimeout(this.postSpeechStallTimer);
+      this.postSpeechStallTimer = setTimeout(() => {
+        if (this.settled) return;
+        const partial = this.lastPartial.trim();
+        this.settled = true;
+        this.clearListeners();
+        try {
+          mod.stop?.();
+          mod.abort?.();
+        } catch {
+          // Ignore native cleanup errors on stall recovery
+        }
+        if (partial) {
+          callbacks.onFinalResult(partial);
+        } else {
+          callbacks.onError(
+            'Native recognition stalled after hearing audio. Switching or retrying cleanly.',
+            hasPartialText ? 'NO_SPEECH' : 'STARTUP_FAILED',
+          );
+        }
+      }, ms);
+      if (typeof (this.postSpeechStallTimer as { unref?: () => void }).unref === 'function') {
+        (this.postSpeechStallTimer as { unref: () => void }).unref();
+      }
+    };
+
+    const armNoSpeechTimer = () => {
+      if (this.noSpeechTimer) clearTimeout(this.noSpeechTimer);
+      this.noSpeechTimer = setTimeout(() => {
+        if (this.settled || speechDetected) return;
+        this.settled = true;
+        this.clearListeners();
+        try {
+          mod.abort?.();
+        } catch {
+          // Ignore cleanup errors
+        }
+        callbacks.onError('I did not hear anything clearly. Tap to try again.', 'NO_SPEECH');
+      }, 8500);
+      if (typeof (this.noSpeechTimer as { unref?: () => void }).unref === 'function') {
+        (this.noSpeechTimer as { unref: () => void }).unref();
+      }
+    };
 
     const confirmReady = () => {
       if (this.settled || readyFired) return;
       readyFired = true;
-      if (options?.playCue !== false) {
-        void playListeningCueSound();
-      }
+      armNoSpeechTimer();
       callbacks.onListeningStart?.();
     };
 
@@ -609,6 +656,12 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
         mod.addListener('speechstart', () => {
           if (this.settled) return;
           confirmReady();
+          speechDetected = true;
+          if (this.noSpeechTimer) {
+            clearTimeout(this.noSpeechTimer);
+            this.noSpeechTimer = undefined;
+          }
+          resetPostSpeechTimer(6500);
           callbacks.onSpeechDetected?.();
         }),
       );
@@ -631,12 +684,19 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
           const transcript = e.results?.[0]?.transcript?.trim() ?? '';
           if (!transcript) return;
           this.lastPartial = transcript;
+          hasPartialText = true;
+          speechDetected = true;
+          if (this.noSpeechTimer) {
+            clearTimeout(this.noSpeechTimer);
+            this.noSpeechTimer = undefined;
+          }
           if (e.isFinal) {
             this.settled = true;
             this.clearListeners();
             callbacks.onFinalResult(transcript);
           } else {
             confirmReady();
+            resetPostSpeechTimer(5500);
             callbacks.onSpeechDetected?.();
             callbacks.onPartialResult?.(transcript);
           }
@@ -733,6 +793,14 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
   }
 
   private clearListeners(): void {
+    if (this.noSpeechTimer) {
+      clearTimeout(this.noSpeechTimer);
+      this.noSpeechTimer = undefined;
+    }
+    if (this.postSpeechStallTimer) {
+      clearTimeout(this.postSpeechStallTimer);
+      this.postSpeechStallTimer = undefined;
+    }
     for (const s of this.subs) {
       try {
         s.remove();
@@ -774,6 +842,9 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
   private speechStreakCount = 0;
   private baselineSamples: number[] = [];
   private noiseFloorDb = -52;
+  private peakSpeechDb = -60;
+  private meterSampleCount = 0;
+  private activeMeterSamples = 0;
   private opChain: Promise<unknown> = Promise.resolve();
 
   constructor(config: ExpoAudioSTTConfig) {
@@ -927,6 +998,13 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
     this.speechStreakCount = 0;
     this.baselineSamples = [];
     this.noiseFloorDb = -52;
+    this.peakSpeechDb = -60;
+    this.meterSampleCount = 0;
+    this.activeMeterSamples = 0;
+
+    if (options?.playCue !== false) {
+      void playListeningCueSound();
+    }
 
     try {
       const recorder = await this.enqueueHardwareOp(async () => {
@@ -945,12 +1023,14 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
       this.recorder = recorder;
       this.startedAtMs = Date.now();
 
-      if (options?.playCue !== false) {
-        void playListeningCueSound();
-      }
       this.activeDiagnosticCb?.({
         selectedSpeechProvider: this.id,
         actualRecordingActive: true,
+        meterSampleCount: 0,
+        activeMeterSamples: 0,
+        peakAmplitudeDb: -60,
+        audioFileBytes: 0,
+        nonEmptyAudioVerified: false,
       });
       callbacks.onListeningStart?.();
 
@@ -958,23 +1038,42 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
         if (session !== this.activeSession || this.stopping || !this.recorder) return;
         try {
           const st = this.recorder.getStatus();
+          const now = Date.now();
+          const elapsed = now - this.startedAtMs;
+          if (elapsed > 1500 && st.isRecording === false) {
+            this.clearMeterTimer();
+            const cb = this.activeCallbacks;
+            this.activeCallbacks = null;
+            void this.enqueueHardwareOp(() => this.cleanupRecorder()).then(() => {
+              cb?.onError('Microphone capture stopped unexpectedly. Please try again.', 'STARTUP_FAILED');
+            });
+            return;
+          }
+
+          this.meterSampleCount += 1;
           const db = typeof st.metering === 'number' ? st.metering : -55;
+          if (db > this.peakSpeechDb) {
+            this.peakSpeechDb = db;
+          }
           const level = Math.max(0, Math.min(1, (db + 60) / 55));
           callbacks.onVolumeChange?.(level);
 
-          const now = Date.now();
-          const elapsed = now - this.startedAtMs;
-
-          // Ignore the initial 180ms chime tail before calibrating ambient room noise floor
-          if (elapsed > 180 && elapsed <= 580 && this.baselineSamples.length < 4 && db < -28) {
+          // Ignore the initial 220ms before calibrating ambient room noise floor
+          if (elapsed > 220 && elapsed <= 620 && this.baselineSamples.length < 4 && db < -28) {
             this.baselineSamples.push(db);
             const avgNoise = this.baselineSamples.reduce((a, b) => a + b, 0) / this.baselineSamples.length;
             this.noiseFloorDb = Math.max(-54, Math.min(-38, avgNoise));
           }
 
-          const speechThresholdDb = Math.max(-42, this.noiseFloorDb + 10);
-          if (db > speechThresholdDb) {
+          const baseThresholdDb = Math.max(-40, this.noiseFloorDb + 11);
+          const dynamicHoldDb =
+            this.speechDetectedAtMs && this.peakSpeechDb > -32
+              ? Math.min(-33, Math.max(baseThresholdDb, this.peakSpeechDb - 18))
+              : baseThresholdDb;
+
+          if (db > dynamicHoldDb) {
             this.speechStreakCount += 1;
+            this.activeMeterSamples += 1;
             if (!this.speechDetectedAtMs && (this.speechStreakCount >= 2 || db > -34)) {
               this.speechDetectedAtMs = now;
               callbacks.onSpeechDetected?.();
@@ -986,12 +1085,23 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
             this.speechStreakCount = 0;
           }
 
-          // Allow natural 2.3s mid-sentence pauses without prematurely cutting speakers off
-          if (this.speechDetectedAtMs && now - this.lastVoiceActivityMs >= 2300 && elapsed >= 1200) {
+          if (this.meterSampleCount % 4 === 0) {
+            this.activeDiagnosticCb?.({
+              meterSampleCount: this.meterSampleCount,
+              activeMeterSamples: this.activeMeterSamples,
+              peakAmplitudeDb: Number(this.peakSpeechDb.toFixed(1)),
+            });
+          }
+
+          // Allow natural 2.2s mid-sentence pauses without letting room noise hold capture open endlessly
+          if (this.speechDetectedAtMs && now - this.lastVoiceActivityMs >= 2200 && elapsed >= 1100) {
             void this.stopListening();
-          } else if (!this.speechDetectedAtMs && elapsed >= 9000) {
+          } else if (!this.speechDetectedAtMs && elapsed >= 8500) {
             void this.cancelWithNoSpeech(session);
-          } else if (elapsed >= 24000) {
+          } else if (
+            (this.speechDetectedAtMs && now - this.speechDetectedAtMs >= 12_500) ||
+            elapsed >= 17_000
+          ) {
             void this.stopListening();
           }
         } catch {
@@ -1099,12 +1209,25 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
       if (session !== this.activeSession) return;
       cb.onTranscribing?.();
       this.activeDiagnosticCb?.({ transcriptionRequestStatus: 'reading_audio' });
-      const base64Audio = await readAudioUriAsBase64(uri);
-      if (!base64Audio) {
-        this.activeDiagnosticCb?.({ transcriptionRequestStatus: 'failed (unreadable file)' });
+      const audioPayload = await readAudioUriAsBase64WithSize(uri);
+      if (!audioPayload || !audioPayload.base64) {
+        this.activeDiagnosticCb?.({
+          transcriptionRequestStatus: 'failed (unreadable file)',
+          audioFileBytes: 0,
+          nonEmptyAudioVerified: false,
+        });
         cb.onError('Recorded audio could not be read. Please try again.', 'UNAVAILABLE');
         return;
       }
+      const base64Audio = audioPayload.base64;
+      const nonEmptyVerified = audioPayload.byteLength > 256 && (this.meterSampleCount > 0 || durationMs >= 300);
+      this.activeDiagnosticCb?.({
+        meterSampleCount: this.meterSampleCount,
+        activeMeterSamples: this.activeMeterSamples,
+        peakAmplitudeDb: Number(this.peakSpeechDb.toFixed(1)),
+        audioFileBytes: audioPayload.byteLength,
+        nonEmptyAudioVerified: nonEmptyVerified,
+      });
 
       const controller = new AbortController();
       const reqTimer = setTimeout(() => controller.abort(), 16_000);
@@ -1219,7 +1342,7 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
   }
 }
 
-async function readAudioUriAsBase64(uri: string): Promise<string | null> {
+async function readAudioUriAsBase64WithSize(uri: string): Promise<{ base64: string; byteLength: number } | null> {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const fs = require('expo-file-system') as {
@@ -1228,7 +1351,7 @@ async function readAudioUriAsBase64(uri: string): Promise<string | null> {
     if (fs?.File) {
       const f = new fs.File(uri);
       const ab = await f.arrayBuffer();
-      return arrayBufferToBase64(ab);
+      return { base64: arrayBufferToBase64(ab), byteLength: ab.byteLength };
     }
   } catch {
     // Fallback to fetch().arrayBuffer() on web or blob URIs
@@ -1236,10 +1359,15 @@ async function readAudioUriAsBase64(uri: string): Promise<string | null> {
   try {
     const resp = await fetch(uri);
     const ab = await resp.arrayBuffer();
-    return arrayBufferToBase64(ab);
+    return { base64: arrayBufferToBase64(ab), byteLength: ab.byteLength };
   } catch {
     return null;
   }
+}
+
+async function readAudioUriAsBase64(uri: string): Promise<string | null> {
+  const res = await readAudioUriAsBase64WithSize(uri);
+  return res ? res.base64 : null;
 }
 
 /**
@@ -1382,10 +1510,11 @@ export class AdaptiveSpeechRecognitionProvider implements STTProvider {
     // Native provider selected: wrap callbacks so ANY pre-capture startup failure or stall
     // automatically fails over to ExpoAudioRecordingSTTProvider within the SAME voice session!
     let captureConfirmed = false;
+    let speechTextReceived = false;
     let handedOffToFallback = false;
 
-    const triggerFallback = async (reason: string) => {
-      if (handedOffToFallback || captureConfirmed) return;
+    const triggerFallback = async (reason: string, forceAfterCapture = false) => {
+      if (handedOffToFallback || (captureConfirmed && !forceAfterCapture) || speechTextReceived) return;
       if (!this.audioFallbackProvider || !(await this.audioFallbackProvider.isAvailable())) {
         callbacks.onError(reason, 'STARTUP_FAILED');
         return;
@@ -1439,24 +1568,27 @@ export class AdaptiveSpeechRecognitionProvider implements STTProvider {
         onPartialResult: (text) => {
           if (handedOffToFallback) return;
           captureConfirmed = true;
+          speechTextReceived = true;
           this.clearStartupTimer();
           callbacks.onPartialResult?.(text);
         },
         onFinalResult: (text) => {
           if (handedOffToFallback) return;
           captureConfirmed = true;
+          speechTextReceived = true;
           this.clearStartupTimer();
           callbacks.onFinalResult(text);
         },
         onError: (msg, code) => {
           if (handedOffToFallback) return;
           this.clearStartupTimer();
-          if (
-            !captureConfirmed &&
+          const canRecoverViaAudioFallback =
+            !speechTextReceived &&
             code !== 'PERMISSION_DENIED' &&
-            this.audioFallbackProvider
-          ) {
-            void triggerFallback(`Native STT failed (${code ?? 'error'}: ${msg}); switched to audio recording.`);
+            Boolean(this.audioFallbackProvider) &&
+            (!captureConfirmed || code === 'STARTUP_FAILED' || code === 'NETWORK_ERROR' || code === 'UNAVAILABLE');
+          if (canRecoverViaAudioFallback) {
+            void triggerFallback(`Native STT failed (${code ?? 'error'}: ${msg}); switched to audio recording.`, true);
             return;
           }
           callbacks.onError(msg, code);

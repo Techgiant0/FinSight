@@ -51,6 +51,11 @@ export interface VoiceRuntimeSnapshot {
   actualRecordingActive: boolean;
   liveAmplitude: number;
   recordingDurationMs: number;
+  meterSampleCount: number;
+  activeMeterSamples: number;
+  peakAmplitudeDb: number;
+  audioFileBytes: number;
+  nonEmptyAudioVerified: boolean;
   onboardingTokenStatus: string;
   transcriptionRequestStatus: string;
   transcriptionResultSnippet: string;

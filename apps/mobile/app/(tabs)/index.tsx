@@ -26,7 +26,6 @@ import {
 import {
   AccessibleAmountText,
   AccessibleButton,
-  PersistentAssistantBar,
   useFinSight,
   useScreenContext,
 } from '@finsight/accessibility-react-native';
@@ -34,6 +33,7 @@ import { SPACING, TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsigh
 import { koboToSpokenNaira } from '@finsight/shared-types';
 import { bankingSimulator } from '../../src/lib/bankingClient.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
+import { AskFinSightPill } from '../../src/components/AskFinSightPill.tsx';
 import { TransactionRow } from '../../src/components/TransactionRow.tsx';
 
 function getLagosGreeting(): string {
@@ -54,13 +54,12 @@ function getLagosGreeting(): string {
 
 export default function HomeDashboardScreen() {
   const router = useRouter();
-  const { sdk, palette, preferences, toggleTheme, updatePreferences, pendingReview, sendUtterance } = useFinSight();
+  const { sdk, palette, preferences, toggleTheme, updatePreferences, sendUtterance } = useFinSight();
   const sizes = getScaledFontSizes(preferences);
   const userFullName = useAppStore((s) => s.userFullName);
   const unreadCount = useAppStore((s) => s.notifications.filter((n) => !n.isRead).length);
   const setSelectedTransaction = useAppStore((s) => s.setSelectedTransaction);
   const resetTransferDraft = useAppStore((s) => s.resetTransferDraft);
-  const setTransferPreview = useAppStore((s) => s.setTransferPreview);
   const demoPreset = useAppStore((s) => s.demoPreset);
   const [copyBanner, setCopyBanner] = useState('');
 
@@ -138,17 +137,7 @@ export default function HomeDashboardScreen() {
             FinSight
           </Text>
           <View style={styles.brandRight}>
-            <Pressable
-              onPress={() => router.push('/settings/accessibility')}
-              accessible
-              accessibilityRole="button"
-              accessibilityLabel={`Interaction mode: ${preferences.interactionMode.replace('_', '-')}. Tap to switch`}
-              style={[styles.modePill, { backgroundColor: palette.soft, borderColor: palette.line }]}
-            >
-              <Text style={[styles.demoText, { color: palette.ink, fontFamily: TYPOGRAPHY.uiSemiBold }]}>
-                {isVoiceFirst ? 'Voice-first' : isLowVision ? 'Low-vision' : 'Demo account'}
-              </Text>
-            </Pressable>
+            <AskFinSightPill />
             <Pressable
               onPress={() => router.push('/notifications')}
               accessible
@@ -196,7 +185,7 @@ export default function HomeDashboardScreen() {
               Voice-First Quick Actions
             </Text>
             <Text style={{ color: palette.muted, fontSize: sizes.label, fontFamily: TYPOGRAPHY.uiRegular }}>
-              Tap any guided action or speak using the assistant bar below.
+              Tap any guided action or open Ask FinSight at the top.
             </Text>
             <AccessibleButton
               label="Hear my available balance"
@@ -325,20 +314,6 @@ export default function HomeDashboardScreen() {
           </View>
         </View>
 
-        {!isVoiceFirst ? (
-          <AccessibleButton
-            label="Talk to FinSight"
-            variant="accent"
-            onPress={() => {
-              void sdk.coordinator.triggerHaptic('listening_start');
-              router.push('/assistant');
-            }}
-            leftIcon={<Microphone size={22} color={palette.onAccent} weight="fill" />}
-            rightIcon={<ArrowRight size={20} color={palette.onAccent} weight="bold" />}
-            accessibilityHint="Ask for your balance, send money by voice, or understand spending"
-          />
-        ) : null}
-
         {/* Everyday Nigerian Services (2x2 large tiles in Low-Vision, 4-col in Standard) */}
         <View style={isLowVision ? styles.quickGridLowVision : styles.quickStrip}>
           {[
@@ -407,21 +382,10 @@ export default function HomeDashboardScreen() {
         <View style={styles.demoNoteRow}>
           <ShieldCheck size={17} color={palette.muted} />
           <Text style={[styles.demoNoteText, { color: palette.muted, fontFamily: TYPOGRAPHY.uiRegular }]}>
-            A safe space to explore. No real money moves.
+            Simulated Nigerian demo banking. No real money moves.
           </Text>
         </View>
       </ScrollView>
-
-      {/* Persistent SDK Assistant Bar docked predictably above tabs */}
-      <PersistentAssistantBar
-        onOpenFullAssistant={() => router.push('/assistant')}
-        onStartAuthForPreview={() => {
-          if (pendingReview) {
-            setTransferPreview(pendingReview);
-            router.push('/transfer/review');
-          }
-        }}
-      />
     </SafeAreaView>
   );
 }

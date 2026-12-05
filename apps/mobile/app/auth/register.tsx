@@ -1,17 +1,34 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, Linking, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { CheckCircle, Microphone, Pause, Play, SpeakerHigh, Stop, WarningCircle } from 'phosphor-react-native';
-import { AccessibleOnboardingEngine, type OnboardingState } from '@finsight/accessibility-core';
-import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
-import { TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
-import { ACTIVE_LISTENING_STATES } from '@finsight/voice-engine';
+import { AccessibleOnboardingEngine, type OnboardingStep } from '@finsight/accessibility-core';
+import {
+  ArrowRight,
+  Check,
+  Eye,
+  EyeSlash,
+  Keyboard as KeyboardIcon,
+  Microphone,
+  MicrophoneSlash,
+  ShieldCheck,
+  SpeakerHigh,
+  WarningCircle,
+} from 'phosphor-react-native';
+import {
+  AccessibleButton,
+  VoiceOrbVisualizer,
+  useFinSight,
+  useScreenContext,
+} from '@finsight/accessibility-react-native';
+import { ACTIVE_LISTENING_STATES, type VoiceState } from '@finsight/voice-engine';
+import { TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
 import { isSupabaseConfigured, supabase } from '../../src/lib/supabase.ts';
-import { ttsProvider } from '../../src/lib/bankingClient.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 
-const NON_SENSITIVE_VOICE_STEPS = new Set([
+type GuidanceMode = 'choose' | 'voice' | 'manual';
+
+const NON_SENSITIVE_VOICE_STEPS = new Set<OnboardingStep>([
   'welcome_intro',
   'collect_name',
   'confirm_name',
@@ -20,13 +37,81 @@ const NON_SENSITIVE_VOICE_STEPS = new Set([
   'review_profile',
 ]);
 
+function stepIndexFor(step: OnboardingStep): number {
+  switch (step) {
+    case 'welcome_intro':
+    case 'collect_name':
+    case 'confirm_name':
+      return 1;
+    case 'collect_email':
+    case 'confirm_email':
+      return 2;
+    case 'review_profile':
+      return 3;
+    default:
+      return 4;
+  }
+}
+
+function stepLabelFor(step: OnboardingStep): string {
+  switch (step) {
+    case 'welcome_intro':
+    case 'collect_name':
+      return 'Full name';
+    case 'confirm_name':
+      return 'Confirm name';
+    case 'collect_email':
+      return 'Email address';
+    case 'confirm_email':
+      return 'Confirm email';
+    case 'review_profile':
+      return 'Review profile';
+    default:
+      return 'Create password';
+  }
+}
+
+function statusLabelForVoice(state: VoiceState, paused: boolean): { title: string; hint: string } {
+  if (paused || state === 'paused') {
+    return { title: 'Voice paused', hint: 'Tap Resume whenever you want to speak, or type below.' };
+  }
+  switch (state) {
+    case 'requesting_permission':
+    case 'connecting':
+    case 'initializing':
+      return { title: 'Starting microphone…', hint: 'Preparing your microphone quietly.' };
+    case 'listening':
+    case 'awaiting_follow_up':
+      return { title: 'Listening…', hint: 'Speak your answer naturally — I will wait until you finish.' };
+    case 'speech_detected':
+      return { title: 'Hearing your voice…', hint: 'Keep speaking or tap Done when finished.' };
+    case 'transcribing':
+    case 'processing':
+      return { title: 'Processing answer…', hint: 'Understanding what you said.' };
+    case 'recovering':
+      return { title: 'Reconnecting mic…', hint: 'Retrying capture cleanly for you.' };
+    case 'speaking':
+      return { title: 'FinSight is speaking…', hint: 'Microphone opens automatically right after I finish.' };
+    case 'error':
+    case 'unavailable':
+      return { title: 'Could not hear clearly', hint: 'Tap Retry voice or switch to typing below.' };
+    default:
+      return { title: 'Voice guidance active', hint: 'Speak clearly or type anytime without losing progress.' };
+  }
+}
+
 export default function GuidedRegisterScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ voice?: string }>();
   const voiceGuidedRequested = params.voice === '1';
 
-  const { sdk, palette, preferences, voiceState, voiceAmplitude, isSpeechCaptureAvailable, speechCapability } =
-    useFinSight();
+  const {
+    sdk,
+    palette,
+    preferences,
+    voiceState,
+    voiceAmplitude,
+  } = useFinSight();
   const sizes = getScaledFontSizes(preferences);
   const signInUser = useAppStore((s) => s.signInUser);
 
@@ -34,188 +119,175 @@ export default function GuidedRegisterScreen() {
     () => new AccessibleOnboardingEngine({ includeWelcomeIntro: voiceGuidedRequested }),
     [voiceGuidedRequested],
   );
-  const [onboarding, setOnboarding] = useState<OnboardingState>(() => engine.getState());
+  const [guidanceMode, setGuidanceMode] = useState<GuidanceMode>(voiceGuidedRequested ? 'voice' : 'choose');
+  const [onboarding, setOnboarding] = useState(() => engine.getState());
   const [stepInput, setStepInput] = useState('');
+  const [partialSpeech, setPartialSpeech] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [passwordError, setPasswordError] = useState('');
-  const [micNote, setMicNote] = useState('');
+  const [voiceNote, setVoiceNote] = useState('');
   const [permissionBlocked, setPermissionBlocked] = useState(false);
-  const [voiceSessionPaused, setVoiceSessionPaused] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  const followUpTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const activeScreenRef = useRef(true);
-  const voiceLoopActiveRef = useRef(false);
-  const startedAutoIntroRef = useRef(false);
-  const startTurnRef = useRef<() => Promise<void>>(async () => {});
+  const autoVoiceStartedRef = useRef(false);
 
   const isSensitiveStep = onboarding.step === 'create_password';
   const isListening = ACTIVE_LISTENING_STATES.has(voiceState);
-  const isBusy = voiceState === 'transcribing' || voiceState === 'processing' || voiceState === 'initializing';
+  const isVoicePaused = voiceState === 'paused' || guidanceMode !== 'voice';
 
-  const stopVoiceLoop = useCallback(async () => {
-    voiceLoopActiveRef.current = false;
-    clearTimeout(followUpTimer.current);
-    await sdk.suspendVoiceInteraction();
+  const stopVoiceSession = useCallback(async () => {
+    await sdk.endConversation();
   }, [sdk]);
 
-  const startOnboardingVoiceTurn = useCallback(async () => {
-    const currentStep = engine.getState().step;
-    if (!NON_SENSITIVE_VOICE_STEPS.has(currentStep) || !activeScreenRef.current) return;
+  const startUnifiedVoiceSession = useCallback(
+    async (speakIntroPrompt: boolean) => {
+      if (!activeScreenRef.current || !NON_SENSITIVE_VOICE_STEPS.has(engine.getState().step)) {
+        return;
+      }
+      Keyboard.dismiss();
+      setVoiceNote('');
+      setPartialSpeech('');
+      setPermissionBlocked(false);
+      setGuidanceMode('voice');
 
-    Keyboard.dismiss();
-    clearTimeout(followUpTimer.current);
-
-    const liveVoiceState = sdk.voiceStateMachine.getState();
-    if (liveVoiceState === 'speaking') {
-      await sdk.stopSpeaking();
-    }
-
-    if (ACTIVE_LISTENING_STATES.has(sdk.voiceStateMachine.getState())) {
-      await sdk.stopVoiceListening();
-      return;
-    }
-
-    setMicNote('');
-    setPermissionBlocked(false);
-    setVoiceSessionPaused(false);
-    voiceLoopActiveRef.current = true;
-
-    const liveCapability = await sdk.getSpeechCapability();
-    if (!liveCapability.available) {
-      const msg = 'Microphone capture is unavailable on this device. Type your answer below or check Voice Diagnostics.';
-      setMicNote(msg);
-      void sdk.coordinator.announce({ text: msg, priority: 'interrupt' });
-      return;
-    }
-
-    try {
-      await sdk.captureSpeechInput({
-        source: `register:${currentStep}`,
+      await sdk.startConversation({
+        source: 'register_voice_onboarding',
         purpose: 'onboarding',
+        openingPrompt: speakIntroPrompt ? engine.getState().lastPrompt : undefined,
         onPartial: (partial) => {
-          if (activeScreenRef.current) setStepInput(partial);
+          if (activeScreenRef.current) {
+            setPartialSpeech(partial);
+          }
+        },
+        onRecoveryNote: (note) => {
+          if (activeScreenRef.current) {
+            setVoiceNote(note);
+          }
         },
         onError: (err) => {
           if (!activeScreenRef.current) return;
-          voiceLoopActiveRef.current = false;
           setPermissionBlocked(err.code === 'SPEECH_PERMISSION_DENIED');
-          setMicNote(err.userMessage);
-          void sdk.coordinator.announce({ text: err.userMessage, priority: 'interrupt' });
+          setVoiceNote(err.userMessage);
         },
-        onTranscript: async (finalTranscript) => {
-          if (!activeScreenRef.current) return;
-          const trimmed = finalTranscript.trim();
+        onCustomTranscript: async (transcript) => {
+          if (!activeScreenRef.current) return { continueListening: false };
+          setPartialSpeech('');
+          const trimmed = transcript.trim();
           if (!trimmed || trimmed === '[REDACTED_SENSITIVE]') {
-            const warning =
+            const msg =
               trimmed === '[REDACTED_SENSITIVE]'
-                ? 'Security note: sensitive digits or passwords cannot be spoken. Speak your name or email only.'
-                : 'Nothing heard clearly. Tap Resume voice or type your answer below.';
-            setMicNote(warning);
-            voiceLoopActiveRef.current = false;
-            await sdk.coordinator.announce({ text: warning, priority: 'interrupt' });
-            return;
+                ? 'For security, never speak passwords or PINs. Please say your name or email only.'
+                : 'Nothing heard clearly. Speak again or tap Switch to typing.';
+            setVoiceNote(msg);
+            return { replyText: msg, continueListening: true };
           }
 
-          if (/\b(stop listening|pause voice|pause)\b/i.test(trimmed)) {
-            voiceLoopActiveRef.current = false;
-            setVoiceSessionPaused(true);
-            await sdk.coordinator.announce({ text: 'Voice guidance paused. Tap Resume voice whenever ready.', priority: 'interrupt' });
-            return;
+          if (/\b(stop listening|pause voice|pause|switch to typing|manual mode)\b/i.test(trimmed)) {
+            setVoiceNote('Voice paused. Continue typing below or tap Resume anytime.');
+            return {
+              replyText: 'Okay, microphone paused. Type below whenever you prefer.',
+              continueListening: false,
+              pause: true,
+            };
           }
 
           const next = engine.submitVoiceAnswer(trimmed);
           setOnboarding(next);
           setStepInput('');
+          setVoiceNote('');
+
           if (next.wantsSignIn) {
-            await stopVoiceLoop();
             void sdk.coordinator.announce({ text: next.lastPrompt, priority: 'interrupt' });
             router.replace('/auth/login?voice=1');
-            return;
+            return { continueListening: false };
           }
 
-          await sdk.coordinator.announce({ text: next.lastPrompt, priority: 'interrupt' });
-          if (
-            voiceLoopActiveRef.current &&
-            preferences.autoContinueListening &&
-            activeScreenRef.current &&
-            NON_SENSITIVE_VOICE_STEPS.has(next.step)
-          ) {
-            if (ttsProvider.waitForIdle) {
-              await ttsProvider.waitForIdle(12_000);
-            }
-            if (!activeScreenRef.current || !voiceLoopActiveRef.current) return;
-            followUpTimer.current = setTimeout(() => {
-              if (activeScreenRef.current && voiceLoopActiveRef.current && NON_SENSITIVE_VOICE_STEPS.has(engine.getState().step)) {
-                void startOnboardingVoiceTurn();
-              }
-            }, 300);
-          }
+          const canContinue = NON_SENSITIVE_VOICE_STEPS.has(next.step);
+          return {
+            replyText: next.lastPrompt,
+            continueListening: canContinue,
+            pause: !canContinue,
+          };
         },
       });
-    } catch (err) {
-      if (!activeScreenRef.current) return;
-      voiceLoopActiveRef.current = false;
-      const msg = err instanceof Error ? err.message : 'Unable to start voice capture. Type your answer below.';
-      setMicNote(msg);
-    }
-  }, [engine, isSpeechCaptureAvailable, preferences.autoContinueListening, router, sdk, stopVoiceLoop]);
-
-  startTurnRef.current = startOnboardingVoiceTurn;
+    },
+    [engine, router, sdk],
+  );
 
   useFocusEffect(
     useCallback(() => {
       activeScreenRef.current = true;
-      if (voiceGuidedRequested && !startedAutoIntroRef.current) {
-        startedAutoIntroRef.current = true;
-        voiceLoopActiveRef.current = true;
-        const introPrompt = engine.getState().lastPrompt;
-        void (async () => {
-          await sdk.coordinator.announce({ text: introPrompt, priority: 'polite' });
-          if (ttsProvider.waitForIdle) {
-            await ttsProvider.waitForIdle(12_000);
-          }
-          if (activeScreenRef.current && voiceLoopActiveRef.current && NON_SENSITIVE_VOICE_STEPS.has(engine.getState().step)) {
-            await startTurnRef.current();
-          }
-        })();
+      if (voiceGuidedRequested && !autoVoiceStartedRef.current) {
+        autoVoiceStartedRef.current = true;
+        void startUnifiedVoiceSession(true);
       }
       return () => {
         activeScreenRef.current = false;
-        void stopVoiceLoop();
+        void stopVoiceSession();
       };
-    }, [engine, sdk, stopVoiceLoop, voiceGuidedRequested]),
+    }, [startUnifiedVoiceSession, stopVoiceSession, voiceGuidedRequested]),
   );
 
+  // Enforce strict microphone lockdown the instant user enters Password step
   useEffect(() => {
     if (isSensitiveStep) {
-      void stopVoiceLoop();
+      void stopVoiceSession();
     }
-  }, [isSensitiveStep, stopVoiceLoop]);
+  }, [isSensitiveStep, stopVoiceSession]);
 
   useScreenContext({
     screenId: 'register',
-    title: 'Guided Account Registration',
-    summary: onboarding.lastPrompt,
+    title: 'Create Account',
+    summary: guidanceMode === 'choose'
+      ? 'Choose voice-guided registration or manual typing to create your FinSight account.'
+      : onboarding.lastPrompt,
     availableActions: isSensitiveStep
-      ? ['Enter masked password', 'Create account']
-      : ['Speak answer', 'Pause or stop voice', 'Type answer', 'Hear current step', 'Go back'],
+      ? ['Enter password securely', 'Create account']
+      : guidanceMode === 'choose'
+        ? ['Guide me by voice', 'Continue manually', 'Sign in']
+        : ['Speak answer', 'Pause or resume voice', 'Type answer', 'Continue'],
     nextStepHint: onboarding.lastPrompt,
-    validationError: onboarding.errorMessage ?? passwordError ?? micNote,
+    validationError: onboarding.errorMessage ?? passwordError ?? voiceNote,
     requiresAuth: isSensitiveStep,
   });
 
-  const applyTypedTransition = async (val: string) => {
+  const handleManualStepSubmit = async (value: string) => {
     Keyboard.dismiss();
-    const next = engine.submitSpokenOrTypedStep(val);
+    const next = engine.submitSpokenOrTypedStep(value);
     setOnboarding(next);
     setStepInput('');
+    setVoiceNote('');
     if (next.wantsSignIn) {
-      await stopVoiceLoop();
+      await stopVoiceSession();
       router.replace('/auth/login');
       return;
     }
-    void sdk.coordinator.announce({ text: next.lastPrompt, priority: 'interrupt' });
+    if (guidanceMode === 'voice') {
+      void sdk.coordinator.announce({ text: next.lastPrompt, priority: 'interrupt' });
+    }
+  };
+
+  const handleSwitchToTyping = async () => {
+    await sdk.endConversation();
+    setGuidanceMode('manual');
+    setVoiceNote('');
+    setPartialSpeech('');
+  };
+
+  const handleToggleVoicePause = async () => {
+    if (isSensitiveStep) return;
+    if (guidanceMode !== 'voice' || !sdk.isConversationActive()) {
+      await startUnifiedVoiceSession(true);
+      return;
+    }
+    if (sdk.isConversationMuted() || voiceState === 'paused' || voiceState === 'error' || voiceState === 'unavailable') {
+      setVoiceNote('');
+      await sdk.unmuteConversation();
+    } else {
+      await sdk.muteConversation();
+    }
   };
 
   const handleCreateAccount = async () => {
@@ -246,7 +318,7 @@ export default function GuidedRegisterScreen() {
         if (data.session?.user) {
           signInUser(fullName, email, true);
           void sdk.coordinator.announce({
-            text: 'Account created securely. Next, set your 4-digit transaction PIN on the secure keypad.',
+            text: 'Account created securely. Next, set your 4-digit transaction PIN.',
             priority: 'interrupt',
           });
           router.replace('/auth/pin-setup');
@@ -259,7 +331,7 @@ export default function GuidedRegisterScreen() {
         router.push({ pathname: '/auth/verify', params: { email } });
         return;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to register with Supabase.';
+        const msg = err instanceof Error ? err.message : 'Unable to create account right now.';
         setPasswordError(msg);
         void sdk.coordinator.announce({ text: msg, priority: 'interrupt' });
         return;
@@ -272,269 +344,535 @@ export default function GuidedRegisterScreen() {
     router.push('/auth/verify');
   };
 
+  const stepNum = stepIndexFor(onboarding.step);
+  const stepTitle = stepLabelFor(onboarding.step);
+  const voiceCopy = statusLabelForVoice(voiceState, isVoicePaused);
   const isConfirmationStep = onboarding.step === 'confirm_name' || onboarding.step === 'confirm_email';
-  const voiceStatusText =
-    voiceState === 'requesting_permission'
-      ? 'Confirm microphone permission on the prompt…'
-      : voiceState === 'initializing'
-        ? 'Preparing microphone…'
-        : voiceState === 'listening'
-          ? 'Listening… speak clearly now'
-          : voiceState === 'speech_detected'
-            ? 'Hearing your voice…'
-            : voiceState === 'transcribing'
-              ? 'Transcribing your answer…'
-              : voiceState === 'speaking'
-                ? 'FinSight is speaking…'
-                : voiceSessionPaused
-                  ? 'Voice paused. Tap Resume voice anytime.'
-                  : speechCapability.mode === 'audio_recording'
-                    ? 'Audio recording + cloud voice ready'
-                    : 'Voice guidance ready';
+
+  const headerRight =
+    guidanceMode === 'manual' && !isSensitiveStep ? (
+      <Pressable
+        onPress={() => void startUnifiedVoiceSession(true)}
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel="Guide me by voice"
+        style={[styles.voiceHeaderChip, { backgroundColor: palette.soft }]}
+      >
+        <Microphone size={16} color={palette.brand} weight="fill" />
+        <Text style={{ color: palette.brand, fontSize: 13, fontFamily: TYPOGRAPHY.uiSemiBold }}>
+          Voice guide
+        </Text>
+      </Pressable>
+    ) : null;
 
   return (
     <ScreenShell
-      showAssistantBar={!isSensitiveStep}
-      title="Create your account"
-      subtitle="Voice-guided registration for non-sensitive details. Passwords never use the microphone."
+      showAssistantBar={false}
+      title={guidanceMode === 'choose' ? 'Create your account' : stepTitle}
+      subtitle={
+        guidanceMode === 'choose'
+          ? 'Choose how you want to set up your account. You can switch anytime.'
+          : undefined
+      }
+      rightSlot={headerRight}
     >
-      {/* Top Accessible Voice Status & Waveform Panel (always visible when non-sensitive) */}
-      {!isSensitiveStep ? (
-        <View
-          style={[
-            styles.voicePanel,
-            {
-              backgroundColor: isListening ? palette.brand : palette.soft,
-              borderColor: isListening ? palette.accent : palette.line,
-            },
-          ]}
-          accessibilityLiveRegion="polite"
-        >
-          <View style={styles.voiceHeaderRow}>
-            <Text
-              style={{
-                color: isListening ? palette.onBrand : palette.ink,
-                fontSize: sizes.body,
-                fontFamily: TYPOGRAPHY.uiBold,
-                flex: 1,
-              }}
-            >
-              {voiceStatusText}
-            </Text>
-          </View>
-
-          {isListening ? (
-            <View style={styles.meterTrack}>
-              <View
-                style={{
-                  height: 8,
-                  borderRadius: 4,
-                  width: `${Math.max(10, Math.round(voiceAmplitude * 100))}%`,
-                  backgroundColor: palette.accent,
-                }}
-              />
-            </View>
-          ) : null}
-
-          <View style={styles.voiceControlsRow}>
-            <View style={{ flex: 1 }}>
-              <AccessibleButton
-                label={
-                  isListening
-                    ? 'Finish speaking'
-                    : isBusy
-                      ? 'Preparing…'
-                      : voiceSessionPaused
-                        ? 'Resume voice'
-                        : 'Speak answer'
-                }
-                variant={isListening ? 'accent' : 'primary'}
-                disabled={isBusy}
-                leftIcon={
-                  isListening ? (
-                    <Stop size={18} color={palette.onAccent} weight="fill" />
-                  ) : voiceSessionPaused ? (
-                    <Play size={18} color={palette.onBrand} weight="fill" />
-                  ) : (
-                    <Microphone size={18} color={palette.onBrand} weight="fill" />
-                  )
-                }
-                onPress={() => void startOnboardingVoiceTurn()}
-              />
-            </View>
-            {isListening || voiceLoopActiveRef.current ? (
-              <AccessibleButton
-                label="Pause"
-                variant="secondary"
-                leftIcon={<Pause size={18} color={palette.ink} />}
-                onPress={() => {
-                  setVoiceSessionPaused(true);
-                  void stopVoiceLoop();
-                }}
-              />
-            ) : null}
-          </View>
-        </View>
-      ) : null}
-
-      {/* Top Error / Permission Recovery Banner */}
-      {onboarding.errorMessage || passwordError || micNote ? (
-        <View accessibilityLiveRegion="assertive" style={[styles.errBox, { backgroundColor: palette.errorBg }]}>
-          <WarningCircle size={20} color={palette.errorText} />
-          <View style={{ flex: 1, gap: 8 }}>
-            <Text style={{ color: palette.errorText, fontFamily: TYPOGRAPHY.uiMedium }}>
-              {onboarding.errorMessage || passwordError || micNote}
-            </Text>
-            {permissionBlocked ? (
-              <View style={{ gap: 8 }}>
-                <AccessibleButton label="Retry permission" onPress={() => void startOnboardingVoiceTurn()} />
-                <AccessibleButton label="Open Android Settings" variant="secondary" onPress={() => void Linking.openSettings()} />
-              </View>
-            ) : null}
-          </View>
-        </View>
-      ) : null}
-
-      {/* Spoken Guidance Prompt */}
-      <View style={[styles.guideBox, { backgroundColor: palette.soft, borderColor: palette.line }]} accessibilityLiveRegion="polite">
-        <Text style={{ color: palette.ink, fontSize: sizes.body, fontFamily: TYPOGRAPHY.uiBold }}>
-          {onboarding.lastPrompt}
-        </Text>
-        <AccessibleButton
-          label="Hear this step aloud"
-          variant="secondary"
-          leftIcon={<SpeakerHigh size={18} color={palette.ink} />}
-          onPress={() => sdk.coordinator.announce({ text: onboarding.lastPrompt, priority: 'interrupt' })}
-        />
-      </View>
-
-      {onboarding.step === 'welcome_intro' ? (
-        <View style={styles.stepArea}>
-          <AccessibleButton label="Create an account" variant="secondary" onPress={() => void applyTypedTransition('create an account')} />
-          <AccessibleButton label="Sign in instead" variant="secondary" onPress={() => void applyTypedTransition('sign in')} />
-        </View>
-      ) : null}
-
-      {onboarding.step === 'collect_name' || onboarding.step === 'collect_email' ? (
-        <View style={styles.stepArea}>
-          <Text style={[styles.label, { color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }]}>
-            {onboarding.step === 'collect_name' ? 'Full name (used to label your account)' : 'Email address (for recovery & sign-in)'}
-          </Text>
-          <TextInput
-            value={stepInput}
-            onChangeText={setStepInput}
-            keyboardType={onboarding.step === 'collect_email' ? 'email-address' : 'default'}
-            autoCapitalize={onboarding.step === 'collect_email' ? 'none' : 'words'}
-            placeholder={onboarding.step === 'collect_name' ? 'e.g. Samuel Okafor' : 'e.g. samuel@example.com'}
-            placeholderTextColor={palette.muted}
-            accessibilityLabel={onboarding.step === 'collect_name' ? 'Enter your full name' : 'Enter your email address'}
-            style={[styles.input, { color: palette.ink, borderColor: palette.line, fontSize: sizes.body }]}
-          />
-          <AccessibleButton label="Continue" variant="secondary" onPress={() => void applyTypedTransition(stepInput)} />
-          {onboarding.step === 'collect_email' ? (
-            <AccessibleButton label="Go back to name" variant="ghost" onPress={() => void applyTypedTransition('go back')} />
-          ) : null}
-        </View>
-      ) : null}
-
-      {isConfirmationStep ? (
-        <View style={[styles.reviewCard, { backgroundColor: palette.soft }]}>
-          <Text style={{ color: palette.muted, fontSize: 13 }}>
-            {onboarding.step === 'confirm_name' ? 'Heard name' : 'Heard email'}
-          </Text>
-          <Text style={{ color: palette.ink, fontSize: 20, fontFamily: TYPOGRAPHY.uiBold }}>
-            {onboarding.step === 'confirm_name' ? onboarding.fullName : onboarding.email}
-          </Text>
-          <View style={{ gap: 10, marginTop: 12 }}>
-            <AccessibleButton
-              label="Yes, that is correct"
-              onPress={async () => {
-                const next = engine.submitVoiceAnswer('yes');
-                setOnboarding(next);
-                await sdk.coordinator.announce({ text: next.lastPrompt, priority: 'interrupt' });
-              }}
-            />
-            <AccessibleButton
-              label="No, change it"
-              variant="secondary"
-              onPress={async () => {
-                const next = engine.submitVoiceAnswer('no');
-                setOnboarding(next);
-                await sdk.coordinator.announce({ text: next.lastPrompt, priority: 'interrupt' });
-              }}
-            />
-          </View>
-        </View>
-      ) : null}
-
-      {onboarding.step === 'review_profile' ? (
-        <View style={[styles.reviewCard, { backgroundColor: palette.soft }]}>
-          <Text style={{ color: palette.muted, fontSize: 13 }}>Name</Text>
-          <Text style={{ color: palette.ink, fontSize: 17, fontFamily: TYPOGRAPHY.uiBold }}>{onboarding.fullName}</Text>
-          <Text style={{ color: palette.muted, fontSize: 13, marginTop: 8 }}>Email</Text>
-          <Text style={{ color: palette.ink, fontSize: 17, fontFamily: TYPOGRAPHY.uiBold }}>{onboarding.email}</Text>
-
-          <View style={{ gap: 10, marginTop: 12 }}>
-            <AccessibleButton label="Confirm details" onPress={() => void applyTypedTransition('confirm')} />
-            <AccessibleButton label="Change name" variant="secondary" onPress={() => void applyTypedTransition('change name')} />
-            <AccessibleButton label="Change email" variant="secondary" onPress={() => void applyTypedTransition('change email')} />
-          </View>
-        </View>
-      ) : null}
-
-      {onboarding.step === 'create_password' ? (
-        <View style={styles.stepArea}>
-          <View style={[styles.privacyNote, { backgroundColor: palette.soft }]}>
-            <CheckCircle size={18} color={palette.brand} weight="fill" />
-            <Text style={{ color: palette.ink, flex: 1, fontSize: 13 }}>
-              Microphone recording is paused on this step. Enter your password securely using your phone keypad.
-            </Text>
-          </View>
-          <Text style={[styles.label, { color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }]}>
-            Create password (minimum 8 characters)
-          </Text>
-          <TextInput
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry
-            placeholder="At least 8 characters"
-            placeholderTextColor={palette.muted}
-            accessibilityLabel="Create password. At least 8 characters."
-            style={[styles.input, { color: palette.ink, borderColor: palette.line, fontSize: sizes.body }]}
-          />
+      {/* Initial onboarding choice screen: clean voice vs manual selection */}
+      {guidanceMode === 'choose' ? (
+        <View style={styles.choiceStack}>
           <AccessibleButton
-            label={submitting ? 'Creating account…' : 'Create account & continue'}
-            disabled={submitting}
-            onPress={handleCreateAccount}
+            label="Guide me by voice"
+            variant="accent"
+            leftIcon={<Microphone size={20} color={palette.onAccent} weight="fill" />}
+            onPress={() => void startUnifiedVoiceSession(true)}
+            accessibilityHint="Hands-free spoken guidance for name and email. Password is typed safely at the end."
           />
-          <AccessibleButton label="Go back to email" variant="ghost" onPress={() => void applyTypedTransition('go back')} />
-        </View>
-      ) : null}
+          <Text style={[styles.choiceHint, { color: palette.muted, fontSize: sizes.body - 2, fontFamily: TYPOGRAPHY.uiRegular }]}>
+            I will speak each question and wait while you answer. Passwords never use the microphone.
+          </Text>
 
-      <AccessibleButton
-        label="Already have an account? Sign in"
-        variant="ghost"
-        onPress={() => router.replace('/auth/login')}
-      />
-      <AccessibleButton
-        label="Open Voice Diagnostics"
-        variant="ghost"
-        onPress={() => router.push('/voice-diagnostics' as never)}
-      />
+          <AccessibleButton
+            label="Continue manually"
+            variant="secondary"
+            leftIcon={<KeyboardIcon size={20} color={palette.ink} weight="bold" />}
+            onPress={() => {
+              setGuidanceMode('manual');
+              setVoiceNote('');
+            }}
+            accessibilityHint="Fill in your name, email, and password step by step using the keyboard"
+          />
+
+          <View style={styles.signInFooter}>
+            <AccessibleButton
+              label="Already have an account? Sign in"
+              variant="ghost"
+              onPress={() => router.replace('/auth/login')}
+            />
+          </View>
+        </View>
+      ) : (
+        <View style={styles.progressiveContainer}>
+          {/* Clean 4-segment progress indicator */}
+          <View
+            accessible
+            accessibilityLabel={`Step ${stepNum} of 4: ${stepTitle}`}
+            style={styles.progressHeader}
+          >
+            <View style={styles.progressMetaRow}>
+              <Text style={{ color: palette.muted, fontSize: 13, fontFamily: TYPOGRAPHY.uiSemiBold }}>
+                Step {stepNum} of 4
+              </Text>
+              <Text style={{ color: palette.muted, fontSize: 13, fontFamily: TYPOGRAPHY.uiRegular }}>
+                {isSensitiveStep ? 'Secure keypad only' : 'Voice or typing'}
+              </Text>
+            </View>
+            <View style={styles.progressSegments}>
+              {[1, 2, 3, 4].map((idx) => (
+                <View
+                  key={idx}
+                  style={[
+                    styles.progressSegment,
+                    { backgroundColor: idx <= stepNum ? palette.brand : palette.line },
+                  ]}
+                />
+              ))}
+            </View>
+          </View>
+
+          {/* Single unified Voice Session Strip (only when in voice guidance and non-sensitive step) */}
+          {guidanceMode === 'voice' && !isSensitiveStep ? (
+            <View style={[styles.voiceStrip, { backgroundColor: palette.soft }]}>
+              <View style={styles.voiceTopRow}>
+                <View style={styles.voiceTextCol}>
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    style={{ color: palette.ink, fontSize: sizes.sub, fontFamily: TYPOGRAPHY.uiBold }}
+                  >
+                    {voiceCopy.title}
+                  </Text>
+                  <Text style={{ color: palette.muted, fontSize: 13, lineHeight: 19, fontFamily: TYPOGRAPHY.uiRegular }}>
+                    {partialSpeech ? `Hearing: "${partialSpeech}"` : voiceCopy.hint}
+                  </Text>
+                </View>
+
+                <View style={styles.orbSlot}>
+                  <VoiceOrbVisualizer
+                    state={voiceState}
+                    amplitude={voiceAmplitude}
+                    onPress={() => {
+                      if (voiceState === 'speaking') {
+                        void sdk.interruptConversation();
+                      } else {
+                        void handleToggleVoicePause();
+                      }
+                    }}
+                    accessibilityLabel={
+                      isListening
+                        ? 'Pause voice microphone'
+                        : voiceState === 'speaking'
+                          ? 'Interrupt and speak'
+                          : 'Resume voice guidance'
+                    }
+                  >
+                    {isListening ? (
+                      <Microphone size={20} color={palette.onBrand} weight="fill" />
+                    ) : (
+                      <MicrophoneSlash size={20} color={palette.brand} weight="bold" />
+                    )}
+                  </VoiceOrbVisualizer>
+                </View>
+              </View>
+
+              <View style={styles.voiceControlsRow}>
+                <Pressable
+                  onPress={() => void handleToggleVoicePause()}
+                  accessible
+                  accessibilityRole="button"
+                  accessibilityLabel={isListening ? 'Pause voice guidance' : 'Resume voice guidance'}
+                  style={[styles.voicePillBtn, { backgroundColor: palette.brand }]}
+                >
+                  <Text style={{ color: palette.onBrand, fontSize: 13, fontFamily: TYPOGRAPHY.uiSemiBold }}>
+                    {isListening ? 'Pause' : 'Resume'}
+                  </Text>
+                </Pressable>
+
+                {isListening ? (
+                  <Pressable
+                    onPress={() => void sdk.stopVoiceListening()}
+                    accessible
+                    accessibilityRole="button"
+                    accessibilityLabel="Finish speaking now"
+                    style={[styles.voicePillBtn, { backgroundColor: palette.paper, borderWidth: 1, borderColor: palette.line }]}
+                  >
+                    <Text style={{ color: palette.ink, fontSize: 13, fontFamily: TYPOGRAPHY.uiSemiBold }}>
+                      Done
+                    </Text>
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    onPress={() => void sdk.coordinator.announce({ text: onboarding.lastPrompt, priority: 'interrupt' })}
+                    accessible
+                    accessibilityRole="button"
+                    accessibilityLabel="Repeat question aloud"
+                    style={[styles.voicePillBtn, { backgroundColor: palette.paper, borderWidth: 1, borderColor: palette.line }]}
+                  >
+                    <SpeakerHigh size={15} color={palette.ink} />
+                    <Text style={{ color: palette.ink, fontSize: 13, fontFamily: TYPOGRAPHY.uiSemiBold }}>
+                      Repeat
+                    </Text>
+                  </Pressable>
+                )}
+
+                <Pressable
+                  onPress={() => void handleSwitchToTyping()}
+                  accessible
+                  accessibilityRole="button"
+                  accessibilityLabel="Switch to typing"
+                  style={styles.voiceLinkBtn}
+                >
+                  <Text style={{ color: palette.brand, fontSize: 13, fontFamily: TYPOGRAPHY.uiSemiBold }}>
+                    Switch to typing
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+
+          {/* Validation or voice recovery alert */}
+          {onboarding.errorMessage || passwordError || voiceNote ? (
+            <View accessibilityLiveRegion="assertive" style={[styles.alertStrip, { backgroundColor: palette.soft }]}>
+              <WarningCircle size={18} color={palette.errorText} weight="fill" />
+              <Text style={{ color: palette.errorText, flex: 1, fontSize: 13, lineHeight: 19, fontFamily: TYPOGRAPHY.uiSemiBold }}>
+                {onboarding.errorMessage ?? passwordError ?? voiceNote}
+              </Text>
+              {permissionBlocked ? (
+                <Pressable onPress={() => void Linking.openSettings()} accessibilityRole="button" accessibilityLabel="Open settings">
+                  <Text style={{ color: palette.brand, fontSize: 13, fontFamily: TYPOGRAPHY.uiBold }}>Settings</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+
+          {/* Prompt text (clean, conversational, zero enclosing box clutter) */}
+          {!isSensitiveStep ? (
+            <Text style={[styles.promptLead, { color: palette.muted, fontSize: sizes.sub, lineHeight: sizes.sub + 6, fontFamily: TYPOGRAPHY.uiRegular }]}>
+              {onboarding.step === 'collect_name'
+                ? 'This is the name displayed on your simulated account.'
+                : onboarding.step === 'collect_email'
+                  ? 'We use this email to verify your account and sign you in.'
+                  : onboarding.step === 'welcome_intro'
+                    ? 'Say "Create an account", or tell me your full name to begin.'
+                    : onboarding.lastPrompt}
+            </Text>
+          ) : null}
+
+          {/* Step inputs */}
+          {onboarding.step === 'welcome_intro' || onboarding.step === 'collect_name' || onboarding.step === 'collect_email' ? (
+            <View style={styles.stepBody}>
+              <TextInput
+                value={stepInput}
+                onChangeText={setStepInput}
+                autoCapitalize={onboarding.step === 'collect_email' ? 'none' : 'words'}
+                keyboardType={onboarding.step === 'collect_email' ? 'email-address' : 'default'}
+                autoComplete={onboarding.step === 'collect_email' ? 'email' : 'name'}
+                textContentType={onboarding.step === 'collect_email' ? 'emailAddress' : 'name'}
+                returnKeyType="done"
+                onSubmitEditing={() => void handleManualStepSubmit(stepInput)}
+                placeholder={
+                  onboarding.step === 'collect_email'
+                    ? 'you@example.com'
+                    : 'Enter your full name'
+                }
+                placeholderTextColor={palette.muted}
+                accessibilityLabel={
+                  onboarding.step === 'collect_email' ? 'Email address input' : 'Full name input'
+                }
+                style={[
+                  styles.input,
+                  {
+                    color: palette.ink,
+                    borderColor: palette.line,
+                    backgroundColor: palette.paper,
+                    fontSize: sizes.body + 1,
+                    fontFamily: TYPOGRAPHY.uiRegular,
+                  },
+                ]}
+              />
+              <AccessibleButton
+                label="Continue"
+                onPress={() => void handleManualStepSubmit(stepInput)}
+                rightIcon={<ArrowRight size={20} color={palette.onBrand} weight="bold" />}
+              />
+            </View>
+          ) : null}
+
+          {isConfirmationStep ? (
+            <View style={styles.stepBody}>
+              <View style={[styles.confirmValueWrap, { backgroundColor: palette.soft }]}>
+                <Text style={{ color: palette.muted, fontSize: 13, fontFamily: TYPOGRAPHY.uiRegular }}>
+                  {onboarding.step === 'confirm_name' ? 'We captured your name as' : 'We captured your email as'}
+                </Text>
+                <Text style={{ color: palette.ink, fontSize: 22, fontFamily: TYPOGRAPHY.uiBold }}>
+                  {onboarding.step === 'confirm_name' ? onboarding.fullName : onboarding.email}
+                </Text>
+              </View>
+              <AccessibleButton
+                label="Yes, continue"
+                leftIcon={<Check size={20} color={palette.onBrand} weight="bold" />}
+                onPress={() => void handleManualStepSubmit('yes')}
+              />
+              <AccessibleButton
+                label="Edit answer"
+                variant="secondary"
+                onPress={() => void handleManualStepSubmit('no')}
+              />
+            </View>
+          ) : null}
+
+          {onboarding.step === 'review_profile' ? (
+            <View style={styles.stepBody}>
+              <View style={[styles.summaryBlock, { backgroundColor: palette.soft }]}>
+                <View style={styles.summaryItem}>
+                  <Text style={{ color: palette.muted, fontSize: 13, fontFamily: TYPOGRAPHY.uiRegular }}>Full name</Text>
+                  <Text style={{ color: palette.ink, fontSize: 18, fontFamily: TYPOGRAPHY.uiBold }}>{onboarding.fullName}</Text>
+                </View>
+                <View style={[styles.divider, { backgroundColor: palette.line }]} />
+                <View style={styles.summaryItem}>
+                  <Text style={{ color: palette.muted, fontSize: 13, fontFamily: TYPOGRAPHY.uiRegular }}>Email address</Text>
+                  <Text style={{ color: palette.ink, fontSize: 18, fontFamily: TYPOGRAPHY.uiBold }}>{onboarding.email}</Text>
+                </View>
+              </View>
+
+              <AccessibleButton
+                label="Confirm & set password"
+                onPress={() => void handleManualStepSubmit('confirm')}
+                rightIcon={<ArrowRight size={20} color={palette.onBrand} weight="bold" />}
+              />
+              <View style={styles.editLinksRow}>
+                <Pressable onPress={() => void handleManualStepSubmit('change name')} accessibilityRole="button" accessibilityLabel="Change name">
+                  <Text style={{ color: palette.brand, fontSize: 14, fontFamily: TYPOGRAPHY.uiSemiBold }}>Change name</Text>
+                </Pressable>
+                <Pressable onPress={() => void handleManualStepSubmit('change email')} accessibilityRole="button" accessibilityLabel="Change email">
+                  <Text style={{ color: palette.brand, fontSize: 14, fontFamily: TYPOGRAPHY.uiSemiBold }}>Change email</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+
+          {onboarding.step === 'create_password' ? (
+            <View style={styles.stepBody}>
+              <View style={[styles.securityBanner, { backgroundColor: palette.soft }]}>
+                <ShieldCheck size={20} color={palette.brand} weight="fill" />
+                <Text style={{ color: palette.ink, flex: 1, fontSize: 13, lineHeight: 19, fontFamily: TYPOGRAPHY.uiRegular }}>
+                  Microphone is off on this step. Enter your password securely using your phone keypad.
+                </Text>
+              </View>
+
+              <View style={styles.passwordWrap}>
+                <TextInput
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry={!showPassword}
+                  autoComplete="new-password"
+                  textContentType="newPassword"
+                  placeholder="At least 8 characters"
+                  placeholderTextColor={palette.muted}
+                  accessibilityLabel="Create password, minimum 8 characters"
+                  style={[
+                    styles.input,
+                    styles.passwordInput,
+                    {
+                      color: palette.ink,
+                      borderColor: palette.line,
+                      backgroundColor: palette.paper,
+                      fontSize: sizes.body + 1,
+                      fontFamily: TYPOGRAPHY.uiRegular,
+                    },
+                  ]}
+                />
+                <Pressable
+                  onPress={() => setShowPassword((v) => !v)}
+                  accessible
+                  accessibilityRole="button"
+                  accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                  style={styles.eyeBtn}
+                >
+                  {showPassword ? (
+                    <EyeSlash size={20} color={palette.muted} />
+                  ) : (
+                    <Eye size={20} color={palette.muted} />
+                  )}
+                </Pressable>
+              </View>
+
+              <AccessibleButton
+                label={submitting ? 'Creating account…' : 'Create account'}
+                disabled={submitting}
+                onPress={handleCreateAccount}
+                rightIcon={<ArrowRight size={20} color={palette.onBrand} weight="bold" />}
+              />
+              <AccessibleButton
+                label="Back to email"
+                variant="ghost"
+                onPress={() => void handleManualStepSubmit('go back')}
+              />
+            </View>
+          ) : null}
+
+          <View style={styles.signInFooter}>
+            <AccessibleButton
+              label="Already have an account? Sign in"
+              variant="ghost"
+              onPress={() => {
+                void stopVoiceSession();
+                router.replace('/auth/login');
+              }}
+            />
+          </View>
+        </View>
+      )}
     </ScreenShell>
   );
 }
 
 const styles = StyleSheet.create({
-  voicePanel: { padding: 14, borderRadius: 12, borderWidth: 1.5, gap: 10 },
-  voiceHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  voiceControlsRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  meterTrack: { height: 8, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.22)', overflow: 'hidden' },
-  guideBox: { padding: 16, borderRadius: 12, borderWidth: 1, gap: 10 },
-  stepArea: { gap: 10 },
-  label: { fontSize: 14 },
-  input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 14, minHeight: 54 },
-  reviewCard: { padding: 16, borderRadius: 12, gap: 4 },
-  privacyNote: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 10 },
-  errBox: { flexDirection: 'row', gap: 8, padding: 12, borderRadius: 10, alignItems: 'flex-start' },
+  choiceStack: {
+    gap: 14,
+    paddingTop: 8,
+  },
+  choiceHint: {
+    lineHeight: 20,
+    marginBottom: 8,
+  },
+  progressiveContainer: {
+    gap: 18,
+  },
+  progressHeader: {
+    gap: 8,
+  },
+  progressMetaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  progressSegments: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  progressSegment: {
+    flex: 1,
+    height: 4,
+    borderRadius: 2,
+  },
+  voiceHeaderChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 38,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+  },
+  voiceStrip: {
+    borderRadius: 16,
+    padding: 16,
+    gap: 14,
+  },
+  voiceTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  voiceTextCol: {
+    flex: 1,
+    gap: 4,
+  },
+  orbSlot: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voiceControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  voicePillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 40,
+    paddingHorizontal: 16,
+    borderRadius: 999,
+  },
+  voiceLinkBtn: {
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+    marginLeft: 'auto',
+  },
+  alertStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 12,
+    borderRadius: 12,
+  },
+  promptLead: {
+    marginTop: 2,
+  },
+  stepBody: {
+    gap: 14,
+  },
+  input: {
+    minHeight: TOUCH_TARGETS.minControlHeight + 8,
+    borderWidth: 1.5,
+    borderRadius: 14,
+    paddingHorizontal: 16,
+  },
+  passwordWrap: {
+    position: 'relative',
+    justifyContent: 'center',
+  },
+  passwordInput: {
+    paddingRight: 52,
+  },
+  eyeBtn: {
+    position: 'absolute',
+    right: 6,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmValueWrap: {
+    padding: 18,
+    borderRadius: 16,
+    gap: 6,
+  },
+  summaryBlock: {
+    padding: 18,
+    borderRadius: 16,
+    gap: 14,
+  },
+  summaryItem: {
+    gap: 4,
+  },
+  divider: {
+    height: 1,
+  },
+  editLinksRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 28,
+    paddingVertical: 6,
+  },
+  securityBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 14,
+    borderRadius: 14,
+  },
+  signInFooter: {
+    paddingTop: 8,
+  },
 });

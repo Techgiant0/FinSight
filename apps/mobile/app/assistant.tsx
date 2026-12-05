@@ -669,7 +669,7 @@ export default function AssistantScreen() {
             />
           )}
 
-          {isListening && speechCapability.mode === 'audio_recording' ? (
+          {isListening ? (
             <AccessibleButton
               label="Send what I said now"
               variant="ghost"
@@ -702,16 +702,6 @@ export default function AssistantScreen() {
               />
             </View>
           </View>
-
-          <AccessibleButton
-            label="Voice diagnostics"
-            variant="ghost"
-            onPress={async () => {
-              await endConversation();
-              router.push('/voice-diagnostics' as never);
-            }}
-            accessibilityHint="Inspect live microphone status, permission state, speech provider, and audio fallback self-tests"
-          />
 
           <Text style={[styles.hint, { color: palette.muted, fontFamily: TYPOGRAPHY.uiRegular }]}>
             Never speak PINs, OTPs, or passwords. Transfers always require your PIN or fingerprint review.
@@ -800,6 +790,7 @@ const styles = StyleSheet.create({
   pillText: { fontSize: 11 },
   content: {
     flexGrow: 1,
+    paddingTop: 18,
     paddingHorizontal: SPACING.lg,
     paddingBottom: 24,
     gap: 12,

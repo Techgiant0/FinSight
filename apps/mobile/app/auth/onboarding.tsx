@@ -25,6 +25,7 @@ export default function OnboardingWalkthroughScreen() {
 
   return (
     <ScreenShell
+      showAssistantBar={false}
       title="Make FinSight yours"
       subtitle="Choose what feels comfortable today. You can change any setting later."
       footer={<AccessibleButton label="Finish setup" onPress={() => router.replace('/(tabs)')} />}

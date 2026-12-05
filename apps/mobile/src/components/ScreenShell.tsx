@@ -10,9 +10,9 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { ArrowLeft } from 'phosphor-react-native';
-import { PersistentAssistantBar, useFinSight } from '@finsight/accessibility-react-native';
+import { useFinSight } from '@finsight/accessibility-react-native';
 import { SPACING, TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
-import { useAppStore } from '../store/useAppStore.ts';
+import { AskFinSightPill } from './AskFinSightPill.tsx';
 
 interface ScreenShellProps {
   title?: string;
@@ -40,9 +40,8 @@ export function ScreenShell({
   contentStyle,
 }: ScreenShellProps) {
   const router = useRouter();
-  const { palette, preferences, pendingReview } = useFinSight();
+  const { palette, preferences } = useFinSight();
   const sizes = getScaledFontSizes(preferences);
-  const setTransferPreview = useAppStore((s) => s.setTransferPreview);
 
   const handleBack = () => {
     if (onBack) {
@@ -114,9 +113,10 @@ export function ScreenShell({
 
         <View style={styles.toolbarRight}>
           {rightSlot}
+          {showAssistantBar ? <AskFinSightPill /> : null}
           <View style={[styles.demoPill, { backgroundColor: palette.demoBadgeBg }]}>
             <Text style={[styles.demoText, { color: palette.demoBadgeText, fontFamily: TYPOGRAPHY.uiSemiBold }]}>
-              Demo account
+              Demo
             </Text>
           </View>
         </View>
@@ -138,18 +138,6 @@ export function ScreenShell({
         <View style={[styles.footer, { backgroundColor: palette.paper, borderTopColor: palette.line }]}>
           {footer}
         </View>
-      ) : null}
-
-      {showAssistantBar ? (
-        <PersistentAssistantBar
-          onOpenFullAssistant={() => router.push('/assistant')}
-          onStartAuthForPreview={() => {
-            if (pendingReview) {
-              setTransferPreview(pendingReview);
-              router.push('/transfer/review');
-            }
-          }}
-        />
       ) : null}
     </SafeAreaView>
   );

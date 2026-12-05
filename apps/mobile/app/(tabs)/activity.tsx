@@ -6,13 +6,13 @@ import { useQuery } from '@tanstack/react-query';
 import { MagnifyingGlass } from 'phosphor-react-native';
 import {
   AccessibleButton,
-  PersistentAssistantBar,
   useFinSight,
   useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { SPACING, TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
 import { bankingSimulator } from '../../src/lib/bankingClient.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
+import { AskFinSightPill } from '../../src/components/AskFinSightPill.tsx';
 import { TransactionRow } from '../../src/components/TransactionRow.tsx';
 
 type FilterKind = 'all' | 'debit' | 'credit';
@@ -43,12 +43,15 @@ export default function ActivityScreen() {
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: palette.paper }]} edges={['top', 'left', 'right']}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        <Text
-          accessibilityRole="header"
-          style={[styles.h1, { color: palette.ink, fontSize: sizes.h1, fontFamily: TYPOGRAPHY.uiBold }]}
-        >
-          Activity
-        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <Text
+            accessibilityRole="header"
+            style={[styles.h1, { color: palette.ink, fontSize: sizes.h1, fontFamily: TYPOGRAPHY.uiBold }]}
+          >
+            Activity
+          </Text>
+          <AskFinSightPill />
+        </View>
         <Text style={[styles.sub, { color: palette.muted, fontSize: sizes.sub, fontFamily: TYPOGRAPHY.uiRegular }]}>
           Your money, clearly recorded.
         </Text>
@@ -125,7 +128,6 @@ export default function ActivityScreen() {
           onPress={() => router.push('/statements')}
         />
       </ScrollView>
-      <PersistentAssistantBar onOpenFullAssistant={() => router.push('/assistant')} />
     </SafeAreaView>
   );
 }

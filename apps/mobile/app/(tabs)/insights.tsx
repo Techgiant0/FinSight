@@ -6,7 +6,6 @@ import { useQuery } from '@tanstack/react-query';
 import {
   AccessibleAmountText,
   AccessibleButton,
-  PersistentAssistantBar,
   useFinSight,
   useScreenContext,
 } from '@finsight/accessibility-react-native';
@@ -14,6 +13,7 @@ import { SPACING, TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsigh
 import { formatNaira } from '@finsight/shared-types';
 import { bankingSimulator } from '../../src/lib/bankingClient.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
+import { AskFinSightPill } from '../../src/components/AskFinSightPill.tsx';
 
 export default function InsightsScreen() {
   const router = useRouter();
@@ -38,12 +38,15 @@ export default function InsightsScreen() {
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: palette.paper }]} edges={['top', 'left', 'right']}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        <Text
-          accessibilityRole="header"
-          style={[styles.h1, { color: palette.ink, fontSize: sizes.h1, fontFamily: TYPOGRAPHY.uiBold }]}
-        >
-          Spending overview
-        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <Text
+            accessibilityRole="header"
+            style={[styles.h1, { color: palette.ink, fontSize: sizes.h1, fontFamily: TYPOGRAPHY.uiBold }]}
+          >
+            Insights
+          </Text>
+          <AskFinSightPill />
+        </View>
         <Text style={{ color: palette.muted, fontSize: 13, fontFamily: TYPOGRAPHY.uiRegular }}>
           {summary?.periodLabel ?? 'This month'} · Sample insights
         </Text>
@@ -135,13 +138,7 @@ export default function InsightsScreen() {
           variant="secondary"
           onPress={() => router.push('/services/education')}
         />
-        <AccessibleButton
-          label="Ask FinSight about spending"
-          variant="accent"
-          onPress={() => router.push('/assistant')}
-        />
       </ScrollView>
-      <PersistentAssistantBar onOpenFullAssistant={() => router.push('/assistant')} />
     </SafeAreaView>
   );
 }

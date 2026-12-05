@@ -77,7 +77,7 @@ export default function ResetPasswordScreen() {
   };
 
   return (
-    <ScreenShell title="Set new password" subtitle="Enter your email recovery code and choose a strong password.">
+    <ScreenShell showAssistantBar={false} title="Set new password" subtitle="Enter your email recovery code and choose a strong password.">
       {cloudConfigured ? (
         <>
           <View style={styles.field}>

@@ -3,13 +3,13 @@
     "name": "FinSight",
     "slug": "finsight",
     "scheme": "finsight",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "automatic",
     "android": {
       "package": "ng.finsight.mobile",
-      "versionCode": 3,
+      "versionCode": 4,
       "icon": "./assets/images/icon.png",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",

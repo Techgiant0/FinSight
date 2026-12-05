@@ -1,37 +1,41 @@
 import React from 'react';
-import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { ArrowRight } from 'phosphor-react-native';
+import { ArrowRight, Ear, Microphone, SlidersHorizontal } from 'phosphor-react-native';
 import {
   AccessibleButton,
-  FirstLaunchAccessibilityCard,
-  PersistentAssistantBar,
   useFinSight,
   useScreenContext,
 } from '@finsight/accessibility-react-native';
-import { SPACING, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
+import { SPACING, TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
 import { useAppStore } from '../src/store/useAppStore.ts';
 
 export default function WelcomeScreen() {
   const router = useRouter();
-  const { palette, preferences } = useFinSight();
+  const { palette, preferences, updatePreferences, isScreenReaderActive } = useFinSight();
   const sizes = getScaledFontSizes(preferences);
   const enterDemoAccount = useAppStore((s) => s.enterDemoAccount);
+
+  const isLowVision = preferences.interactionMode === 'low_vision';
+  const showWave = preferences.interactionMode === 'standard' && !preferences.highContrast;
+  const screenReaderActive = isScreenReaderActive;
 
   useScreenContext({
     screenId: 'welcome',
     title: 'Welcome to FinSight',
     summary:
-      'FinSight is an accessible banking companion. Choose Voice-first, Low-vision, or Standard mode, then register, sign in, or explore the demo account.',
+      'FinSight is a voice-first, TalkBack-ready Nigerian demo banking app. Create an account, sign in, explore the simulated demo, or open accessibility options.',
     availableActions: [
-      'Hear welcome and navigation guide',
-      'Choose Voice-first, Low-vision, or Standard mode',
-      'Get started (guided accessible account creation)',
+      'Create an account',
+      'Guide me by voice',
       'Sign in',
-      'Explore demo',
+      'Explore demo account',
+      'Accessibility options',
     ],
-    nextStepHint: 'Select your preferred interaction mode above, then tap Get started to create an account or Explore demo.',
+    nextStepHint: screenReaderActive
+      ? 'Double-tap Guide me by voice for spoken step-by-step registration, or Create an account to choose.'
+      : 'Tap Create an account to register, Sign in, or Explore demo account.',
   });
 
   const handleExploreDemo = () => {
@@ -40,8 +44,8 @@ export default function WelcomeScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.root, { backgroundColor: palette.paper }]}>
-      <ScrollView contentContainerStyle={styles.container}>
+    <SafeAreaView style={[styles.root, { backgroundColor: palette.paper }]} edges={['top', 'left', 'right', 'bottom']}>
+      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
         <View style={styles.brandbar}>
           <Text
             accessibilityRole="header"
@@ -49,14 +53,55 @@ export default function WelcomeScreen() {
           >
             FinSight
           </Text>
-          <View style={[styles.demoPill, { backgroundColor: palette.demoBadgeBg }]}>
-            <Text style={[styles.demoText, { color: palette.demoBadgeText, fontFamily: TYPOGRAPHY.uiSemiBold }]}>
-              Interactive demo
+
+          <Pressable
+            onPress={() => router.push('/settings/accessibility')}
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel="Accessibility options"
+            accessibilityHint="Choose interaction mode, text size, contrast, or spoken guidance"
+            style={[styles.a11yPill, { backgroundColor: palette.soft }]}
+          >
+            <SlidersHorizontal size={16} color={palette.brand} weight="bold" />
+            <Text style={[styles.a11yPillText, { color: palette.brand, fontFamily: TYPOGRAPHY.uiSemiBold }]}>
+              Accessibility
             </Text>
-          </View>
+          </Pressable>
         </View>
 
-        {preferences.interactionMode === 'standard' ? (
+        {screenReaderActive ? (
+          <View
+            accessible
+            accessibilityRole="summary"
+            style={[
+              styles.talkbackIntro,
+              {
+                backgroundColor: palette.soft,
+                borderColor: palette.brand,
+                borderWidth: preferences.highContrast ? 2 : 1,
+              },
+            ]}
+          >
+            <View style={styles.talkbackRow}>
+              <Ear size={20} color={palette.brand} weight="bold" />
+              <Text style={[styles.talkbackTitle, { color: palette.ink, fontSize: sizes.sub, fontFamily: TYPOGRAPHY.uiBold }]}>
+                Screen reader ready
+              </Text>
+            </View>
+            <Text style={{ color: palette.muted, fontSize: sizes.body - 1, lineHeight: 21, fontFamily: TYPOGRAPHY.uiRegular }}>
+              FinSight works naturally with TalkBack. You can set up your account step by step by voice or keypad.
+            </Text>
+            <AccessibleButton
+              label="Guide me by voice"
+              variant="accent"
+              leftIcon={<Microphone size={20} color={palette.onAccent} weight="fill" />}
+              onPress={() => router.push('/auth/register?voice=1' as never)}
+              accessibilityHint="Start voice-guided account creation with spoken prompts"
+            />
+          </View>
+        ) : null}
+
+        {showWave ? (
           <Image
             source={require('../assets/images/finsight-wave.png')}
             style={styles.wave}
@@ -65,67 +110,99 @@ export default function WelcomeScreen() {
           />
         ) : null}
 
-        <Text
-          accessibilityRole="header"
-          style={[
-            styles.headline,
-            { color: palette.ink, fontSize: sizes.h1 + 2, fontFamily: TYPOGRAPHY.uiBold },
-          ]}
-        >
-          {'Banking that\nmoves with you.'}
-        </Text>
+        <View style={styles.heroCopy}>
+          <Text
+            accessibilityRole="header"
+            style={[
+              styles.headline,
+              {
+                color: palette.ink,
+                fontSize: isLowVision ? sizes.h1 + 4 : sizes.h1 + 2,
+                lineHeight: isLowVision ? sizes.h1 + 12 : sizes.h1 + 8,
+                fontFamily: TYPOGRAPHY.uiBold,
+              },
+            ]}
+          >
+            {'Banking beyond\nsight.'}
+          </Text>
 
-        <Text
-          style={[
-            styles.sub,
-            { color: palette.muted, fontSize: sizes.sub, fontFamily: TYPOGRAPHY.uiRegular },
-          ]}
-        >
-          Your balance, your transfers, your voice. Built for blind, low-vision, and sighted people across Nigeria.
-        </Text>
-
-        {/* First-Launch Accessibility Discovery & Mode Selector (available BEFORE registration) */}
-        <FirstLaunchAccessibilityCard
-          onStartVoiceGuidedSetup={() => router.push('/auth/register?voice=1' as never)}
-          onContinueStandard={() => router.push('/auth/register')}
-          onOpenAccessibilitySettings={() => router.push('/settings/accessibility')}
-        />
+          <Text
+            style={[
+              styles.sub,
+              {
+                color: palette.muted,
+                fontSize: sizes.sub,
+                lineHeight: sizes.sub + 7,
+                fontFamily: TYPOGRAPHY.uiRegular,
+              },
+            ]}
+          >
+            Your naira balance, transfers, and spoken assistant in one calm Nigerian app. All demo funds are simulated.
+          </Text>
+        </View>
 
         <View style={styles.actions}>
           <AccessibleButton
-            label="Get started (Guided Registration)"
+            label="Create an account"
             onPress={() => router.push('/auth/register')}
             rightIcon={<ArrowRight size={20} color={palette.onBrand} weight="bold" />}
-            accessibilityHint="Opens step-by-step accessible registration with voice and screen reader guidance"
+            accessibilityHint="Choose voice-guided or manual setup for a new demo account"
           />
           <AccessibleButton
             label="Sign in"
             variant="secondary"
             onPress={() => router.push('/auth/login')}
-            accessibilityHint="Sign in with email, password, or biometrics"
+            accessibilityHint="Sign in to an existing FinSight account"
           />
           <AccessibleButton
-            label="Explore demo (₦128,450.00)"
-            variant="accent"
+            label="Explore demo"
+            variant="ghost"
             onPress={handleExploreDemo}
-            accessibilityHint="Enter the preconfigured Simon Samuel demo account immediately"
-          />
-          <AccessibleButton
-            label="Partner SDK demo: NairaTrust Bank"
-            variant="ghost"
-            onPress={() => router.push('/partner-demo')}
-            accessibilityHint="Demonstrates the same FinSight Accessibility SDK running inside a second fictional bank"
-          />
-          <AccessibleButton
-            label="Voice diagnostics & setup help"
-            variant="ghost"
-            onPress={() => router.push('/voice-diagnostics' as never)}
-            accessibilityHint="Inspect microphone permissions, live speech capture, audio fallback, and spoken feedback health"
+            accessibilityHint="Open the pre-loaded interactive Nigerian banking demo immediately"
           />
         </View>
-      </ScrollView>
 
-      <PersistentAssistantBar onOpenFullAssistant={() => router.push('/assistant')} />
+        <View style={styles.footerPrefs}>
+          <Text style={[styles.footerLabel, { color: palette.muted, fontFamily: TYPOGRAPHY.uiRegular }]}>
+            Spoken language:
+          </Text>
+          <View style={styles.langSwitch}>
+            {([
+              ['en-NG', 'English (NG)'],
+              ['pcm-NG', 'Pidgin'],
+            ] as const).map(([code, label]) => {
+              const active = preferences.preferredLanguage === code;
+              return (
+                <Pressable
+                  key={code}
+                  onPress={() => updatePreferences({ preferredLanguage: code })}
+                  accessible
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={`Prefer ${label}`}
+                  style={[
+                    styles.langChip,
+                    {
+                      backgroundColor: active ? palette.brand : 'transparent',
+                      borderColor: active ? palette.brand : palette.line,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      color: active ? palette.onBrand : palette.muted,
+                      fontSize: 13,
+                      fontFamily: TYPOGRAPHY.uiSemiBold,
+                    }}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -135,38 +212,79 @@ const styles = StyleSheet.create({
   container: {
     flexGrow: 1,
     paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.md,
-    gap: 14,
+    paddingTop: 14,
+    paddingBottom: 28,
+    gap: 20,
+    justifyContent: 'space-between',
   },
   brandbar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    minHeight: TOUCH_TARGETS.minControlHeight,
   },
   wordmark: {
-    fontSize: 27,
-    letterSpacing: -1.2,
+    fontSize: 28,
+    letterSpacing: -0.6,
   },
-  demoPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 6,
+  a11yPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: TOUCH_TARGETS.minControlHeight,
+    paddingHorizontal: 14,
+    borderRadius: 999,
   },
-  demoText: { fontSize: 11 },
+  a11yPillText: {
+    fontSize: 13,
+  },
+  talkbackIntro: {
+    padding: 16,
+    borderRadius: 16,
+    gap: 10,
+  },
+  talkbackRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  talkbackTitle: {},
   wave: {
     width: '100%',
-    height: 150,
-    borderRadius: 12,
+    height: 156,
+    borderRadius: 20,
+  },
+  heroCopy: {
+    gap: 10,
   },
   headline: {
-    letterSpacing: -1.1,
-    lineHeight: 36,
+    letterSpacing: -0.9,
   },
-  sub: {
-    lineHeight: 23,
-  },
+  sub: {},
   actions: {
-    paddingTop: 8,
+    gap: 12,
+  },
+  footerPrefs: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
     gap: 10,
+    paddingTop: 4,
+  },
+  footerLabel: {
+    fontSize: 13,
+  },
+  langSwitch: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  langChip: {
+    minHeight: 38,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

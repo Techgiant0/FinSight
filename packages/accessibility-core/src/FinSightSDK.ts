@@ -159,8 +159,15 @@ export class FinSightSDK {
   private recentTurns: Array<{ role: 'user' | 'assistant'; text: string }> = [];
   private activeConversationParams?: {
     source?: string;
+    purpose?: 'standard' | 'onboarding';
+    openingPrompt?: string;
     onPartial?: (text: string) => void;
     onTurn?: (res: AssistantTurnResult) => void;
+    onCustomTranscript?: (transcript: string) => Promise<{
+      replyText?: string;
+      continueListening?: boolean;
+      pause?: boolean;
+    } | void>;
     onError?: (error: FinSightError) => void;
     onRecoveryNote?: (message: string) => void;
   };
@@ -469,7 +476,14 @@ export class FinSightSDK {
       throw err;
     }
 
-    this.voiceStateMachine.updateRuntimeSnapshot({ micPermissionStatus: 'granted' });
+    this.voiceStateMachine.updateRuntimeSnapshot({
+      micPermissionStatus: 'granted',
+      meterSampleCount: 0,
+      activeMeterSamples: 0,
+      peakAmplitudeDb: -60,
+      audioFileBytes: 0,
+      nonEmptyAudioVerified: false,
+    });
 
     // Timeout protection so no STT failure can leave UI stuck in listening/transcribing
     this.voiceStateMachine.setTimeoutWatchdog(25_000, sessionId, () => {
@@ -683,8 +697,15 @@ export class FinSightSDK {
 
   public async startConversation(params?: {
     source?: string;
+    purpose?: 'standard' | 'onboarding';
+    openingPrompt?: string;
     onPartial?: (text: string) => void;
     onTurn?: (res: AssistantTurnResult) => void;
+    onCustomTranscript?: (transcript: string) => Promise<{
+      replyText?: string;
+      continueListening?: boolean;
+      pause?: boolean;
+    } | void>;
     onError?: (error: FinSightError) => void;
     onRecoveryNote?: (message: string) => void;
   }): Promise<void> {
@@ -709,6 +730,22 @@ export class FinSightSDK {
       sessionTurnCount: 0,
       consecutiveErrorCount: 0,
     });
+    if (params?.openingPrompt && !this.screenContext.requiresAuth) {
+      this.voiceStateMachine.transition('speaking', { providerId: this.tts?.id ?? 'tts' });
+      this.voiceStateMachine.updateRuntimeSnapshot({
+        ttsStatus: 'speaking',
+        ttsLocale: this.preferences.preferredLanguage,
+      });
+      await this.coordinator.announce({ text: params.openingPrompt, priority: 'interrupt' });
+      if (this.tts?.waitForIdle) {
+        this.voiceStateMachine.updateRuntimeSnapshot({ ttsStatus: 'waiting_idle' });
+        await this.tts.waitForIdle(12_000);
+      }
+      if (convGen !== this.conversationGeneration || this.disposed || !this.conversationActive || this.conversationMuted) {
+        return;
+      }
+      this.voiceStateMachine.updateRuntimeSnapshot({ ttsStatus: 'completed' });
+    }
     await this.runConversationTurn(convGen);
   }
 
@@ -835,7 +872,7 @@ export class FinSightSDK {
       const captureGen = this.listeningGeneration + 1;
       await this.captureSpeechInput({
         source: params?.source ?? this.screenContext.screenId,
-        purpose: 'standard',
+        purpose: params?.purpose ?? 'standard',
         onPartial: (partial) => {
           if (convGen === this.conversationGeneration) {
             params?.onPartial?.(partial);
@@ -906,6 +943,53 @@ export class FinSightSDK {
             consecutiveErrorCount: 0,
             sessionTurnCount: this.sessionTurnCount,
           });
+
+          if (params?.onCustomTranscript) {
+            const customOutcome = await params.onCustomTranscript(transcript);
+            if (convGen !== this.conversationGeneration || this.disposed) {
+              this.conversationTurnInFlight = false;
+              return;
+            }
+            if (customOutcome?.replyText) {
+              this.voiceStateMachine.transition('speaking', { providerId: this.tts?.id ?? 'tts' });
+              this.voiceStateMachine.updateRuntimeSnapshot({
+                ttsStatus: 'speaking',
+                ttsLocale: this.preferences.preferredLanguage,
+              });
+              await this.coordinator.announce({
+                text: customOutcome.replyText,
+                priority: 'interrupt',
+              });
+              if (this.tts?.waitForIdle) {
+                this.voiceStateMachine.updateRuntimeSnapshot({ ttsStatus: 'waiting_idle' });
+                await this.tts.waitForIdle(15_000);
+              }
+            }
+            if (convGen !== this.conversationGeneration || this.disposed) {
+              this.conversationTurnInFlight = false;
+              return;
+            }
+            this.voiceStateMachine.updateRuntimeSnapshot({ ttsStatus: 'completed' });
+            this.conversationTurnInFlight = false;
+            if (customOutcome?.pause) {
+              this.conversationMuted = true;
+              this.voiceStateMachine.updateRuntimeSnapshot({ isMuted: true });
+              this.voiceStateMachine.transition('paused');
+              return;
+            }
+            if (
+              this.conversationActive &&
+              !this.conversationMuted &&
+              !this.screenContext.requiresAuth &&
+              customOutcome?.continueListening !== false
+            ) {
+              this.voiceStateMachine.transition('awaiting_follow_up');
+              this.scheduleNextConversationTurn(convGen, 240);
+            } else {
+              this.voiceStateMachine.transition('idle');
+            }
+            return;
+          }
 
           const result = await this.processUserUtterance(transcript, { speakReply: false });
           if (convGen !== this.conversationGeneration || this.disposed) {

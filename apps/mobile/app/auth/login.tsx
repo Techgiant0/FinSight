@@ -178,7 +178,7 @@ export default function LoginScreen() {
   };
 
   return (
-    <ScreenShell showAssistantBar={!isPasswordFocused} title="Welcome back" subtitle="Sign in without visual CAPTCHA barriers.">
+    <ScreenShell showAssistantBar={false} title="Welcome back" subtitle="Sign in without visual CAPTCHA barriers.">
       {/* Voice-assisted Sign-in Guidance (allows email & navigation; never captures passwords) */}
       <View
         style={[
@@ -354,11 +354,6 @@ export default function LoginScreen() {
           enterDemoAccount('demo');
           router.replace('/(tabs)');
         }}
-      />
-      <AccessibleButton
-        label="Open Voice Diagnostics"
-        variant="ghost"
-        onPress={() => router.push('/voice-diagnostics' as never)}
       />
     </ScreenShell>
   );
