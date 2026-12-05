@@ -134,23 +134,25 @@ export function PersistentAssistantBar({
   const isVoiceFirst = preferences.interactionMode === 'voice_first';
 
   const primaryLabel =
-    voiceState === 'initializing' || voiceState === 'requesting_permission'
-      ? 'Preparing mic…'
+    voiceState === 'connecting' || voiceState === 'initializing' || voiceState === 'requesting_permission'
+      ? 'Connecting mic…'
       : voiceState === 'listening'
-        ? "I'm listening… Tap to stop"
+        ? "Listening… Tap when done"
         : voiceState === 'speech_detected'
-          ? 'Hearing you… Tap to stop'
+          ? 'Hearing you…'
           : voiceState === 'transcribing'
-            ? 'Transcribing…'
-            : voiceState === 'processing'
-              ? 'One moment…'
+            ? 'Understanding…'
+            : voiceState === 'processing' || voiceState === 'recovering'
+              ? 'Thinking…'
               : voiceState === 'speaking'
-                ? 'Speaking… Tap to stop'
-                : isVoiceFirst
-                  ? 'Talk to FinSight'
-                  : isLowVision
-                    ? 'Talk / Ask'
-                    : 'Talk to FinSight';
+                ? 'Speaking… Tap to interrupt'
+                : voiceState === 'paused'
+                  ? 'Muted · Tap to resume'
+                  : isVoiceFirst
+                    ? 'Talk to FinSight'
+                    : isLowVision
+                      ? 'Talk / Ask'
+                      : 'Talk to FinSight';
 
   return (
     <View

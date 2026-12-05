@@ -91,6 +91,7 @@ export function FirstLaunchAccessibilityCard({
               interactionMode: 'voice_first',
               spokenGuidanceEnabled: true,
               autoContinueListening: true,
+              speakSensitiveInfo: true,
               hasCompletedFirstLaunch: true,
             });
             onStartVoiceGuidedSetup();

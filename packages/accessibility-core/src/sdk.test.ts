@@ -474,3 +474,212 @@ test('captureSpeechInput tracks real start confirmation, permission denial recov
 
   await sdk.dispose();
 });
+
+test('continuous conversation handles 10 consecutive turns without manual mic restart and caches granted permission', async () => {
+  const scriptedUtterances = [
+    'How far',
+    'How much I get for my account?',
+    'Send David 5k',
+    'The first one',
+    'Wait, make it 3000',
+    'How much go remain?',
+    'Cancel that',
+    'Switch to English',
+    'Wait, just tell me the last one',
+    'End conversation',
+  ];
+  let idx = 0;
+  let permissionStatusCalls = 0;
+  let requestPermissionCalls = 0;
+  let listenCalls = 0;
+  let abortCalls = 0;
+  const spokenReplies: string[] = [];
+  let permGranted = false;
+
+  const sdk = FinSightSDK.init({
+    bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }),
+    initialPreferences: { autoContinueListening: true, speakSensitiveInfo: true },
+    ttsProvider: {
+      id: 'conv-test-tts',
+      speak: async (text) => {
+        spokenReplies.push(text);
+      },
+      stop: async () => {},
+      isSpeaking: async () => false,
+    },
+    sttProvider: {
+      id: 'conv-test-stt',
+      mode: 'audio_recording',
+      isAvailable: async () => true,
+      getPermissionStatus: async () => {
+        permissionStatusCalls += 1;
+        return permGranted ? 'granted' : 'undetermined';
+      },
+      requestPermission: async () => {
+        requestPermissionCalls += 1;
+        permGranted = true;
+        return true;
+      },
+      startListening: async (_lang, cb) => {
+        listenCalls += 1;
+        cb.onListeningStart?.();
+        const phrase = scriptedUtterances[idx++];
+        if (phrase) {
+          queueMicrotask(() => {
+            void cb.onFinalResult(phrase);
+          });
+        }
+      },
+      stopListening: async () => {},
+      abort: async () => {
+        abortCalls += 1;
+      },
+    },
+  });
+
+  const turns: Array<{ transcript?: string; replyText: string }> = [];
+  await sdk.startConversation({
+    source: 'continuous_10_turn_test',
+    onTurn: (res) => {
+      turns.push({ transcript: res.transcript, replyText: res.replyText });
+    },
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    const started = Date.now();
+    const check = setInterval(() => {
+      if (turns.length === 10 && sdk.voiceStateMachine.getState() === 'session_ended') {
+        clearInterval(check);
+        resolve();
+      } else if (Date.now() - started > 4500) {
+        clearInterval(check);
+        reject(new Error(`Timed out at ${turns.length} turns; state=${sdk.voiceStateMachine.getState()}`));
+      }
+    }, 30);
+  });
+
+  assert.equal(turns.length, 10);
+  assert.equal(requestPermissionCalls, 1);
+  assert.ok(permissionStatusCalls >= 10);
+  assert.equal(listenCalls, 10);
+  assert.ok(abortCalls >= 10);
+  assert.equal(sdk.isConversationActive(), false);
+  assert.equal(sdk.getVoiceRuntimeSnapshot().sessionTurnCount, 10);
+  assert.ok(turns[1]?.replyText.includes('You get'));
+  assert.ok(turns[3]?.replyText.includes('David Adeyemi'));
+  assert.ok(turns[4]?.replyText.includes('three thousand naira'));
+  assert.ok(turns[5]?.replyText.includes('remain'));
+  assert.ok(turns[8]?.replyText.includes('transaction'));
+  assert.ok(spokenReplies.length >= 10);
+
+  await sdk.dispose();
+});
+
+test('continuous conversation handles mute/unmute, interruption, capped error recovery, typed isolation, TalkBack, and PIN safety', async () => {
+  let handlers!: STTCallbacks;
+  let errorMode = false;
+  let listenCount = 0;
+  let stopTtsCalls = 0;
+  const talkbackAnnouncements: string[] = [];
+
+  const sdk = FinSightSDK.init({
+    bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }),
+    initialPreferences: { autoContinueListening: true, speakSensitiveInfo: true },
+    screenReaderAnnounceFn: (msg) => {
+      talkbackAnnouncements.push(msg);
+    },
+    ttsProvider: {
+      id: 'ctrl-test-tts',
+      speak: async () => {},
+      stop: async () => {
+        stopTtsCalls += 1;
+      },
+      isSpeaking: async () => false,
+    },
+    sttProvider: {
+      id: 'ctrl-test-stt',
+      mode: 'audio_recording',
+      isAvailable: async () => true,
+      getPermissionStatus: async () => 'granted',
+      requestPermission: async () => true,
+      startListening: async (_lang, cb) => {
+        listenCount += 1;
+        handlers = cb;
+        cb.onListeningStart?.();
+        if (errorMode) {
+          queueMicrotask(() => cb.onError('Network unavailable', 'NETWORK_ERROR'));
+        }
+      },
+      stopListening: async () => {},
+      abort: async () => {},
+    },
+  });
+
+  // 1. Typed turn must NEVER unexpectedly activate the microphone
+  const typed = await sdk.processUserUtterance('What is my balance?');
+  assert.ok(typed.replyText.includes('one hundred'));
+  assert.equal(listenCount, 0);
+
+  // 2. Start conversation -> Mute -> Unmute -> Interrupt
+  await sdk.startConversation({ source: 'ctrl_test' });
+  assert.equal(sdk.isConversationActive(), true);
+  assert.equal(listenCount, 1);
+
+  await sdk.muteConversation();
+  assert.equal(sdk.isConversationMuted(), true);
+  assert.equal(sdk.voiceStateMachine.getState(), 'paused');
+
+  await sdk.unmuteConversation();
+  assert.equal(sdk.isConversationMuted(), false);
+  assert.equal(listenCount, 2);
+
+  await sdk.interruptConversation();
+  assert.ok(stopTtsCalls >= 1);
+  assert.equal(listenCount, 3);
+
+  // 3. Controlled recovery caps at 2 consecutive errors and pauses cleanly (no endless loop!)
+  errorMode = true;
+  handlers.onError('Speech recognition glitch', 'NETWORK_ERROR');
+  await new Promise<void>((resolve, reject) => {
+    const start = Date.now();
+    const timer = setInterval(() => {
+      if (sdk.isConversationMuted() && sdk.voiceStateMachine.getState() === 'paused') {
+        clearInterval(timer);
+        resolve();
+      } else if (Date.now() - start > 3000) {
+        clearInterval(timer);
+        reject(new Error(`Expected recovery pause, state=${sdk.voiceStateMachine.getState()}`));
+      }
+    }, 30);
+  });
+  const countAfterCap = listenCount;
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(listenCount, countAfterCap);
+
+  // 4. TalkBack routing & PIN screen lock
+  sdk.coordinator.setScreenReaderEnabled(true);
+  sdk.updatePreferences({ assistantSpeechEnabled: false });
+  await sdk.processUserUtterance('How much have I saved?');
+  assert.ok(talkbackAnnouncements.some((m) => m.includes('saved')));
+
+  sdk.registerScreenContext({
+    screenId: 'transfer_pin',
+    title: 'Authorise Transfer',
+    summary: 'Enter 4-digit PIN',
+    availableActions: ['Enter PIN'],
+    requiresAuth: true,
+  });
+  let pinErrCode = '';
+  await sdk.startConversation({
+    onError: (err) => {
+      pinErrCode = err.code;
+    },
+  });
+  // Unmuted conversation on requiresAuth must not open mic
+  assert.equal(listenCount, countAfterCap);
+  assert.equal(pinErrCode, '');
+
+  await sdk.endConversation();
+  assert.equal(sdk.voiceStateMachine.getState(), 'session_ended');
+  await sdk.dispose();
+});

@@ -44,6 +44,7 @@ interface ExpoAudioRecorderLike {
   prepareToRecordAsync: (opts?: Record<string, unknown>) => Promise<void>;
   record: (opts?: Record<string, unknown>) => void;
   stop: () => Promise<void>;
+  release?: () => void;
   getStatus: () => {
     canRecord?: boolean;
     isRecording?: boolean;
@@ -127,6 +128,24 @@ function buildListeningCueDataUri(): string {
 }
 
 let cachedListeningCueUri: string | null = null;
+let activeCuePlayer: { remove?: () => void; pause?: () => void } | null = null;
+let activeCueTimer: ReturnType<typeof setTimeout> | undefined;
+
+function releaseListeningCuePlayer(): void {
+  if (activeCueTimer) {
+    clearTimeout(activeCueTimer);
+    activeCueTimer = undefined;
+  }
+  if (activeCuePlayer) {
+    try {
+      activeCuePlayer.pause?.();
+      activeCuePlayer.remove?.();
+    } catch {
+      // Ignore cleanup failures
+    }
+    activeCuePlayer = null;
+  }
+}
 
 function loadOptionalExpoAudio(): ExpoAudioLike | null {
   try {
@@ -144,19 +163,28 @@ function loadOptionalExpoAudio(): ExpoAudioLike | null {
 export async function playListeningCueSound(): Promise<void> {
   if (Platform.OS === 'web') return;
   try {
+    releaseListeningCuePlayer();
     const audio = loadOptionalExpoAudio();
     if (!audio?.createAudioPlayer) return;
     cachedListeningCueUri ??= buildListeningCueDataUri();
     const player = audio.createAudioPlayer({ uri: cachedListeningCueUri });
+    activeCuePlayer = player as { remove?: () => void; pause?: () => void };
     player.volume = 0.65;
     player.play();
-    setTimeout(() => {
-      try {
-        player.remove?.();
-      } catch {
-        // Ignore cleanup failures
+    activeCueTimer = setTimeout(() => {
+      if (activeCuePlayer === player) {
+        releaseListeningCuePlayer();
+      } else {
+        try {
+          player.remove?.();
+        } catch {
+          // Ignore cleanup failures
+        }
       }
-    }, 500);
+    }, 350);
+    if (typeof (activeCueTimer as { unref?: () => void }).unref === 'function') {
+      (activeCueTimer as { unref: () => void }).unref();
+    }
   } catch {
     // Graceful no-op when audio playback unavailable
   }
@@ -223,6 +251,7 @@ export class ExpoTTSProvider implements TTSProvider {
   public readonly id = 'expo-speech';
   private playbackListeners = new Set<() => void>();
   private speakingFlag = false;
+  private speechGeneration = 0;
   private cachedVoices: TTSVoiceInfo[] | null = null;
 
   public async getAvailableVoices(): Promise<TTSVoiceInfo[]> {
@@ -292,7 +321,10 @@ export class ExpoTTSProvider implements TTSProvider {
     return () => this.playbackListeners.delete(listener);
   }
 
-  private notifyPlaybackDone(): void {
+  private notifyPlaybackDone(expectedGen?: number): void {
+    if (expectedGen !== undefined && expectedGen !== this.speechGeneration) {
+      return;
+    }
     this.speakingFlag = false;
     for (const cb of this.playbackListeners) {
       cb();
@@ -301,7 +333,7 @@ export class ExpoTTSProvider implements TTSProvider {
 
   public async waitForIdle(timeoutMs = 15_000): Promise<void> {
     if (!(await this.isSpeaking())) return;
-    return new Promise((resolve) => {
+    await new Promise<void>((resolve) => {
       let finished = false;
       const done = () => {
         if (finished) return;
@@ -315,11 +347,17 @@ export class ExpoTTSProvider implements TTSProvider {
         this.speakingFlag = false;
         done();
       }, timeoutMs);
+      if (typeof (timer as { unref?: () => void }).unref === 'function') {
+        (timer as { unref: () => void }).unref();
+      }
     });
+    // Allow Android AudioManager a brief settle window after Speech stops speaking
+    await new Promise((r) => setTimeout(r, 120));
   }
 
   public async speak(text: string, options?: TTSSpeakOptions): Promise<void> {
     await this.stop();
+    const gen = ++this.speechGeneration;
     const audio = loadOptionalExpoAudio();
     if (audio?.setAudioModeAsync) {
       try {
@@ -331,10 +369,12 @@ export class ExpoTTSProvider implements TTSProvider {
         // Ignore audio mode handoff failure
       }
     }
+    if (gen !== this.speechGeneration) return;
     const voices = await this.getAvailableVoices();
     const chosenVoice = this.pickBestVoice(voices, options?.voiceId);
     const targetLocale =
       chosenVoice?.language || (options?.language === 'pcm-NG' ? 'en-NG' : (options?.language ?? 'en-NG'));
+    if (gen !== this.speechGeneration) return;
 
     return new Promise((resolve) => {
       let settled = false;
@@ -353,39 +393,44 @@ export class ExpoTTSProvider implements TTSProvider {
           rate: options?.rate ?? 0.95,
           pitch: options?.pitch ?? 1.0,
           onStart: () => {
+            if (gen !== this.speechGeneration) return;
             options?.onStart?.();
             clearTimeout(safetyTimer);
             settleStart();
           },
           onDone: () => {
-            options?.onDone?.();
             clearTimeout(safetyTimer);
             settleStart();
-            this.notifyPlaybackDone();
+            if (gen !== this.speechGeneration) return;
+            options?.onDone?.();
+            this.notifyPlaybackDone(gen);
           },
           onStopped: () => {
-            options?.onStopped?.();
             clearTimeout(safetyTimer);
             settleStart();
-            this.notifyPlaybackDone();
+            if (gen !== this.speechGeneration) return;
+            options?.onStopped?.();
+            this.notifyPlaybackDone(gen);
           },
           onError: (err) => {
-            options?.onError?.(err);
             clearTimeout(safetyTimer);
             settleStart();
-            this.notifyPlaybackDone();
+            if (gen !== this.speechGeneration) return;
+            options?.onError?.(err);
+            this.notifyPlaybackDone(gen);
           },
         });
       } catch {
         clearTimeout(safetyTimer);
-        this.notifyPlaybackDone();
+        this.notifyPlaybackDone(gen);
         settleStart();
       }
     });
   }
 
   public async stop(): Promise<void> {
-    this.notifyPlaybackDone();
+    this.speechGeneration += 1;
+    this.notifyPlaybackDone(this.speechGeneration);
     try {
       await Speech.stop();
     } catch {
@@ -726,9 +771,99 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
   private speechDetectedAtMs = 0;
   private lastVoiceActivityMs = 0;
   private startedAtMs = 0;
+  private speechStreakCount = 0;
+  private baselineSamples: number[] = [];
+  private noiseFloorDb = -52;
+  private opChain: Promise<unknown> = Promise.resolve();
 
   constructor(config: ExpoAudioSTTConfig) {
     this.config = config;
+  }
+
+  private enqueueHardwareOp<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.opChain.then(fn, fn);
+    this.opChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  private async prepareAndStartRecorder(audio: ExpoAudioLike, expectedSession: number): Promise<ExpoAudioRecorderLike> {
+    const createAndStart = async (): Promise<ExpoAudioRecorderLike> => {
+      if (audio.setAudioModeAsync) {
+        await audio.setAudioModeAsync({
+          allowsRecording: true,
+          playsInSilentMode: true,
+        });
+        if (Platform.OS === 'android') {
+          await new Promise((r) => setTimeout(r, 120));
+        }
+      }
+      if (expectedSession !== this.activeSession) {
+        throw new Error('Recording cancelled while acquiring microphone.');
+      }
+
+      const recorder = new audio.AudioModule.AudioRecorder({
+        extension: '.m4a',
+        sampleRate: 16000,
+        numberOfChannels: 1,
+        bitRate: 64000,
+        isMeteringEnabled: true,
+        android: {
+          extension: '.m4a',
+          outputFormat: 'mpeg4',
+          audioEncoder: 'aac',
+        },
+        ios: {
+          extension: '.m4a',
+          audioQuality: 64,
+        },
+        web: {
+          mimeType: 'audio/webm',
+          bitsPerSecond: 64000,
+        },
+      });
+
+      await recorder.prepareToRecordAsync();
+      if (expectedSession !== this.activeSession) {
+        try {
+          await recorder.stop();
+          recorder.release?.();
+        } catch {
+          // Ignore cleanup
+        }
+        throw new Error('Recording cancelled before start.');
+      }
+
+      recorder.record();
+      let recStatus = recorder.getStatus();
+      if (!recStatus.isRecording && recStatus.canRecord === false) {
+        await new Promise((r) => setTimeout(r, 90));
+        recStatus = recorder.getStatus();
+        if (!recStatus.isRecording && recStatus.canRecord === false) {
+          try {
+            await recorder.stop();
+            recorder.release?.();
+          } catch {
+            // Ignore cleanup
+          }
+          throw new Error('Android audio recorder could not access the microphone hardware.');
+        }
+      }
+      return recorder;
+    };
+
+    try {
+      return await createAndStart();
+    } catch (firstErr) {
+      if (expectedSession !== this.activeSession) throw firstErr;
+      // Clean transient Android AudioRecorder contention retry on Turn 2+
+      await this.cleanupRecorder();
+      await new Promise((r) => setTimeout(r, 180));
+      if (expectedSession !== this.activeSession) throw firstErr;
+      return await createAndStart();
+    }
   }
 
   public async isAvailable(): Promise<boolean> {
@@ -781,7 +916,6 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
       return;
     }
 
-    await this.cleanupRecorder();
     const session = ++this.activeSession;
     this.activeCallbacks = callbacks;
     this.activeLanguage = language;
@@ -790,52 +924,26 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
     this.stopping = false;
     this.speechDetectedAtMs = 0;
     this.lastVoiceActivityMs = 0;
+    this.speechStreakCount = 0;
+    this.baselineSamples = [];
+    this.noiseFloorDb = -52;
 
     try {
-      if (audio.setAudioModeAsync) {
-        await audio.setAudioModeAsync({
-          allowsRecording: true,
-          playsInSilentMode: true,
-        });
-      }
-      if (session !== this.activeSession) return;
-
-      const recorder = new audio.AudioModule.AudioRecorder({
-        extension: '.m4a',
-        sampleRate: 16000,
-        numberOfChannels: 1,
-        bitRate: 64000,
-        isMeteringEnabled: true,
-        android: {
-          extension: '.m4a',
-          outputFormat: 'mpeg4',
-          audioEncoder: 'aac',
-        },
-        ios: {
-          extension: '.m4a',
-          audioQuality: 64,
-        },
-        web: {
-          mimeType: 'audio/webm',
-          bitsPerSecond: 64000,
-        },
+      const recorder = await this.enqueueHardwareOp(async () => {
+        await this.cleanupRecorder();
+        if (session !== this.activeSession) {
+          throw new Error('Recording aborted before initialization.');
+        }
+        return await this.prepareAndStartRecorder(audio, session);
       });
 
-      await recorder.prepareToRecordAsync();
-      if (session !== this.activeSession) return;
+      if (session !== this.activeSession) {
+        await this.cleanupRecorder();
+        return;
+      }
 
       this.recorder = recorder;
       this.startedAtMs = Date.now();
-      recorder.record();
-
-      let recStatus = recorder.getStatus();
-      if (!recStatus.isRecording && recStatus.canRecord === false) {
-        await new Promise((r) => setTimeout(r, 80));
-        recStatus = recorder.getStatus();
-        if (!recStatus.isRecording && recStatus.canRecord === false) {
-          throw new Error('Android audio recorder could not access the microphone hardware.');
-        }
-      }
 
       if (options?.playCue !== false) {
         void playListeningCueSound();
@@ -855,29 +963,47 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
           callbacks.onVolumeChange?.(level);
 
           const now = Date.now();
-          if (db > -40) {
-            if (!this.speechDetectedAtMs) {
+          const elapsed = now - this.startedAtMs;
+
+          // Ignore the initial 180ms chime tail before calibrating ambient room noise floor
+          if (elapsed > 180 && elapsed <= 580 && this.baselineSamples.length < 4 && db < -28) {
+            this.baselineSamples.push(db);
+            const avgNoise = this.baselineSamples.reduce((a, b) => a + b, 0) / this.baselineSamples.length;
+            this.noiseFloorDb = Math.max(-54, Math.min(-38, avgNoise));
+          }
+
+          const speechThresholdDb = Math.max(-42, this.noiseFloorDb + 10);
+          if (db > speechThresholdDb) {
+            this.speechStreakCount += 1;
+            if (!this.speechDetectedAtMs && (this.speechStreakCount >= 2 || db > -34)) {
               this.speechDetectedAtMs = now;
               callbacks.onSpeechDetected?.();
             }
-            this.lastVoiceActivityMs = now;
+            if (this.speechDetectedAtMs || this.speechStreakCount >= 2) {
+              this.lastVoiceActivityMs = now;
+            }
+          } else {
+            this.speechStreakCount = 0;
           }
 
-          const elapsed = now - this.startedAtMs;
-          // Auto-stop after 1.8s silence following speech, or 8s total silence, or 18s max capture
-          if (this.speechDetectedAtMs && now - this.lastVoiceActivityMs >= 1800 && elapsed >= 1200) {
+          // Allow natural 2.3s mid-sentence pauses without prematurely cutting speakers off
+          if (this.speechDetectedAtMs && now - this.lastVoiceActivityMs >= 2300 && elapsed >= 1200) {
             void this.stopListening();
-          } else if (!this.speechDetectedAtMs && elapsed >= 8000) {
+          } else if (!this.speechDetectedAtMs && elapsed >= 9000) {
             void this.cancelWithNoSpeech(session);
-          } else if (elapsed >= 18000) {
+          } else if (elapsed >= 24000) {
             void this.stopListening();
           }
         } catch {
           // Ignore transient status polling glitches
         }
       }, 100);
+      if (typeof (this.meterTimer as { unref?: () => void }).unref === 'function') {
+        (this.meterTimer as { unref: () => void }).unref();
+      }
     } catch (err) {
-      await this.cleanupRecorder();
+      if (session !== this.activeSession) return;
+      await this.enqueueHardwareOp(() => this.cleanupRecorder());
       callbacks.onError(
         err instanceof Error ? err.message : 'Microphone capture could not be started.',
         'STARTUP_FAILED',
@@ -888,41 +1014,64 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
   private async cancelWithNoSpeech(session: number): Promise<void> {
     if (session !== this.activeSession || this.stopping) return;
     const cb = this.activeCallbacks;
-    await this.cleanupRecorder();
+    this.activeCallbacks = null;
+    await this.enqueueHardwareOp(() => this.cleanupRecorder());
     cb?.onError('I didn\'t hear anything. Would you like to try again?', 'NO_SPEECH');
   }
 
   public async stopListening(): Promise<void> {
-    const session = this.activeSession;
-    const cb = this.activeCallbacks;
-    const recorder = this.recorder;
-    if (!recorder || this.stopping) return;
-
+    if (this.stopping) return;
     this.stopping = true;
-    this.clearMeterTimer();
-    const durationMs = Date.now() - this.startedAtMs;
 
-    try {
-      await recorder.stop();
-      const audio = loadOptionalExpoAudio();
-      if (audio?.setAudioModeAsync) {
-        await audio.setAudioModeAsync({
-          allowsRecording: false,
-          playsInSilentMode: true,
-        });
-      }
-      const uri = recorder.uri;
+    const captured = await this.enqueueHardwareOp(async () => {
+      this.clearMeterTimer();
+      const session = this.activeSession;
+      const cb = this.activeCallbacks;
+      const recorder = this.recorder;
+      const durationMs = this.startedAtMs ? Date.now() - this.startedAtMs : 0;
       this.recorder = null;
       this.activeCallbacks = null;
 
-      if (session !== this.activeSession) return;
+      if (!recorder) {
+        return { session, cb, uri: null as string | null, durationMs };
+      }
+
+      try {
+        await recorder.stop();
+      } catch {
+        // Ignore recorder stop exceptions cleanly
+      }
+      try {
+        recorder.release?.();
+      } catch {
+        // Ignore recorder release failures cleanly
+      }
+      const audio = loadOptionalExpoAudio();
+      if (audio?.setAudioModeAsync) {
+        try {
+          await audio.setAudioModeAsync({
+            allowsRecording: false,
+            playsInSilentMode: true,
+          });
+        } catch {
+          // Ignore audio mode reset failures
+        }
+      }
+      return { session, cb, uri: recorder.uri, durationMs };
+    });
+
+    this.stopping = false;
+    const { session, cb, uri, durationMs } = captured;
+    if (!cb || session !== this.activeSession) return;
+
+    try {
       if (!uri || durationMs < 250) {
-        cb?.onError('I didn\'t hear anything. Would you like to try again?', 'NO_SPEECH');
+        cb.onError('I didn\'t hear anything. Would you like to try again?', 'NO_SPEECH');
         return;
       }
 
       if (!this.config.transcribeEndpointUrl) {
-        cb?.onError('Cloud speech transcription endpoint is not configured.', 'UNAVAILABLE');
+        cb.onError('Cloud speech transcription endpoint is not configured.', 'UNAVAILABLE');
         return;
       }
 
@@ -935,7 +1084,7 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
         onboardingToken = (await this.config.getOnboardingToken?.()) ?? null;
         if (!onboardingToken) {
           this.activeDiagnosticCb?.({ onboardingTokenStatus: 'failed (missing or HTTP error)' });
-          cb?.onError(
+          cb.onError(
             'Could not obtain an onboarding speech token. Check internet connection or type below.',
             'AUTH_REQUIRED',
           );
@@ -947,17 +1096,18 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
         this.activeDiagnosticCb?.({ onboardingTokenStatus: 'authenticated_session' });
       }
 
-      cb?.onTranscribing?.();
+      if (session !== this.activeSession) return;
+      cb.onTranscribing?.();
       this.activeDiagnosticCb?.({ transcriptionRequestStatus: 'reading_audio' });
       const base64Audio = await readAudioUriAsBase64(uri);
       if (!base64Audio) {
         this.activeDiagnosticCb?.({ transcriptionRequestStatus: 'failed (unreadable file)' });
-        cb?.onError('Recorded audio could not be read. Please try again.', 'UNAVAILABLE');
+        cb.onError('Recorded audio could not be read. Please try again.', 'UNAVAILABLE');
         return;
       }
 
       const controller = new AbortController();
-      const reqTimer = setTimeout(() => controller.abort(), 14_000);
+      const reqTimer = setTimeout(() => controller.abort(), 16_000);
       const mimeType = uri.endsWith('.webm') ? 'audio/webm' : uri.endsWith('.3gp') ? 'audio/3gpp' : 'audio/m4a';
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -987,12 +1137,12 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
 
       if (resp.status === 401) {
         this.activeDiagnosticCb?.({ transcriptionRequestStatus: 'failed (HTTP 401)' });
-        cb?.onError('Your cloud session or onboarding token expired. Tap Retry or type your request.', 'AUTH_REQUIRED');
+        cb.onError('Your cloud session or onboarding token expired. Tap Retry or type your request.', 'AUTH_REQUIRED');
         return;
       }
       if (!resp.ok) {
         this.activeDiagnosticCb?.({ transcriptionRequestStatus: `failed (HTTP ${resp.status})` });
-        cb?.onError(
+        cb.onError(
           `Speech transcription service returned HTTP ${resp.status}. Please try again or type your request.`,
           'NETWORK_ERROR',
         );
@@ -1003,7 +1153,7 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
       const transcript = (payload.transcript ?? '').trim();
       if (!transcript || transcript === 'NO_AUDIBLE_SPEECH') {
         this.activeDiagnosticCb?.({ transcriptionRequestStatus: 'completed (no audible speech)' });
-        cb?.onError('I did not hear anything clearly. Tap to try again.', 'NO_SPEECH');
+        cb.onError('I did not hear anything clearly. Tap to try again.', 'NO_SPEECH');
         return;
       }
 
@@ -1011,18 +1161,16 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
         transcriptionRequestStatus: 'succeeded (HTTP 200)',
         transcriptionResultSnippet: transcript,
       });
-      cb?.onFinalResult(transcript);
+      cb.onFinalResult(transcript);
     } catch (err) {
       if (session !== this.activeSession) return;
       const isAbort = err instanceof Error && err.name === 'AbortError';
-      cb?.onError(
+      cb.onError(
         isAbort
           ? 'Speech transcription timed out. Check your internet connection and try again.'
           : 'Your internet connection appears to be unavailable. You can still use supported offline features.',
         'NETWORK_ERROR',
       );
-    } finally {
-      this.stopping = false;
     }
   }
 
@@ -1030,7 +1178,8 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
     this.activeSession += 1;
     this.stopping = false;
     this.activeCallbacks = null;
-    await this.cleanupRecorder();
+    releaseListeningCuePlayer();
+    await this.enqueueHardwareOp(() => this.cleanupRecorder());
   }
 
   private clearMeterTimer(): void {
@@ -1049,6 +1198,11 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
         await rec.stop();
       } catch {
         // Ignore stop error on aborted recorder
+      }
+      try {
+        rec.release?.();
+      } catch {
+        // Ignore release error
       }
       try {
         const audio = loadOptionalExpoAudio();

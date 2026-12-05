@@ -24,6 +24,7 @@ export class AnnouncementCoordinator {
   private screenReaderEnabled = false;
   private lastSpokenText = '';
   private screenReaderAnnounceFn?: (text: string) => void;
+  private speechGeneration = 0;
 
   constructor(params: {
     tts: TTSProvider;
@@ -50,6 +51,7 @@ export class AnnouncementCoordinator {
   }
 
   public async stopAllSpeech(): Promise<void> {
+    this.speechGeneration += 1;
     await this.tts.stop();
   }
 
@@ -60,10 +62,13 @@ export class AnnouncementCoordinator {
     }
 
     this.lastSpokenText = request.text;
+    const gen = ++this.speechGeneration;
 
     if (request.priority === 'interrupt') {
       await this.tts.stop();
     }
+
+    if (gen !== this.speechGeneration) return;
 
     // Avoid double-speaking when TalkBack is active and UI live-region already handles it
     if (this.screenReaderEnabled && request.handledByScreenReader) {
@@ -88,7 +93,11 @@ export class AnnouncementCoordinator {
       language: this.preferences.preferredLanguage,
       voiceId: this.preferences.preferredVoiceId,
       rate: this.preferences.speechRate,
-      onDone: request.onDone,
+      onDone: () => {
+        if (gen === this.speechGeneration) {
+          request.onDone?.();
+        }
+      },
     });
   }
 

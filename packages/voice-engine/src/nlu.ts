@@ -41,6 +41,12 @@ export type NavigationScreenTarget =
 export type DeterministicIntent =
   | { type: 'cancel_or_stop' }
   | { type: 'stop_speaking' }
+  | { type: 'pause_conversation' }
+  | { type: 'resume_conversation' }
+  | { type: 'end_conversation' }
+  | { type: 'reject_or_correct' }
+  | { type: 'greeting_or_smalltalk'; kind: 'greeting' | 'thanks' }
+  | { type: 'follow_up_remaining_balance' }
   | { type: 'start_again' }
   | { type: 'repeat_last' }
   | { type: 'speak_slower' }
@@ -208,15 +214,32 @@ export function extractRecipientQuery(text: string): string | undefined {
   const cleaned = text
     .replace(/\b(please|abeg|now|quickly|new beneficiary|new person)\b/gi, '')
     .trim();
-  const match = cleaned.match(
+  const prepMatch = cleaned.match(
     /\b(?:to|give|for)\s+(?:my\s+)?([a-zA-Z][a-zA-Z\s]{1,35}?)(?:\s+(?:at|using|via|for|naira|abeg|with|account)\b|$)/i,
   );
-  if (!match?.[1]) return undefined;
-  const candidate = match[1].trim();
-  if (/^(my account|account|balance|food|transport|airtime|this|that|confirm|someone|somebody)$/i.test(candidate)) {
-    return undefined;
+  if (prepMatch?.[1]) {
+    const candidate = prepMatch[1].trim();
+    if (!/^(my account|account|balance|food|transport|airtime|this|that|confirm|someone|somebody|am|him|her)$/i.test(candidate)) {
+      return candidate;
+    }
   }
-  return candidate;
+
+  // Handle direct recipient-before-amount phrasing: "Send David 5k", "Pay Bola 2000"
+  const directMatch = cleaned.match(
+    /\b(?:send|transfer|pay)\s+(?:my\s+)?([a-zA-Z][a-zA-Z\s]{1,28}?)\s+(?:\d|₦|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million)\b)/i,
+  );
+  if (directMatch?.[1]) {
+    const candidate = directMatch[1].trim();
+    const firstTok = candidate.split(/\s+/)[0]?.toLowerCase() ?? '';
+    if (
+      !(firstTok in WORD_NUMBERS) &&
+      !/^(money|cash|naira|funds|airtime|something|someone|somebody|my|the|a|an|this|that|it)$/i.test(firstTok)
+    ) {
+      return candidate;
+    }
+  }
+
+  return undefined;
 }
 
 export function detectNigerianPidgin(rawText: string): boolean {
@@ -233,8 +256,32 @@ export function parseDeterministicCommand(
   const text = rawText.trim();
   const low = text.toLowerCase();
 
-  if (/^(stop speaking|quiet|hush|shut up)\b/i.test(low)) {
+  if (/^(stop speaking|quiet|hush|shut up|wait,? stop talking)\b/i.test(low)) {
     return { type: 'stop_speaking' };
+  }
+  if (/^(mute|mute mic|mute microphone|pause|pause listening|hold on)\b/i.test(low) || /\bpause conversation\b/i.test(low)) {
+    return { type: 'pause_conversation' };
+  }
+  if (/^(unmute|resume|resume listening|continue listening)\b/i.test(low)) {
+    return { type: 'resume_conversation' };
+  }
+  if (/^(end conversation|end chat|stop conversation|goodbye|bye|i'?m done|that'?s all|close assistant)\b/i.test(low)) {
+    return { type: 'end_conversation' };
+  }
+  if (/^(?:wait(?:,|\s+a\s+minute)?,?\s*)?(?:just )?(?:tell me|read|show|give me)?\s*(?:only )?the last one\b/i.test(low)) {
+    return { type: 'transaction_history', direction: 'all', limit: 1, timeframe: 'all' };
+  }
+  if (/^(?:no be that one|not that one|the other one|wrong one)\b/i.test(low)) {
+    return { type: 'reject_or_correct' };
+  }
+  if (/^(?:hello|hi|hey|good morning|good afternoon|good evening|how far|how you dey)\b/i.test(low)) {
+    return { type: 'greeting_or_smalltalk', kind: 'greeting' };
+  }
+  if (/^(?:thank you|thanks|appreciate you|i appreciate)\b/i.test(low)) {
+    return { type: 'greeting_or_smalltalk', kind: 'thanks' };
+  }
+  if (/\b(?:how much (?:will|go) remain|what will my balance be|balance after)\b/i.test(low)) {
+    return { type: 'follow_up_remaining_balance' };
   }
   if (
     /^(stop|cancel|abort|never mind|forget it|leave am)\b/i.test(low) ||
@@ -245,7 +292,11 @@ export function parseDeterministicCommand(
   if (/\b(start again|start over|reset draft|begin again)\b/i.test(low)) {
     return { type: 'start_again' };
   }
-  if (/\b(repeat|say (?:that|am) again|talk am again|read (?:the )?(?:transaction )?(?:details )?again|come again|wetin you talk)\b/i.test(low)) {
+  if (
+    /\b(repeat|say (?:that|am) again|talk am again|read (?:the )?(?:transaction )?(?:details )?again|come again|wetin you talk|what did you say)\b/i.test(
+      low,
+    )
+  ) {
     return { type: 'repeat_last' };
   }
   if (/\b(speak slower|slow down|too fast|talk slowly|talk slow small)\b/i.test(low)) {
@@ -329,7 +380,7 @@ export function parseDeterministicCommand(
     return { type: 'read_account_number' };
   }
 
-  if (/^(yes|confirm|proceed|continue|review|go ahead|yes review|yes continue|na so|oya|yes abeg)\b/i.test(low)) {
+  if (/^(yes|confirm|proceed|continue|make we continue|yes make we continue|review|go ahead|yes review|yes continue|na so|oya|yes abeg|yes do am)\b/i.test(low)) {
     return { type: 'confirm_action' };
   }
 

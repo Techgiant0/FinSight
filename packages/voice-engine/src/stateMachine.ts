@@ -52,10 +52,15 @@ export function createInitialVoiceRuntimeSnapshot(): VoiceRuntimeSnapshot {
     ttsLocale: 'en-NG',
     lastError: null,
     currentVoiceState: 'idle',
+    conversationActive: false,
+    isMuted: false,
+    sessionTurnCount: 0,
+    consecutiveErrorCount: 0,
   };
 }
 
 export const ACTIVE_LISTENING_STATES: ReadonlySet<VoiceState> = new Set([
+  'connecting',
   'requesting_permission',
   'initializing',
   'listening',
@@ -63,12 +68,14 @@ export const ACTIVE_LISTENING_STATES: ReadonlySet<VoiceState> = new Set([
 ]);
 
 export const BUSY_PIPELINE_STATES: ReadonlySet<VoiceState> = new Set([
+  'connecting',
   'requesting_permission',
   'initializing',
   'listening',
   'speech_detected',
   'transcribing',
   'processing',
+  'recovering',
 ]);
 
 /**

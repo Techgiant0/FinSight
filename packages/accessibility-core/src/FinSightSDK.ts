@@ -149,6 +149,21 @@ export class FinSightSDK {
   private lastReplyIsSensitive = false;
   private listeningGeneration = 0;
   private disposed = false;
+  private conversationActive = false;
+  private conversationMuted = false;
+  private conversationGeneration = 0;
+  private conversationTurnInFlight = false;
+  private conversationFollowUpTimer: ReturnType<typeof setTimeout> | undefined;
+  private consecutiveRecoveryErrors = 0;
+  private sessionTurnCount = 0;
+  private recentTurns: Array<{ role: 'user' | 'assistant'; text: string }> = [];
+  private activeConversationParams?: {
+    source?: string;
+    onPartial?: (text: string) => void;
+    onTurn?: (res: AssistantTurnResult) => void;
+    onError?: (error: FinSightError) => void;
+    onRecoveryNote?: (message: string) => void;
+  };
 
   private constructor(config: FinSightSDKConfig) {
     if (!config.bankingAdapter) {
@@ -420,13 +435,20 @@ export class FinSightSDK {
       });
     }
 
+    await this.stt?.abort();
     await this.stopSpeaking();
     if (generation !== this.listeningGeneration) return;
 
-    this.voiceStateMachine.transition('requesting_permission', { providerId: this.stt.id });
-    this.voiceStateMachine.updateRuntimeSnapshot({ micPermissionStatus: 'requesting' });
-    const granted = await this.stt.requestPermission();
-    if (generation !== this.listeningGeneration) return;
+    const currentPermStatus = (await this.stt.getPermissionStatus?.().catch(() => 'undetermined')) ?? 'undetermined';
+    let granted = currentPermStatus === 'granted';
+    if (!granted) {
+      this.voiceStateMachine.transition('requesting_permission', { providerId: this.stt.id });
+      this.voiceStateMachine.updateRuntimeSnapshot({ micPermissionStatus: 'requesting' });
+      granted = await this.stt.requestPermission();
+      if (generation !== this.listeningGeneration) return;
+    } else {
+      this.voiceStateMachine.transition('connecting', { providerId: this.stt.id, detail: 'permission_cached' });
+    }
 
     if (!granted) {
       this.voiceStateMachine.updateRuntimeSnapshot({
@@ -617,9 +639,20 @@ export class FinSightSDK {
 
   public async suspendVoiceInteraction(): Promise<void> {
     this.listeningGeneration++;
+    this.conversationGeneration++;
+    this.conversationActive = false;
+    this.conversationMuted = false;
+    this.conversationTurnInFlight = false;
+    this.consecutiveRecoveryErrors = 0;
+    if (this.conversationFollowUpTimer) {
+      clearTimeout(this.conversationFollowUpTimer);
+      this.conversationFollowUpTimer = undefined;
+    }
     this.voiceStateMachine.clearTimeoutWatchdog();
     this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
     this.voiceStateMachine.updateRuntimeSnapshot({
+      conversationActive: false,
+      isMuted: false,
       actualRecordingActive: false,
       liveAmplitude: 0,
       ttsStatus: 'idle',
@@ -627,8 +660,324 @@ export class FinSightSDK {
     await this.stt?.abort();
     await this.stopSpeaking();
     const st = this.voiceStateMachine.getState();
-    if (st === 'listening' || st === 'requesting_permission' || st === 'initializing' || st === 'speech_detected' || st === 'transcribing') {
+    if (
+      st === 'listening' ||
+      st === 'connecting' ||
+      st === 'requesting_permission' ||
+      st === 'initializing' ||
+      st === 'speech_detected' ||
+      st === 'transcribing' ||
+      st === 'recovering'
+    ) {
       this.voiceStateMachine.transition('idle');
+    }
+  }
+
+  public isConversationActive(): boolean {
+    return this.conversationActive;
+  }
+
+  public isConversationMuted(): boolean {
+    return this.conversationMuted;
+  }
+
+  public async startConversation(params?: {
+    source?: string;
+    onPartial?: (text: string) => void;
+    onTurn?: (res: AssistantTurnResult) => void;
+    onError?: (error: FinSightError) => void;
+    onRecoveryNote?: (message: string) => void;
+  }): Promise<void> {
+    if (this.disposed) return;
+    if (this.conversationActive && !this.conversationMuted && this.conversationTurnInFlight) {
+      return;
+    }
+    this.activeConversationParams = params ?? this.activeConversationParams;
+    this.conversationActive = true;
+    this.conversationMuted = false;
+    this.conversationTurnInFlight = false;
+    this.consecutiveRecoveryErrors = 0;
+    this.sessionTurnCount = 0;
+    if (this.conversationFollowUpTimer) {
+      clearTimeout(this.conversationFollowUpTimer);
+      this.conversationFollowUpTimer = undefined;
+    }
+    const convGen = ++this.conversationGeneration;
+    this.voiceStateMachine.updateRuntimeSnapshot({
+      conversationActive: true,
+      isMuted: false,
+      sessionTurnCount: 0,
+      consecutiveErrorCount: 0,
+    });
+    await this.runConversationTurn(convGen);
+  }
+
+  public async muteConversation(): Promise<void> {
+    if (this.disposed) return;
+    this.conversationMuted = true;
+    this.conversationTurnInFlight = false;
+    this.listeningGeneration++;
+    if (this.conversationFollowUpTimer) {
+      clearTimeout(this.conversationFollowUpTimer);
+      this.conversationFollowUpTimer = undefined;
+    }
+    this.voiceStateMachine.clearTimeoutWatchdog();
+    this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
+    await this.stt?.abort();
+    await this.stopSpeaking();
+    this.voiceStateMachine.updateRuntimeSnapshot({
+      isMuted: true,
+      actualRecordingActive: false,
+      liveAmplitude: 0,
+      ttsStatus: 'idle',
+    });
+    this.voiceStateMachine.transition('paused', { event: 'conversation_muted' });
+  }
+
+  public async unmuteConversation(): Promise<void> {
+    if (this.disposed || this.screenContext.requiresAuth) return;
+    if (!this.conversationActive) {
+      await this.startConversation(this.activeConversationParams);
+      return;
+    }
+    this.conversationMuted = false;
+    this.conversationTurnInFlight = false;
+    this.consecutiveRecoveryErrors = 0;
+    const convGen = ++this.conversationGeneration;
+    this.voiceStateMachine.updateRuntimeSnapshot({
+      isMuted: false,
+      consecutiveErrorCount: 0,
+    });
+    await this.runConversationTurn(convGen);
+  }
+
+  public async interruptConversation(): Promise<void> {
+    if (this.disposed || this.screenContext.requiresAuth) return;
+    if (this.conversationFollowUpTimer) {
+      clearTimeout(this.conversationFollowUpTimer);
+      this.conversationFollowUpTimer = undefined;
+    }
+    this.listeningGeneration++;
+    this.conversationTurnInFlight = false;
+    await this.stt?.abort();
+    await this.stopSpeaking();
+    this.voiceStateMachine.transition('interrupted', { event: 'user_interrupt' });
+    if (this.conversationActive && !this.conversationMuted) {
+      const convGen = ++this.conversationGeneration;
+      await this.runConversationTurn(convGen);
+    }
+  }
+
+  public async endConversation(): Promise<void> {
+    this.listeningGeneration++;
+    this.conversationGeneration++;
+    this.conversationActive = false;
+    this.conversationMuted = false;
+    this.conversationTurnInFlight = false;
+    this.consecutiveRecoveryErrors = 0;
+    if (this.conversationFollowUpTimer) {
+      clearTimeout(this.conversationFollowUpTimer);
+      this.conversationFollowUpTimer = undefined;
+    }
+    this.voiceStateMachine.clearTimeoutWatchdog();
+    this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
+    await this.stt?.abort();
+    await this.stopSpeaking();
+    this.voiceStateMachine.updateRuntimeSnapshot({
+      conversationActive: false,
+      isMuted: false,
+      actualRecordingActive: false,
+      liveAmplitude: 0,
+      ttsStatus: 'idle',
+    });
+    this.voiceStateMachine.transition('session_ended', { event: 'conversation_ended' });
+  }
+
+  private scheduleNextConversationTurn(convGen: number, delayMs: number): void {
+    if (this.conversationFollowUpTimer) {
+      clearTimeout(this.conversationFollowUpTimer);
+    }
+    this.conversationFollowUpTimer = setTimeout(() => {
+      if (convGen !== this.conversationGeneration) return;
+      void this.runConversationTurn(convGen);
+    }, delayMs);
+    if (typeof (this.conversationFollowUpTimer as { unref?: () => void }).unref === 'function') {
+      (this.conversationFollowUpTimer as { unref: () => void }).unref();
+    }
+  }
+
+  private async runConversationTurn(convGen: number): Promise<void> {
+    if (
+      convGen !== this.conversationGeneration ||
+      this.disposed ||
+      !this.conversationActive ||
+      this.conversationMuted ||
+      this.conversationTurnInFlight ||
+      this.screenContext.requiresAuth
+    ) {
+      return;
+    }
+
+    this.conversationTurnInFlight = true;
+    const params = this.activeConversationParams;
+
+    try {
+      // Guarantee TTS finishes and releases Android audio focus before mic opens
+      if (this.tts?.isSpeaking && (await this.tts.isSpeaking())) {
+        await this.tts.waitForIdle?.(15_000);
+        await new Promise((r) => setTimeout(r, 140));
+      }
+      if (convGen !== this.conversationGeneration || !this.conversationActive || this.conversationMuted || this.disposed) {
+        this.conversationTurnInFlight = false;
+        return;
+      }
+
+      const captureGen = this.listeningGeneration + 1;
+      await this.captureSpeechInput({
+        source: params?.source ?? this.screenContext.screenId,
+        purpose: 'standard',
+        onPartial: (partial) => {
+          if (convGen === this.conversationGeneration) {
+            params?.onPartial?.(partial);
+          }
+        },
+        onError: async (err) => {
+          if (convGen !== this.conversationGeneration) return;
+          this.conversationTurnInFlight = false;
+          if (!this.conversationActive || this.conversationMuted || this.disposed) return;
+
+          if (err.code === 'SPEECH_PERMISSION_DENIED' || err.code === 'FORBIDDEN') {
+            this.conversationActive = false;
+            this.voiceStateMachine.updateRuntimeSnapshot({ conversationActive: false });
+            params?.onError?.(err);
+            return;
+          }
+
+          this.consecutiveRecoveryErrors += 1;
+          this.voiceStateMachine.updateRuntimeSnapshot({
+            consecutiveErrorCount: this.consecutiveRecoveryErrors,
+          });
+
+          if (this.consecutiveRecoveryErrors <= 2 && !this.screenContext.requiresAuth) {
+            this.voiceStateMachine.transition('recovering', {
+              detail: `${err.code} recovery attempt ${this.consecutiveRecoveryErrors}`,
+            });
+            const pidgin = this.preferences.preferredLanguage === 'pcm-NG';
+            const recoveryText =
+              err.code === 'NETWORK_TIMEOUT'
+                ? pidgin
+                  ? 'Network slow small. Make I try hear you again.'
+                  : 'Connection hiccup — retrying microphone now.'
+                : pidgin
+                  ? 'I still dey here. Talk wetin you wan do.'
+                  : 'Still here — go ahead whenever you are ready.';
+            params?.onRecoveryNote?.(recoveryText);
+            await this.coordinator.announce({ text: recoveryText, priority: 'interrupt' });
+            if (this.tts?.waitForIdle) {
+              await this.tts.waitForIdle(6_000);
+            }
+            if (convGen === this.conversationGeneration && this.conversationActive && !this.conversationMuted) {
+              this.scheduleNextConversationTurn(convGen, 320);
+            }
+            return;
+          }
+
+          // Cap recovery retries cleanly so there is never an infinite loop
+          this.conversationMuted = true;
+          this.voiceStateMachine.updateRuntimeSnapshot({
+            isMuted: true,
+            lastError: err.userMessage,
+          });
+          this.voiceStateMachine.transition('paused', { detail: 'max_recovery_attempts_reached' });
+          await this.coordinator.announce({
+            text: "I paused the microphone because I didn't hear clearly. Tap Unmute or Type when you're ready.",
+            priority: 'interrupt',
+          });
+          params?.onError?.(err);
+        },
+        onTranscript: async (transcript) => {
+          if (convGen !== this.conversationGeneration || captureGen !== this.listeningGeneration) {
+            this.conversationTurnInFlight = false;
+            return;
+          }
+          this.consecutiveRecoveryErrors = 0;
+          this.sessionTurnCount += 1;
+          this.voiceStateMachine.updateRuntimeSnapshot({
+            consecutiveErrorCount: 0,
+            sessionTurnCount: this.sessionTurnCount,
+          });
+
+          const result = await this.processUserUtterance(transcript, { speakReply: false });
+          if (convGen !== this.conversationGeneration || this.disposed) {
+            this.conversationTurnInFlight = false;
+            return;
+          }
+
+          this.voiceStateMachine.transition('speaking', { providerId: this.tts?.id ?? 'tts' });
+          this.voiceStateMachine.updateRuntimeSnapshot({
+            ttsStatus: 'speaking',
+            ttsLocale: this.preferences.preferredLanguage,
+          });
+          await this.coordinator.announce({
+            text: result.replyText,
+            priority: 'interrupt',
+            containsSensitiveInfo: result.containsSensitiveInfo,
+          });
+          if (this.tts?.waitForIdle) {
+            this.voiceStateMachine.updateRuntimeSnapshot({ ttsStatus: 'waiting_idle' });
+            await this.tts.waitForIdle(15_000);
+          }
+          if (convGen !== this.conversationGeneration || this.disposed) {
+            this.conversationTurnInFlight = false;
+            return;
+          }
+          this.voiceStateMachine.updateRuntimeSnapshot({ ttsStatus: 'completed' });
+          this.conversationTurnInFlight = false;
+          params?.onTurn?.(result);
+
+          if (result.voiceState === 'paused') {
+            this.conversationMuted = true;
+            this.voiceStateMachine.updateRuntimeSnapshot({ isMuted: true });
+            this.voiceStateMachine.transition('paused');
+            return;
+          }
+          if (result.voiceState === 'session_ended') {
+            this.conversationActive = false;
+            this.conversationMuted = false;
+            this.voiceStateMachine.updateRuntimeSnapshot({ conversationActive: false, isMuted: false });
+            this.voiceStateMachine.transition('session_ended');
+            return;
+          }
+
+          if (
+            this.conversationActive &&
+            !this.conversationMuted &&
+            !this.screenContext.requiresAuth &&
+            result.shouldContinueListening
+          ) {
+            this.voiceStateMachine.transition('awaiting_follow_up');
+            this.scheduleNextConversationTurn(convGen, 220);
+          } else {
+            this.voiceStateMachine.transition(result.voiceState);
+          }
+        },
+      });
+    } catch (err) {
+      this.conversationTurnInFlight = false;
+      if (convGen !== this.conversationGeneration) return;
+      const fErr =
+        err instanceof FinSightError
+          ? err
+          : new FinSightError({
+              code: 'SPEECH_RECOGNITION_FAILED',
+              message: err instanceof Error ? err.message : 'Unable to start voice conversation',
+              userMessage: 'Could not start the microphone. Tap Retry or Type instead.',
+            });
+      if (fErr.code === 'SPEECH_PERMISSION_DENIED') {
+        this.conversationActive = false;
+        this.voiceStateMachine.updateRuntimeSnapshot({ conversationActive: false });
+      }
+      params?.onError?.(fErr);
     }
   }
 
@@ -641,12 +990,16 @@ export class FinSightSDK {
     await this.suspendVoiceInteraction();
   }
 
-  public async cancelCurrentInteraction(): Promise<void> {
-    await this.suspendVoiceInteraction();
+  private async clearTransferDraft(): Promise<void> {
     if (this.draft?.preview && this.banking.invalidateConfirmation) {
       await this.banking.invalidateConfirmation(this.draft.preview.confirmationSessionId);
     }
     this.draft = null;
+  }
+
+  public async cancelCurrentInteraction(): Promise<void> {
+    await this.suspendVoiceInteraction();
+    await this.clearTransferDraft();
     this.voiceStateMachine.transition('cancelled');
   }
 
@@ -733,7 +1086,14 @@ export class FinSightSDK {
           currentScreenTitle: this.screenContext.title,
           availableScreenActions: this.screenContext.availableActions,
           supportedCapabilities: this.getSupportedCapabilities(),
-          recentTurns: [],
+          recentTurns: this.recentTurns.slice(-6),
+          pendingDraft: this.draft
+            ? {
+                recipientName: this.draft.beneficiary?.name ?? this.draft.pendingNewRecipientName,
+                amountNaira: this.draft.amountKobo ? formatNaira(this.draft.amountKobo) : undefined,
+                bankName: this.draft.beneficiary?.bankName ?? this.draft.bankName,
+              }
+            : undefined,
         });
         if (this.disposed) return this.endedSessionResult();
         return await this.handleValidatedLLMTools(llmRes, trimmed, startMs, options?.speakReply ?? true);
@@ -787,19 +1147,156 @@ export class FinSightSDK {
         return await this.finishTurn({
           utterance,
           replyText: 'Speech stopped.',
-          nextState: 'idle',
+          nextState: 'interrupted',
           isFallback: false,
           providerLabel: 'Deterministic Core',
           startMs,
           speakReply: false,
         });
       }
+      case 'pause_conversation': {
+        const pidgin = this.preferences.preferredLanguage === 'pcm-NG';
+        return await this.finishTurn({
+          utterance,
+          replyText: pidgin
+            ? 'No wahala, I don mute microphone. Tap Unmute whenever you ready.'
+            : 'Microphone paused. Tap Unmute whenever you are ready.',
+          nextState: 'paused',
+          isFallback: false,
+          providerLabel: 'Deterministic Core',
+          startMs,
+          speakReply,
+        });
+      }
+      case 'resume_conversation': {
+        const pidgin = this.preferences.preferredLanguage === 'pcm-NG';
+        return await this.finishTurn({
+          utterance,
+          replyText: pidgin ? 'I dey listen now. Wetin you wan do?' : 'Resuming listening. How can I help?',
+          nextState: 'completed',
+          isFallback: false,
+          providerLabel: 'Deterministic Core',
+          startMs,
+          speakReply,
+        });
+      }
+      case 'end_conversation': {
+        const pidgin = this.preferences.preferredLanguage === 'pcm-NG';
+        return await this.finishTurn({
+          utterance,
+          replyText: pidgin ? 'Alright, we go talk later. Take care!' : 'Goodbye! Tap Start conversation anytime you need me.',
+          nextState: 'session_ended',
+          isFallback: false,
+          providerLabel: 'Deterministic Core',
+          startMs,
+          speakReply,
+        });
+      }
+      case 'greeting_or_smalltalk': {
+        const pidgin = this.preferences.preferredLanguage === 'pcm-NG' || detectNigerianPidgin(utterance);
+        const replyText =
+          intent.kind === 'thanks'
+            ? pidgin
+              ? 'You welcome! Anything else you wan do?'
+              : "You're welcome! Anything else I can help with?"
+            : pidgin
+              ? 'I dey fine! Wetin you wan do today? Balance, transfer, or transactions?'
+              : 'Hello! I am ready. Would you like to check your balance, send money, or hear recent activity?';
+        return await this.finishTurn({
+          utterance,
+          replyText,
+          nextState: 'completed',
+          isFallback: false,
+          providerLabel: 'Deterministic Core',
+          startMs,
+          speakReply,
+        });
+      }
+      case 'follow_up_remaining_balance': {
+        this.assertCapability('balance_enquiry', 'balance enquiries');
+        const accounts = await this.banking.getAccounts();
+        const primary = accounts[0];
+        if (!primary) throw new FinSightError({ code: 'NOT_FOUND', message: 'No account available' });
+        const bal = await this.banking.getBalance(primary.id);
+        const pidgin = this.preferences.preferredLanguage === 'pcm-NG';
+        if (this.draft?.preview) {
+          const remainingKobo = Math.max(0, bal.availableBalanceKobo - this.draft.preview.totalDebitKobo);
+          const replyText = pidgin
+            ? `After dis transfer, ${koboToSpokenNaira(remainingKobo)} go remain for your account. Make we continue?`
+            : `After this transfer, your remaining balance will be ${koboToSpokenNaira(remainingKobo)}. Would you like to continue?`;
+          return await this.finishTurn({
+            utterance,
+            replyText,
+            nextState: 'awaiting_confirmation',
+            isFallback: false,
+            providerLabel: 'Deterministic Core',
+            startMs,
+            speakReply,
+            containsSensitiveInfo: true,
+            preview: this.draft.preview,
+          });
+        }
+        const reply = pidgin
+          ? `You get ${koboToSpokenNaira(bal.availableBalanceKobo)} for your account right now.`
+          : `Your current available balance is ${koboToSpokenNaira(bal.availableBalanceKobo)}.`;
+        return await this.finishTurn({
+          utterance,
+          replyText: reply,
+          nextState: 'completed',
+          isFallback: false,
+          providerLabel: 'Deterministic Core',
+          startMs,
+          speakReply,
+          containsSensitiveInfo: true,
+        });
+      }
+      case 'reject_or_correct': {
+        if (this.draft?.preview && this.banking.invalidateConfirmation) {
+          await this.banking.invalidateConfirmation(this.draft.preview.confirmationSessionId);
+        }
+        const pidgin = this.preferences.preferredLanguage === 'pcm-NG';
+        if (this.draft?.beneficiary && !this.draft.candidateMatches) {
+          const amountNote = this.draft.amountKobo ? ` for ${koboToSpokenNaira(this.draft.amountKobo)}` : '';
+          this.draft = { amountKobo: this.draft.amountKobo };
+          return await this.finishTurn({
+            utterance,
+            replyText: pidgin
+              ? `Okay, who you wan send money to${amountNote}?`
+              : `No problem. Who would you like to send money to${amountNote}?`,
+            nextState: 'awaiting_clarification',
+            isFallback: false,
+            providerLabel: 'Deterministic Core',
+            startMs,
+            speakReply,
+          });
+        }
+        this.draft = null;
+        return await this.finishTurn({
+          utterance,
+          replyText: pidgin ? 'Okay, make we change am. Tell me who or how much you mean.' : 'Got it. Tell me what you meant instead.',
+          nextState: 'awaiting_clarification',
+          isFallback: false,
+          providerLabel: 'Deterministic Core',
+          startMs,
+          speakReply,
+        });
+      }
       case 'cancel_or_stop': {
-        await this.cancelCurrentInteraction();
+        if (this.conversationActive) {
+          await this.clearTransferDraft();
+        } else {
+          await this.cancelCurrentInteraction();
+        }
         const pidgin = this.preferences.preferredLanguage === 'pcm-NG' || detectNigerianPidgin(utterance);
         return await this.finishTurn({
           utterance,
-          replyText: pidgin ? 'Okay, I don cancel am. Na you get control.' : 'Action cancelled. You are still in control.',
+          replyText: this.conversationActive
+            ? pidgin
+              ? 'Okay, I don cancel am. Wetin else you wan do?'
+              : 'Okay, cancelled that. What would you like to do next?'
+            : pidgin
+              ? 'Okay, I don cancel am. Na you get control.'
+              : 'Action cancelled. You are still in control.',
           nextState: 'cancelled',
           isFallback: false,
           providerLabel: 'Deterministic Core',
@@ -983,8 +1480,8 @@ export class FinSightSDK {
         const bal = await this.banking.getBalance(primary.id);
         const isPidgin = this.preferences.preferredLanguage === 'pcm-NG' || /\b(abeg|dey|wetin|remain)\b/i.test(utterance);
         const reply = isPidgin
-          ? `You get ${koboToSpokenNaira(bal.availableBalanceKobo)} (${formatNaira(bal.availableBalanceKobo)}) for your account. You wan check your recent transactions?`
-          : `Your available balance is ${koboToSpokenNaira(bal.availableBalanceKobo)} (${formatNaira(bal.availableBalanceKobo)}). Would you like to check your recent transactions?`;
+          ? `You get ${koboToSpokenNaira(bal.availableBalanceKobo)} for your account. Wetin you wan do?`
+          : `Your balance is ${koboToSpokenNaira(bal.availableBalanceKobo)}. What would you like to do?`;
         return await this.finishTurn({
           utterance,
           replyText: reply,
@@ -1065,16 +1562,23 @@ export class FinSightSDK {
             speakReply,
           });
         }
-        const summaryLines = txs.slice(0, intent.limit ?? 5).map(
+        const shown = txs.slice(0, intent.limit ?? 3);
+        const summaryLines = shown.map(
           (t) =>
-            `${t.direction === 'credit' ? 'Received' : 'Sent'} ${koboToSpokenNaira(t.amountKobo)} ${t.direction === 'credit' ? 'from' : 'to'} ${t.counterpartyName} for ${t.narration || t.category}`,
+            `${t.direction === 'credit' ? 'Received' : 'Sent'} ${koboToSpokenNaira(t.amountKobo)} ${t.direction === 'credit' ? 'from' : 'to'} ${t.counterpartyName}`,
         );
         const pidgin = this.preferences.preferredLanguage === 'pcm-NG';
+        const intro =
+          shown.length === 1
+            ? pidgin
+              ? `Your last transaction: ${summaryLines[0]}.`
+              : `Your latest transaction: ${summaryLines[0]}.`
+            : pidgin
+              ? `Your recent transactions: ${summaryLines.join('. ')}.`
+              : `Recent transactions: ${summaryLines.join('. ')}.`;
         return await this.finishTurn({
           utterance,
-          replyText: pidgin
-            ? `See your recent transactions: ${summaryLines.join('. ')}.`
-            : `Here are your matching transactions: ${summaryLines.join('. ')}.`,
+          replyText: intro,
           containsSensitiveInfo: true,
           nextState: 'completed',
           isFallback: false,
@@ -1361,11 +1865,11 @@ export class FinSightSDK {
         .join(', or ');
       const amountLead =
         pidgin && this.draft?.amountKobo
-          ? `You wan send ${formatNaira(this.draft.amountKobo)} give ${query}. Which ${query} you mean? `
+          ? `You wan send ${koboToSpokenNaira(this.draft.amountKobo)} give ${query}. Which ${query}? `
           : pidgin
-            ? `I see ${matches.length} people wey bear ${query}. `
-            : `I found ${matches.length} beneficiaries named ${query}. `;
-      const ending = pidgin ? 'Talk the full name or number.' : 'Which one would you like?';
+            ? `I found ${matches.length} people named ${query}. `
+            : `I found ${matches.length} people named ${query}. `;
+      const ending = pidgin ? 'Talk the full name or number.' : 'Which one?';
       return await this.finishTurn({
         utterance: query,
         replyText: `${amountLead}${optionsText}. ${ending}`,
@@ -1482,12 +1986,12 @@ export class FinSightSDK {
       preview.warnings.length > 0 ? ` Safety notice: ${preview.warnings[0]?.message}` : '';
 
     const replyText = pidgin
-      ? `You wan send ${koboToSpokenNaira(preview.amountKobo)} give ${preview.recipientName} for ${preview.recipientBankName}. ` +
-        `Fee na ${koboToSpokenNaira(preview.feeKobo)}, total wey go comot na ${koboToSpokenNaira(preview.totalDebitKobo)} (${formatNaira(preview.totalDebitKobo)}).` +
-        `${confusableNotice}${warningText} Make we continue, change amount, or cancel?`
-      : `You are sending ${koboToSpokenNaira(preview.amountKobo)} to ${preview.recipientName} at ${preview.recipientBankName}. ` +
-        `Your transfer fee is ${koboToSpokenNaira(preview.feeKobo)}, making your total debit ${koboToSpokenNaira(preview.totalDebitKobo)} (${formatNaira(preview.totalDebitKobo)}).` +
-        `${confusableNotice}${warningText} Would you like to continue, change the amount, or cancel?`;
+      ? `Okay. You wan send ${koboToSpokenNaira(preview.amountKobo)} give ${preview.recipientName} at ${preview.recipientBankName}. ` +
+        `The transfer charge na ${koboToSpokenNaira(preview.feeKobo)}, total ${koboToSpokenNaira(preview.totalDebitKobo)}.` +
+        `${confusableNotice}${warningText} Make we continue?`
+      : `Okay. You're sending ${koboToSpokenNaira(preview.amountKobo)} to ${preview.recipientName} at ${preview.recipientBankName}. ` +
+        `The transfer fee is ${koboToSpokenNaira(preview.feeKobo)}, total ${koboToSpokenNaira(preview.totalDebitKobo)}.` +
+        `${confusableNotice}${warningText} Would you like to continue?`;
 
     return await this.finishTurn({
       utterance: '',
@@ -1583,6 +2087,13 @@ export class FinSightSDK {
     if (this.disposed) return this.endedSessionResult();
     this.lastReply = params.replyText;
     this.lastReplyIsSensitive = params.containsSensitiveInfo ?? false;
+    if (!params.containsSensitiveInfo && params.utterance) {
+      this.recentTurns = [
+        ...this.recentTurns,
+        { role: 'user' as const, text: params.utterance.slice(0, 140) },
+        { role: 'assistant' as const, text: params.replyText.slice(0, 220) },
+      ].slice(-8);
+    }
     const latencyMs = Date.now() - params.startMs;
     this.voiceStateMachine.updateRuntimeSnapshot({
       intentRecognitionResult: `${params.providerLabel} -> ${params.nextState}`,
@@ -1606,7 +2117,8 @@ export class FinSightSDK {
       !this.screenContext.requiresAuth &&
       (params.nextState === 'completed' ||
         params.nextState === 'awaiting_clarification' ||
-        params.nextState === 'awaiting_confirmation');
+        params.nextState === 'awaiting_confirmation' ||
+        (params.nextState === 'cancelled' && this.conversationActive));
 
     if (params.speakReply) {
       await this.coordinator.announce({

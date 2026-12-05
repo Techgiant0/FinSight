@@ -38,8 +38,16 @@ export function VoiceOrbVisualizer({
   const ampAnim = useRef(new Animated.Value(0)).current;
 
   const isListening = state === 'listening' || state === 'speech_detected';
-  const isBusy = state === 'initializing' || state === 'requesting_permission' || state === 'transcribing' || state === 'processing';
+  const isBusy =
+    state === 'connecting' ||
+    state === 'initializing' ||
+    state === 'requesting_permission' ||
+    state === 'transcribing' ||
+    state === 'processing' ||
+    state === 'recovering';
   const isSpeaking = state === 'speaking';
+  const isPaused = state === 'paused';
+  const isEnded = state === 'session_ended' || state === 'cancelled';
   const isError = state === 'error' || state === 'unavailable';
 
   useEffect(() => {
@@ -57,6 +65,12 @@ export function VoiceOrbVisualizer({
         duration: 95,
         useNativeDriver: true,
       }).start();
+      return;
+    }
+
+    if (isPaused || isEnded || isError) {
+      haloScale.setValue(1);
+      haloOpacity.setValue(isPaused ? 0.22 : 0.14);
       return;
     }
 
@@ -117,36 +131,48 @@ export function VoiceOrbVisualizer({
       ? palette.errorText
       : isSpeaking
         ? palette.accent
-        : palette.brand;
+        : isPaused || isEnded
+          ? palette.soft
+          : palette.brand;
 
   const haloBg = isListening
     ? palette.accent
     : isError
       ? palette.errorBg
-      : palette.brand;
+      : isPaused || isEnded
+        ? palette.line
+        : palette.brand;
 
   const stateHint =
-    state === 'initializing'
-      ? 'Preparing microphone…'
+    state === 'connecting' || state === 'initializing'
+      ? 'Connecting voice…'
       : state === 'requesting_permission'
-        ? 'Confirm microphone permission'
+        ? 'Allow microphone permission'
         : state === 'listening'
-          ? "I'm listening…"
+          ? "I'm listening… speak naturally"
           : state === 'speech_detected'
-            ? 'Hearing speech…'
+            ? 'Hearing you…'
             : state === 'transcribing'
-              ? 'Transcribing speech…'
+              ? 'Understanding speech…'
               : state === 'processing'
-                ? 'One moment…'
+                ? 'Thinking…'
                 : state === 'speaking'
-                  ? 'Speaking response'
-                  : state === 'awaiting_follow_up'
-                    ? 'Ready for follow-up'
-                    : state === 'error'
-                      ? 'Tap to try again'
-                      : state === 'unavailable'
-                        ? 'Voice unavailable — type below'
-                        : 'Tap twice to speak';
+                  ? 'FinSight is speaking'
+                  : state === 'paused'
+                    ? 'Microphone muted'
+                    : state === 'interrupted'
+                      ? 'Switching to you…'
+                      : state === 'recovering'
+                        ? 'Reconnecting microphone…'
+                        : state === 'session_ended'
+                          ? 'Conversation ended'
+                          : state === 'awaiting_follow_up'
+                            ? 'Ready for follow-up'
+                            : state === 'error'
+                              ? 'Tap to try again'
+                              : state === 'unavailable'
+                                ? 'Voice unavailable — type below'
+                                : 'Tap to start voice conversation';
 
   return (
     <View style={styles.wrapper}>

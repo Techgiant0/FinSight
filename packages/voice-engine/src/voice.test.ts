@@ -168,3 +168,34 @@ test('handles Nigerian entities, NUBAN digit spacing, natural Pidgin phrases, an
   }
 });
 
+test('supports conversational interruptions, flow control, and expanded Nigerian pronunciation rules', () => {
+  const spokenBrands = formatSpeechForNigerianLocale(
+    'Chinedu and Chioma sent ₦5,000 via UBA, OPay, Airtel, Glo, 9mobile, and MTN to Tunde. No wahala, money don comot.',
+    'pcm-NG',
+  );
+  assert.ok(spokenBrands.includes('Chee-neh-doo'));
+  assert.ok(spokenBrands.includes('Chee-oh-mah'));
+  assert.ok(spokenBrands.includes('U B A'));
+  assert.ok(spokenBrands.includes('O-Pay'));
+  assert.ok(spokenBrands.includes('Air-tell'));
+  assert.ok(spokenBrands.includes('Glow'));
+  assert.ok(spokenBrands.includes('Nine-mobile'));
+  assert.ok(spokenBrands.includes('M T N'));
+  assert.ok(spokenBrands.includes('no wah-hah-lah'));
+  assert.ok(spokenBrands.includes('koh-moht'));
+
+  assert.deepEqual(parseDeterministicCommand('Wait, just tell me the last one'), {
+    type: 'transaction_history',
+    direction: 'all',
+    limit: 1,
+    timeframe: 'all',
+  });
+  assert.deepEqual(parseDeterministicCommand('Make we continue'), { type: 'confirm_action' });
+  assert.deepEqual(parseDeterministicCommand('No be that one'), { type: 'reject_or_correct' });
+  assert.deepEqual(parseDeterministicCommand('What did you say?'), { type: 'repeat_last' });
+  assert.deepEqual(parseDeterministicCommand('Mute microphone'), { type: 'pause_conversation' });
+  assert.deepEqual(parseDeterministicCommand('Unmute'), { type: 'resume_conversation' });
+  assert.deepEqual(parseDeterministicCommand('End conversation'), { type: 'end_conversation' });
+  assert.deepEqual(parseDeterministicCommand('How much go remain?'), { type: 'follow_up_remaining_balance' });
+});
+

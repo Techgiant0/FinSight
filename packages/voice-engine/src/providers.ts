@@ -2,6 +2,7 @@ import type { AppLanguage, SupportedPrototypeLanguage } from '@finsight/shared-t
 
 export type VoiceState =
   | 'idle'
+  | 'connecting'
   | 'requesting_permission'
   | 'initializing'
   | 'listening'
@@ -9,6 +10,8 @@ export type VoiceState =
   | 'transcribing'
   | 'processing'
   | 'speaking'
+  | 'interrupted'
+  | 'recovering'
   | 'awaiting_follow_up'
   | 'awaiting_clarification'
   | 'awaiting_confirmation'
@@ -16,7 +19,8 @@ export type VoiceState =
   | 'completed'
   | 'cancelled'
   | 'error'
-  | 'unavailable';
+  | 'unavailable'
+  | 'session_ended';
 
 export type HapticPattern =
   | 'listening_start'
@@ -55,6 +59,10 @@ export interface VoiceRuntimeSnapshot {
   ttsLocale: string;
   lastError: string | null;
   currentVoiceState: VoiceState;
+  conversationActive: boolean;
+  isMuted: boolean;
+  sessionTurnCount: number;
+  consecutiveErrorCount: number;
 }
 
 export interface STTCallbacks {

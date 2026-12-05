@@ -54,6 +54,16 @@ export const NIGERIAN_PRONUNCIATION_DICTIONARY: PronunciationRule[] = [
     description: 'Pronounce Airtel clearly',
   },
   {
+    pattern: /\b9mobile\b/gi,
+    replacement: 'Nine-mobile',
+    description: 'Pronounce 9mobile clearly',
+  },
+  {
+    pattern: /\bFinSight\b/gi,
+    replacement: 'Fine-sight',
+    description: 'Pronounce FinSight clearly across Android voices',
+  },
+  {
     pattern: /\bFirstBank\b/gi,
     replacement: 'First Bank',
     description: 'Separate First Bank cleanly for TTS',
@@ -161,6 +171,41 @@ export const NIGERIAN_PRONUNCIATION_DICTIONARY: PronunciationRule[] = [
     description: 'Pronounce Ogunleye clearly',
   },
   {
+    pattern: /\bChinedu\b/gi,
+    replacement: 'Chee-neh-doo',
+    description: 'Pronounce Chinedu clearly',
+  },
+  {
+    pattern: /\bChioma\b/gi,
+    replacement: 'Chee-oh-mah',
+    description: 'Pronounce Chioma clearly',
+  },
+  {
+    pattern: /\bAmina\b/gi,
+    replacement: 'Ah-mee-nah',
+    description: 'Pronounce Amina clearly',
+  },
+  {
+    pattern: /\bBola\b/gi,
+    replacement: 'Boh-lah',
+    description: 'Pronounce Bola clearly',
+  },
+  {
+    pattern: /\bTunde\b/gi,
+    replacement: 'Toon-deh',
+    description: 'Pronounce Tunde clearly',
+  },
+  {
+    pattern: /\bNgozi\b/gi,
+    replacement: 'N-goh-zee',
+    description: 'Pronounce Ngozi clearly',
+  },
+  {
+    pattern: /\bEmeka\b/gi,
+    replacement: 'Eh-meh-kah',
+    description: 'Pronounce Emeka clearly',
+  },
+  {
     pattern: /\bChukwuemeka\b/gi,
     replacement: 'Choo-koo-eh-meh-kah',
     description: 'Pronounce Chukwuemeka clearly',
@@ -217,6 +262,24 @@ export const NIGERIAN_PRONUNCIATION_DICTIONARY: PronunciationRule[] = [
     description: 'Pidgin plural pronoun',
     languages: ['pcm-NG'],
   },
+  {
+    pattern: /\bno\s+wahala\b/gi,
+    replacement: 'no wah-hah-lah',
+    description: 'Natural Pidgin reassurance phrasing',
+    languages: ['pcm-NG', 'en-NG'],
+  },
+  {
+    pattern: /\bcomot\b/gi,
+    replacement: 'koh-moht',
+    description: 'Pidgin verb for debit/leave',
+    languages: ['pcm-NG'],
+  },
+  {
+    pattern: /\bhow\s+far\b/gi,
+    replacement: 'how far',
+    description: 'Preserve friendly Nigerian greeting intonation',
+    languages: ['pcm-NG', 'en-NG'],
+  },
 ];
 
 export function formatSpeechForNigerianLocale(
@@ -228,11 +291,7 @@ export function formatSpeechForNigerianLocale(
     if (rule.languages && !rule.languages.includes(language)) {
       continue;
     }
-    if (typeof rule.replacement === 'string') {
-      spoken = spoken.replace(rule.pattern, rule.replacement);
-    } else {
-      spoken = spoken.replace(rule.pattern, rule.replacement);
-    }
+    spoken = spoken.replace(rule.pattern, rule.replacement as never);
   }
-  return spoken.replace(/\s+/g, ' ').trim();
+  return spoken.replace(/\s+—\s+/g, ', ').replace(/\s+/g, ' ').trim();
 }

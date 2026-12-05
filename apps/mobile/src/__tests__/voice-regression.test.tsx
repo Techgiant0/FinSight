@@ -139,6 +139,7 @@ jest.mock('../components/ScreenShell.tsx', () => {
 
 import GuidedRegisterScreen from '../../app/auth/register.tsx';
 import LoginScreen from '../../app/auth/login.tsx';
+import AssistantScreen from '../../app/assistant.tsx';
 import VoiceDiagnosticsScreen from '../../app/voice-diagnostics.tsx';
 
 function makeSilentTts() {
@@ -518,5 +519,162 @@ describe('FinSight Android Voice Blocker Regression Tests', () => {
     } finally {
       fetchMock.mockRestore();
     }
+  });
+
+  it('prevents stale Turn 1 TTS onStopped callbacks from breaking Turn 2 waitForIdle', async () => {
+    const Speech = require('expo-speech');
+    const speakCalls: Array<{ text: string; opts: Record<string, () => void> }> = [];
+    const speakSpy = jest.spyOn(Speech, 'speak').mockImplementation((text: unknown, opts: unknown) => {
+      speakCalls.push({ text: String(text), opts: (opts ?? {}) as Record<string, () => void> });
+    });
+    const stopSpy = jest.spyOn(Speech, 'stop').mockImplementation(async () => {});
+    const isSpeakingSpy = jest.spyOn(Speech, 'isSpeakingAsync').mockImplementation(async () => false);
+
+    try {
+      const tts = new ExpoTTSProvider();
+      await tts.speak('First sentence', { language: 'en-NG' });
+      await tts.speak('Second sentence', { language: 'en-NG' });
+      expect(speakCalls.length).toBe(2);
+
+      let idleResolved = false;
+      const waiting = tts.waitForIdle(4000).then(() => {
+        idleResolved = true;
+      });
+
+      // Simulate delayed Android binder onStopped from superseded Turn 1
+      speakCalls[0]?.opts?.onStopped?.();
+      await new Promise((r) => setTimeout(r, 40));
+      expect(idleResolved).toBe(false);
+
+      // Now finish Turn 2 legitimately -> waitForIdle resolves cleanly
+      speakCalls[1]?.opts?.onDone?.();
+      await waiting;
+      expect(idleResolved).toBe(true);
+    } finally {
+      speakSpy.mockRestore();
+      stopSpy.mockRestore();
+      isSpeakingSpy.mockRestore();
+    }
+  });
+
+  it('recovers automatically when Turn 2 hardware recorder fails once on prepareToRecordAsync', async () => {
+    const expoAudio = require('expo-audio');
+    let prepareAttempts = 0;
+    const origRecorder = expoAudio.AudioModule.AudioRecorder;
+    expoAudio.AudioModule.AudioRecorder = jest.fn(() => {
+      prepareAttempts += 1;
+      const attemptNo = prepareAttempts;
+      return {
+        prepareToRecordAsync: jest.fn(async () => {
+          if (attemptNo === 2) {
+            throw new Error('Transient MediaRecorder busy from Turn 1');
+          }
+        }),
+        record: jest.fn(),
+        stop: jest.fn(async () => {}),
+        release: jest.fn(),
+        getStatus: jest.fn(() => ({ isRecording: true, canRecord: true, metering: -24 })),
+        uri: `file:///turn-${attemptNo}.m4a`,
+      };
+    });
+
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ transcript: 'Check my balance' }),
+    } as Response);
+
+    try {
+      const provider = new ExpoAudioRecordingSTTProvider({
+        transcribeEndpointUrl: 'https://example.invalid/functions/v1/stt-transcribe',
+        getAccessToken: async () => 'jwt_123',
+      });
+
+      // Turn 1 works cleanly
+      let t1 = '';
+      await provider.startListening('en-NG', {
+        onFinalResult: (txt) => {
+          t1 = txt;
+        },
+        onError: () => {},
+      });
+      await new Promise((r) => setTimeout(r, 290));
+      await provider.stopListening();
+      expect(t1).toBe('Check my balance');
+
+      // Turn 2 hits transient error on prepareToRecordAsync -> recovers on automatic retry
+      let t2 = '';
+      let err2 = '';
+      await provider.startListening('en-NG', {
+        onFinalResult: (txt) => {
+          t2 = txt;
+        },
+        onError: (msg) => {
+          err2 = msg;
+        },
+      });
+      await new Promise((r) => setTimeout(r, 290));
+      await provider.stopListening();
+      expect(err2).toBe('');
+      expect(t2).toBe('Check my balance');
+      expect(prepareAttempts).toBe(3);
+    } finally {
+      expoAudio.AudioModule.AudioRecorder = origRecorder;
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('renders redesigned AssistantScreen with Mute/Unmute, End conversation, Switch to text, and typed isolation', async () => {
+    let startCount = 0;
+    const stt = {
+      id: 'studio-test-stt',
+      mode: 'audio_recording' as const,
+      isAvailable: async () => true,
+      getPermissionStatus: async () => 'granted' as const,
+      requestPermission: async () => true,
+      startListening: async (_lang: 'en-NG' | 'pcm-NG', cb: STTCallbacks) => {
+        startCount += 1;
+        cb.onListeningStart?.();
+      },
+      stopListening: async () => {},
+      abort: async () => {},
+    };
+
+    const { getByLabelText, getByText } = await render(
+      <FinSightProvider
+        config={{
+          bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }),
+          ttsProvider: makeSilentTts(),
+          sttProvider: stt,
+        }}
+      >
+        <AssistantScreen />
+      </FinSightProvider>,
+    );
+
+    await waitFor(() => expect(getByText('Start voice conversation')).toBeTruthy());
+
+    // Start continuous conversation -> shows Mute microphone & End conversation
+    await fireEvent.press(getByText('Start voice conversation'));
+    await waitFor(() => expect(startCount).toBe(1));
+    await waitFor(() => expect(getByText('Mute microphone')).toBeTruthy());
+    expect(getByText('End conversation')).toBeTruthy();
+
+    // Mute -> transitions cleanly to Unmute microphone
+    await fireEvent.press(getByText('Mute microphone'));
+    await waitFor(() => expect(getByText('Unmute microphone')).toBeTruthy());
+
+    // Switch to text & send typed command without activating microphone
+    await fireEvent.press(getByText('Switch to text'));
+    const textInput = getByLabelText('Type request to FinSight');
+    await fireEvent.changeText(textInput, 'How much I get for my account?');
+    await fireEvent.press(getByText('Send typed message'));
+    await waitFor(() => expect(getByText(/You get one hundred/)).toBeTruthy());
+    expect(startCount).toBe(1);
+
+    // End conversation -> clean session_ended state
+    await fireEvent.press(getByText('End conversation'));
+    await waitFor(() => expect(getByText('Conversation ended.')).toBeTruthy());
+    expect(getByText('Start new conversation')).toBeTruthy();
   });
 });

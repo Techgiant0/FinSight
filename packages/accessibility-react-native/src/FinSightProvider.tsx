@@ -32,9 +32,22 @@ interface FinSightContextValue {
   isSpeechCaptureAvailable: boolean;
   speechCapability: SpeechCapabilityInfo;
   screenRequiresAuth: boolean;
+  isConversationActive: boolean;
+  isMuted: boolean;
   updatePreferences: (patch: Partial<AccessibilityPreferences>) => void;
   registerScreen: (context: ScreenContext) => void;
   sendUtterance: (text: string, speakReply?: boolean) => Promise<AssistantTurnResult>;
+  startConversation: (params?: {
+    source?: string;
+    onPartial?: (text: string) => void;
+    onTurn?: (res: AssistantTurnResult) => void;
+    onError?: (error: Error) => void;
+    onRecoveryNote?: (message: string) => void;
+  }) => Promise<void>;
+  muteConversation: () => Promise<void>;
+  unmuteConversation: () => Promise<void>;
+  interruptConversation: () => Promise<void>;
+  endConversation: () => Promise<void>;
   clearPendingReview: () => void;
   toggleTheme: () => void;
 }
@@ -200,6 +213,44 @@ export function FinSightProvider({ config, sessionKey, onPreferencesChanged, chi
     [sdk],
   );
 
+  const startConversation = useCallback(
+    async (params?: {
+      source?: string;
+      onPartial?: (text: string) => void;
+      onTurn?: (res: AssistantTurnResult) => void;
+      onError?: (error: Error) => void;
+      onRecoveryNote?: (message: string) => void;
+    }) => {
+      await sdk.startConversation({
+        ...params,
+        onTurn: (res) => {
+          if (previousSDK.current === sdk) setLastTurn({ sdk, result: res });
+          params?.onTurn?.(res);
+        },
+        onError: (err) => {
+          params?.onError?.(err);
+        },
+      });
+    },
+    [sdk],
+  );
+
+  const muteConversation = useCallback(async () => {
+    await sdk.muteConversation();
+  }, [sdk]);
+
+  const unmuteConversation = useCallback(async () => {
+    await sdk.unmuteConversation();
+  }, [sdk]);
+
+  const interruptConversation = useCallback(async () => {
+    await sdk.interruptConversation();
+  }, [sdk]);
+
+  const endConversation = useCallback(async () => {
+    await sdk.endConversation();
+  }, [sdk]);
+
   const clearPendingReview = useCallback(() => {
     setPendingReview(null);
   }, []);
@@ -227,9 +278,16 @@ export function FinSightProvider({ config, sessionKey, onPreferencesChanged, chi
     isSpeechCaptureAvailable,
     speechCapability,
     screenRequiresAuth,
+    isConversationActive: voiceSnapshot.conversationActive,
+    isMuted: voiceSnapshot.isMuted,
     updatePreferences,
     registerScreen,
     sendUtterance,
+    startConversation,
+    muteConversation,
+    unmuteConversation,
+    interruptConversation,
+    endConversation,
     clearPendingReview,
     toggleTheme,
   };
