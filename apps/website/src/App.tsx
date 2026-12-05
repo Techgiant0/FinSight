@@ -563,7 +563,7 @@ export function App() {
                   </div>
                   <div>
                     <dt>Exact file size</dt>
-                    <dd className="num">107,654,387 bytes</dd>
+                    <dd className="num">107,687,515 bytes</dd>
                   </div>
                   <div>
                     <dt>SHA-256</dt>
