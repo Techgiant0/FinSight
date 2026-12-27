@@ -15,7 +15,7 @@
     "test:security": "node --experimental-strip-types --test tests/security-ledger.test.ts tests/transaction-pin.test.ts tests/edge-handlers.test.mjs",
     "mobile": "npm --workspace=@finsight/mobile run start",
     "mobile:android": "npm --workspace=@finsight/mobile run android",
-    "partner-demo": "npm --workspace=@finsight/partner-demo run start"
+    "partner-demo": "npm --workspace=@finsight/mobile run start -- --web"
   },
   "engines": {
     "node": ">=22.13.0",
