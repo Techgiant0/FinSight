@@ -14,7 +14,6 @@ import {
   Eye,
   EyeSlash,
   Lightning,
-  Microphone,
   Moon,
   PhoneCall,
   PiggyBank,
@@ -55,7 +54,7 @@ function getLagosGreeting(): string {
 
 export default function HomeDashboardScreen() {
   const router = useRouter();
-  const { sdk, palette, preferences, toggleTheme, updatePreferences, sendUtterance } = useFinSight();
+  const { sdk, palette, preferences, toggleTheme, updatePreferences } = useFinSight();
   const sizes = getScaledFontSizes(preferences);
   const userFullName = useAppStore((s) => s.userFullName);
   const isDemo = useAppStore(s => s.isDemoSession);
@@ -162,7 +161,7 @@ export default function HomeDashboardScreen() {
               onPress={() => router.push('/notifications')}
               accessible
               accessibilityRole="button"
-              accessibilityLabel={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ''}`}
+              accessibilityLabel={`${isLowVision ? 'Alerts. ' : ''}Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ''}`}
               style={styles.iconBtn}
             >
               <Bell size={22} color={palette.ink} />
@@ -175,7 +174,7 @@ export default function HomeDashboardScreen() {
               onPress={toggleTheme}
               accessible
               accessibilityRole="button"
-              accessibilityLabel={palette.mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              accessibilityLabel={`${isLowVision ? 'Theme. ' : ''}Switch to ${palette.mode === 'dark' ? 'light' : 'dark'} mode`}
               style={styles.iconBtn}
             >
               {palette.mode === 'dark' ? (
@@ -205,23 +204,25 @@ export default function HomeDashboardScreen() {
               Voice-First Quick Actions
             </Text>
             <Text style={{ color: palette.muted, fontSize: sizes.label, fontFamily: TYPOGRAPHY.uiRegular }}>
-              Tap any guided action or open Ask FinSight at the top.
+              For a voice-guided transfer, open Ask FinSight at the top.
             </Text>
             <AccessibleButton
               label="Hear my available balance"
               leftIcon={<SpeakerHigh size={20} color={palette.onBrand} />}
+              disabled={!primaryAccount}
               onPress={handleSpeakBalance}
             />
             <AccessibleButton
-              label="Start voice-guided transfer"
-              variant="accent"
-              leftIcon={<Microphone size={20} color={palette.onAccent} weight="fill" />}
-              onPress={() => router.push('/assistant')}
-            />
-            <AccessibleButton
-              label="Hear my last transactions"
+              label="Hear my recent activity"
               variant="secondary"
-              onPress={() => void sendUtterance('Read my last five transactions', true)}
+              disabled={!transactions || historyError}
+              onPress={() => sdk.coordinator.announce({
+                priority: 'interrupt',
+                text: transactions?.map(tx => {
+                  const incoming = tx.direction === 'credit';
+                  return `${incoming ? 'Credit from' : 'Debit to'} ${tx.counterpartyName}. ${koboToSpokenNaira(tx.amountKobo)}. ${tx.state}.`;
+                }).join(' ') || 'No transactions yet.',
+              })}
             />
           </View>
         ) : null}
@@ -296,7 +297,7 @@ export default function HomeDashboardScreen() {
               >
                 <ShareNetwork size={15} color={palette.balanceCardText} />
               </Pressable>
-              <Pressable
+              {!isVoiceFirst ? <Pressable
                 onPress={handleSpeakBalance}
                 accessible
                 accessibilityRole="button"
@@ -307,7 +308,7 @@ export default function HomeDashboardScreen() {
                 <Text style={[styles.speakBalText, { color: palette.balanceCardText, fontFamily: TYPOGRAPHY.uiSemiBold }]}>
                   Speak
                 </Text>
-              </Pressable>
+              </Pressable> : null}
             </View>
           </View>
         </ImageBackground>}

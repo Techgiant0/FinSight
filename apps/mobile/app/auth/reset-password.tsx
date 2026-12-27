@@ -31,7 +31,9 @@ export default function ResetPasswordScreen() {
     summary: 'Enter your recovery code and choose a new password.',
     availableActions: ['Enter recovery code', 'Enter new password', 'Confirm password', 'Save password'],
     validationError: error,
-    nextStepHint: 'Enter your 6-digit recovery code from email and a new password of at least 8 characters.',
+    nextStepHint: linkCode || verified
+      ? 'Type a new password of at least 8 characters and confirm it.'
+      : 'Enter your recovery code from email and a new password of at least 8 characters.',
     requiresAuth: true,
   });
 

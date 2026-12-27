@@ -392,7 +392,11 @@ export default function GuidedRegisterScreen() {
       }
       rightSlot={headerRight}
     >
-      {/* Initial onboarding choice screen: clean voice vs manual selection */}
+      {(!isSupabaseConfigured() || !supabase) ? (
+        <Text accessibilityRole="alert" style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiRegular }}>
+          Offline preview. Use fictional details only. To try banking, go back and choose Explore demo.
+        </Text>
+      ) : null}
       {guidanceMode === 'choose' ? (
         <View style={styles.choiceStack}>
           <AccessibleButton
@@ -554,7 +558,9 @@ export default function GuidedRegisterScreen() {
                   ? 'We use this email to verify your account and sign you in.'
                   : onboarding.step === 'welcome_intro'
                     ? 'Say “Create an account” or “Sign in”. You can also type your name.'
-                    : onboarding.lastPrompt}
+                    : onboarding.step === 'review_profile' && guidanceMode === 'manual'
+                      ? 'Check your name and email before you continue.'
+                      : onboarding.lastPrompt}
             </Text>
           ) : null}
 
@@ -669,6 +675,8 @@ export default function GuidedRegisterScreen() {
                   onChangeText={setPassword}
                   secureTextEntry={!showPassword}
                   autoComplete="new-password"
+                  autoCapitalize="none"
+                  autoCorrect={false}
                   textContentType="newPassword"
                   placeholder="At least 8 characters"
                   placeholderTextColor={palette.muted}

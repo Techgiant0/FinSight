@@ -76,6 +76,7 @@ export default function ReceiveMoneyScreen() {
     await queryClient.invalidateQueries({ queryKey: ['transactions'] });
     pushNotification({
       category: 'incoming',
+      transactionId: tx.id,
       title: 'Incoming transfer received',
       body: `Bola Ogunleye sent ₦15,000.00 (${tx.reference}).`,
     });

@@ -26,9 +26,11 @@ export default function ForgotPasswordScreen() {
   });
 
   const handleSendReset = async () => {
+    if (busy) return;
+    setSent(false);
     setError('');
     const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail.includes('@')) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setError('Enter a valid email address first.');
       return;
     }
@@ -58,7 +60,8 @@ export default function ForgotPasswordScreen() {
         <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }}>Email address</Text>
         <TextInput
           value={email}
-          onChangeText={setEmail}
+          onChangeText={text => { setEmail(text); setSent(false); }}
+          editable={!busy}
           keyboardType="email-address"
           autoCapitalize="none"
           placeholder="you@example.com"
@@ -77,9 +80,7 @@ export default function ForgotPasswordScreen() {
       {sent ? (
         <View style={[styles.box, { backgroundColor: palette.successBg }]} accessibilityLiveRegion="polite">
           <Text style={{ color: palette.successText, fontFamily: TYPOGRAPHY.uiMedium }}>
-            {cloudConfigured
-              ? `Password reset email sent to ${email}. Follow the link in your inbox or open reset below.`
-              : `Simulated reset instructions sent to ${email || 'your email'}.`}
+            If this email is registered, check your inbox. Open the link on this phone or enter the recovery code if one was provided.
           </Text>
         </View>
       ) : null}
@@ -87,7 +88,7 @@ export default function ForgotPasswordScreen() {
       <AccessibleButton label={busy ? 'Sending…' : 'Send reset link'} disabled={busy} onPress={handleSendReset} />
       {sent ? (
         <AccessibleButton
-          label="Open password reset"
+          label="Enter recovery code"
           variant="accent"
           onPress={() => router.push({ pathname: '/auth/reset-password', params: { email: email.trim().toLowerCase() } })}
         />

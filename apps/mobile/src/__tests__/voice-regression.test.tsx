@@ -387,11 +387,14 @@ describe('FinSight Android Voice Blocker Regression Tests', () => {
         <GuidedRegisterScreen />
       </FinSightProvider>,
     );
+    expect(getByText(/Offline preview/)).toBeTruthy();
     await fireEvent.press(getByLabelText('Continue manually'));
     await fireEvent.changeText(getByLabelText('Full name input'), 'Ada Okoro');
     await fireEvent.press(getByLabelText('Continue'));
     await fireEvent.changeText(getByLabelText('Email address input'), 'ada@example.invalid');
     await fireEvent.press(getByLabelText('Continue'));
+    expect(getByLabelText('Step 3 of 4: Review profile')).toBeTruthy();
+    expect(getByText('Check your name and email before you continue.')).toBeTruthy();
     await fireEvent.press(getByLabelText('Confirm & set password'));
     await fireEvent.changeText(getByLabelText('Create password, minimum 8 characters'), 'ExampleOnly1');
     await fireEvent.changeText(getByLabelText('Confirm password'), 'ExampleOnly2');

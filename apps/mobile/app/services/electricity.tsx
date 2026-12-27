@@ -83,6 +83,9 @@ export default function ElectricityBillScreen() {
           return (
             <Pressable
               key={d}
+              accessibilityRole="radio"
+              aria-checked={active}
+              accessibilityState={{ checked: active }}
               onPress={() => setDisco(d)}
               style={[
                 styles.chip,

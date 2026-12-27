@@ -62,7 +62,7 @@ export class AccessibleOnboardingEngine {
       pinConfigured: false,
       lastPrompt: options?.includeWelcomeIntro
         ? 'Welcome. Would you like to create a new account or sign in?'
-        : "Let's create your account. Step 1 of 5: What is your full name? This is used to label your account.",
+        : "Let's create your account. Step 1 of 4. What is your full name? This is used to label your account.",
     };
   }
 
@@ -79,7 +79,7 @@ export class AccessibleOnboardingEngine {
       pinConfigured: false,
       lastPrompt: options?.includeWelcomeIntro
         ? 'Welcome. Would you like to create a new account or sign in?'
-        : "Let's create your account. Step 1 of 5: What is your full name? This is used to label your account.",
+        : "Let's create your account. Step 1 of 4. What is your full name? This is used to label your account.",
     };
     return this.getState();
   }
@@ -162,7 +162,7 @@ export class AccessibleOnboardingEngine {
         this.state.lastPrompt = `I heard ${cleanedName}. Is that correct? Say yes to continue, or say your name again.`;
       } else {
         this.state.step = 'collect_email';
-        this.state.lastPrompt = `Thank you, ${cleanedName}. Step 2 of 5: Next, I need your email address for account recovery and sign-in.`;
+        this.state.lastPrompt = `Thank you, ${cleanedName}. Step 2 of 4. Next, I need your email address for account recovery and sign-in.`;
       }
       return this.getState();
     }
@@ -204,7 +204,7 @@ export class AccessibleOnboardingEngine {
         this.state.lastPrompt = `I heard ${normalizedEmail}. Is that correct? Say yes to continue, or say your email again.`;
       } else {
         this.state.step = 'review_profile';
-        this.state.lastPrompt = `Step 3 of 5: Please review your details. Name: ${this.state.fullName}. Email: ${this.state.email}. Say "confirm" to enter your password securely, or say "change name" or "change email".`;
+        this.state.lastPrompt = `Step 3 of 4. Check your name and email, then confirm or change them.`;
       }
       return this.getState();
     }
@@ -248,7 +248,7 @@ export class AccessibleOnboardingEngine {
       if (/\b(confirm|yes|continue|proceed|correct|na so|oya)\b/i.test(low)) {
         this.state.errorMessage = undefined;
         this.state.step = 'create_password';
-        this.state.lastPrompt = 'Step 4 of 5: Enter a secure password in the masked password box. Never speak passwords aloud.';
+        this.state.lastPrompt = 'Step 4 of 4. Enter a secure password in the masked password box. Never speak passwords aloud.';
         return this.getState();
       }
     }
@@ -267,7 +267,7 @@ export class AccessibleOnboardingEngine {
     this.state.emailVerified = true;
     this.state.step = 'create_pin';
     this.state.errorMessage = undefined;
-    this.state.lastPrompt = 'Step 5 of 5: Create a 4-digit transaction PIN using the secure keypad. Never speak your PIN aloud.';
+    this.state.lastPrompt = 'Create a 4-digit transaction PIN using the secure keypad. Never speak your PIN aloud.';
     return this.getState();
   }
 

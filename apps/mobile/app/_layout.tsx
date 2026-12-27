@@ -109,7 +109,8 @@ export default function RootLayout() {
     AsyncStorage.getItem(PREFS_STORAGE_KEY)
       .then((raw) => {
         if (raw) {
-          setSavedPrefs(JSON.parse(raw) as Partial<AccessibilityPreferences>);
+          // Spoken financial details require fresh consent on a shared phone.
+          setSavedPrefs({ ...JSON.parse(raw), speakSensitiveInfo: false });
         }
       })
       .catch(() => {})
@@ -117,7 +118,7 @@ export default function RootLayout() {
   }, []);
 
   const persistPreferences = useCallback((prefs: AccessibilityPreferences) => {
-    void AsyncStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs)).catch(() => {});
+    void AsyncStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify({ ...prefs, speakSensitiveInfo: false })).catch(() => {});
   }, []);
 
   useEffect(() => {

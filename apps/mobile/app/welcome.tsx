@@ -1,6 +1,6 @@
 import { useScreenContext } from '../src/lib/useFocusedScreen.ts';
 import React from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { ArrowRight, Ear, Microphone, SlidersHorizontal } from 'phosphor-react-native';
@@ -18,8 +18,9 @@ export default function WelcomeScreen() {
   const enterDemoAccount = useAppStore((s) => s.enterDemoAccount);
 
   const isLowVision = preferences.interactionMode === 'low_vision';
-  const showWave = preferences.interactionMode === 'standard' && !preferences.highContrast;
-  const screenReaderActive = isScreenReaderActive;
+  const { height, fontScale } = useWindowDimensions();
+  const guideFirst = isScreenReaderActive || preferences.interactionMode === 'voice_first';
+  const showWave = !guideFirst && !isLowVision && !preferences.highContrast && height >= 740 && fontScale <= 1.15;
 
   useScreenContext({
     screenId: 'welcome',
@@ -33,7 +34,7 @@ export default function WelcomeScreen() {
       'Explore demo account',
       'Accessibility options',
     ],
-    nextStepHint: screenReaderActive
+    nextStepHint: isScreenReaderActive
       ? 'Double-tap Guide me by voice for spoken step-by-step registration, or Create an account to choose.'
       : 'Tap Create an account to register, Sign in, or Explore demo account.',
   });
@@ -69,7 +70,7 @@ export default function WelcomeScreen() {
           </Pressable>
         </View>
 
-        {screenReaderActive ? (
+        {guideFirst ? (
           <View
             accessible={false}
             style={[
@@ -84,11 +85,11 @@ export default function WelcomeScreen() {
             <View style={styles.talkbackRow}>
               <Ear size={20} color={palette.brand} weight="bold" />
               <Text style={[styles.talkbackTitle, { color: palette.ink, fontSize: sizes.sub, fontFamily: TYPOGRAPHY.uiBold }]}>
-                Screen reader ready
+                Guided setup
               </Text>
             </View>
             <Text style={{ color: palette.muted, fontSize: sizes.body - 1, lineHeight: 21, fontFamily: TYPOGRAPHY.uiRegular }}>
-Choose voice guidance or use the keyboard. Passwords and PINs are always typed.
+              Use voice or typing. Always type passwords, codes and PINs.
             </Text>
             <AccessibleButton
               label="Guide me by voice"
@@ -136,7 +137,7 @@ Choose voice guidance or use the keyboard. Passwords and PINs are always typed.
               },
             ]}
           >
-            Your naira balance, transfers, and spoken assistant in one calm Nigerian app. All demo funds are simulated.
+            Practise checking your balance and sending naira. All money is simulated.
           </Text>
         </View>
 

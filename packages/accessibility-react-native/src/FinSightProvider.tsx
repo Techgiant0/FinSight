@@ -62,6 +62,7 @@ export interface FinSightProviderProps {
 }
 
 export function FinSightProvider({ config, sessionKey, onPreferencesChanged, children }: FinSightProviderProps) {
+  const previousSession = useRef(sessionKey);
   const preferencesRef = useRef<AccessibilityPreferences | undefined>(undefined);
   const lastAnnouncedScreenRef = useRef<string | null>(null);
   const onPrefsRef = useRef(onPreferencesChanged);
@@ -70,7 +71,9 @@ export function FinSightProvider({ config, sessionKey, onPreferencesChanged, chi
     () =>
       FinSightSDK.init({
         ...config,
-        initialPreferences: preferencesRef.current ?? config.initialPreferences,
+        initialPreferences: previousSession.current === sessionKey
+          ? preferencesRef.current ?? config.initialPreferences
+          : { ...(preferencesRef.current ?? config.initialPreferences), speakSensitiveInfo: false },
         screenReaderAnnounceFn: (text) => {
           AccessibilityInfo.announceForAccessibility(text);
         },
@@ -78,15 +81,17 @@ export function FinSightProvider({ config, sessionKey, onPreferencesChanged, chi
     [config, sessionKey],
   );
 
+  const [preferences, setPreferences] = useState<AccessibilityPreferences>(() => sdk.getPreferences());
   const previousSDK = useRef(sdk);
   useLayoutEffect(() => {
     if (previousSDK.current !== sdk) {
       void previousSDK.current.dispose();
       previousSDK.current = sdk;
+      previousSession.current = sessionKey;
+      preferencesRef.current = sdk.getPreferences();
+      setPreferences(preferencesRef.current);
     }
-  }, [sdk]);
-
-  const [preferences, setPreferences] = useState<AccessibilityPreferences>(() => sdk.getPreferences());
+  }, [sdk, sessionKey]);
   const [voiceState, setVoiceState] = useState<VoiceState>(() => sdk.voiceStateMachine.getState());
   const [voiceAmplitude, setVoiceAmplitude] = useState(0);
   const [voiceDiagnostics, setVoiceDiagnostics] = useState<VoiceDiagnosticEntry[]>(() => sdk.getVoiceDiagnostics());

@@ -33,22 +33,25 @@ describe('FinSight Accessibility RN Components', () => {
       return (
         <>
           <AccessibleButton label="Prepare demo transfer" onPress={async () => {
-            updatePreferences({ preferredLanguage: 'pcm-NG' });
+            updatePreferences({ preferredLanguage: 'pcm-NG', speakSensitiveInfo: true });
             await sendUtterance('Send five thousand to Amina', false);
           }} />
           <Text>{lastTurn ? 'Prior reply exists' : 'No prior reply'}</Text>
           <Text>{pendingReview ? 'Transfer ready' : 'No pending transfer'}</Text>
           <Text>{preferences.preferredLanguage}</Text>
+          <Text>{preferences.speakSensitiveInfo ? 'Spoken details enabled' : 'Spoken details private'}</Text>
         </>
       );
     }
     const view = await render(<FinSightProvider config={config} sessionKey={1}><SessionProbe /></FinSightProvider>);
     await fireEvent.press(view.getByLabelText('Prepare demo transfer'));
     await waitFor(() => expect(view.getByText('Transfer ready')).toBeTruthy());
+    expect(view.getByText('Spoken details enabled')).toBeTruthy();
     await view.rerender(<FinSightProvider config={config} sessionKey={2}><SessionProbe /></FinSightProvider>);
     expect(view.getByText('No prior reply')).toBeTruthy();
     expect(view.getByText('No pending transfer')).toBeTruthy();
     expect(view.getByText('pcm-NG')).toBeTruthy();
+    expect(view.getByText('Spoken details private')).toBeTruthy();
   });
 
   it('keeps free text and banking context out of the cloud explanation request', async () => {

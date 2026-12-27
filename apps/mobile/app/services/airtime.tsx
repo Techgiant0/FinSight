@@ -95,6 +95,9 @@ export default function AirtimeAndDataScreen() {
           return (
             <Pressable
               key={net}
+              accessibilityRole="radio"
+              aria-checked={active}
+              accessibilityState={{ checked: active }}
               onPress={() => setNetwork(net)}
               style={[
                 styles.chip,
@@ -111,6 +114,9 @@ export default function AirtimeAndDataScreen() {
         {DATA_PLANS.map((p, idx) => (
           <Pressable
             key={p.label}
+            accessibilityRole="radio"
+            aria-checked={selectedPlan === idx}
+            accessibilityState={{ checked: selectedPlan === idx }}
             onPress={() => setSelectedPlan(idx)}
             style={[
               styles.planChip,
@@ -124,7 +130,7 @@ export default function AirtimeAndDataScreen() {
 
       <TextInput
         value={phone}
-        onChangeText={setPhone}
+        onChangeText={value => setPhone(value.replace(/\s/g, ''))}
         keyboardType="phone-pad"
         placeholder="0803 123 4567"
         accessibilityLabel="Nigerian phone number"
@@ -161,9 +167,10 @@ export default function AirtimeAndDataScreen() {
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', gap: 8 },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
     flex: 1,
+    minWidth: 65,
     minHeight: TOUCH_TARGETS.minControlHeight,
     borderWidth: 1,
     borderRadius: 8,

@@ -1,7 +1,7 @@
 import { useScreenContext } from '../src/lib/useFocusedScreen.ts';
 import React from 'react';
 import { useRouter } from 'expo-router';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell } from 'phosphor-react-native';
 import { useFinSight } from '@finsight/accessibility-react-native';
@@ -83,7 +83,7 @@ export default function NotificationsScreen() {
           onPress={() => void openNotification(n)}
           accessible
           accessibilityRole={n.isRead && !n.transactionId ? "text" : "button"}
-          accessibilityLabel={[n.isRead ? 'Read' : 'Unread', n.title, n.createdAtLabel, n.body,
+          accessibilityLabel={Platform.OS === 'web' ? undefined : [n.isRead ? 'Read' : 'Unread', n.title, n.createdAtLabel, n.body,
             n.transactionId ? 'View receipt' : ''].join(' ')}
           style={[
             styles.card,
@@ -93,6 +93,7 @@ export default function NotificationsScreen() {
             },
           ]}
         >
+          <Text style={{ color: palette.brand, fontFamily: TYPOGRAPHY.uiSemiBold }}>{n.isRead ? 'Read' : 'Unread'}</Text>
           <View style={styles.top}>
             <Bell size={18} color={n.isRead ? palette.muted : palette.brand} weight={n.isRead ? 'regular' : 'fill'} />
             <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiBold, flex: 1 }}>{n.title}</Text>

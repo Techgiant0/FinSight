@@ -77,7 +77,7 @@ export default function AccessibilitySettingsScreen() {
       {toggleRow('Dark mode (Ocean Rhythm)', 'Switch between Ocean Rhythm and Human Rhythm', preferences.themeMode === 'dark', () =>
         toggleTheme(),
       )}
-      {toggleRow('Speak sensitive info', 'Allow assistant to read sensitive details unprompted', preferences.speakSensitiveInfo, (v) =>
+      {toggleRow('Speak sensitive info', 'Allow financial details aloud for this session only', preferences.speakSensitiveInfo, (v) =>
         updatePreferences({ speakSensitiveInfo: v }),
       )}
       {toggleRow('Assistant speech enabled', 'Disable if you rely solely on Android TalkBack', preferences.assistantSpeechEnabled, (v) =>
