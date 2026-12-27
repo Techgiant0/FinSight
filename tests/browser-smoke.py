@@ -63,7 +63,7 @@ def check_website(page):
         expect(link).to_have_attribute('download', filename)
         expect(link).to_have_attribute('href', f'{releases}/download/v{version}/{filename}')
     expect(page.locator('.release-dl a')).to_have_attribute('href', f'{releases}/tag/v{version}')
-    size = int(page.locator('.release-dl .num').inner_text().split()[0].replace(',', ''))
+    size = int(page.locator('.release-dl dd').filter(has_text='bytes').inner_text().split()[0].replace(',', ''))
     for selector in ['#hero-apk', '#apk-meta']:
         expect(page.locator(selector)).to_contain_text(f'{size / 1_000_000:.1f} MB')
     if apk := os.getenv('PREVIEW_APK'):
