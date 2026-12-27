@@ -77,11 +77,11 @@ function statusLabelForVoice(state: VoiceState, paused: boolean): { title: strin
   }
   switch (state) {
     case 'requesting_permission':
+    case 'awaiting_follow_up':
     case 'connecting':
     case 'initializing':
       return { title: 'Starting microphone…', hint: 'Preparing your microphone quietly.' };
     case 'listening':
-    case 'awaiting_follow_up':
       return { title: 'Listening…', hint: 'Speak your answer naturally — I will wait until you finish.' };
     case 'speech_detected':
       return { title: 'Hearing your voice…', hint: 'Keep speaking or tap Done when finished.' };

@@ -65,9 +65,6 @@ export function createInitialVoiceRuntimeSnapshot(): VoiceRuntimeSnapshot {
 }
 
 export const ACTIVE_LISTENING_STATES: ReadonlySet<VoiceState> = new Set([
-  'connecting',
-  'requesting_permission',
-  'initializing',
   'listening',
   'speech_detected',
 ]);

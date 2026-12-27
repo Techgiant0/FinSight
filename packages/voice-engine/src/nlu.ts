@@ -129,9 +129,8 @@ export function extractNigerianBank(text: string): { bankCode: string; bankName:
 }
 
 export function extractAccountNumber(text: string): string | undefined {
-  const compactDigits = text.replace(/(\d)\s+(?=\d)/g, '$1');
-  const match = compactDigits.match(/\b(\d{10})\b/);
-  return match?.[1];
+  const match = text.match(/\b\d{10}\b/) ?? text.match(/\b(?:\d[ -]?){9}\d\b/);
+  return match?.[0].replace(/\D/g, '');
 }
 
 /**
@@ -139,44 +138,22 @@ export function extractAccountNumber(text: string): string | undefined {
  * "no be five thousand, na fifteen thousand", "₦5,000", "2500 naira".
  */
 export function parseSpokenNairaAmount(text: string): { amountKobo?: KoboAmount; confusableWarning?: string } {
-  let clean = text.toLowerCase().replace(/[,₦]/g, ' ').replace(/\s+/g, ' ').trim();
-  clean = clean.replace(/\b\d{10}\b/g, ' ');
-
-  const correctionClause = clean.match(/\b(?:na|instead|make it|actually|i meant|meant)\s+(.+)$/i);
-  if (correctionClause?.[1]) {
-    const corrected = parseSpokenNairaAmount(correctionClause[1]);
-    if (corrected.amountKobo) return corrected;
-  }
-
-  const numKMatch = clean.match(/\b(\d+(?:\.\d{1,2})?)\s*k\b/i);
-  if (numKMatch?.[1]) {
-    const nairaVal = Number(numKMatch[1]) * 1000;
-    if (Number.isFinite(nairaVal) && nairaVal > 0) {
-      return {
-        amountKobo: nairaToKobo(nairaVal),
-        confusableWarning: CONFUSABLE_PAIRS[Math.round(nairaVal)],
-      };
-    }
-  }
-
-  const numThousandMatch = clean.match(/\b(\d+(?:\.\d{1,2})?)\s*thousand\b/i);
-  if (numThousandMatch?.[1]) {
-    const nairaVal = Number(numThousandMatch[1]) * 1000;
-    if (Number.isFinite(nairaVal) && nairaVal > 0) {
-      return {
-        amountKobo: nairaToKobo(nairaVal),
-        confusableWarning: CONFUSABLE_PAIRS[Math.round(nairaVal)],
-      };
-    }
-  }
-
-  const plainNumMatch = clean.match(/\b(\d+(?:\.\d{1,2})?)\s*(?:naira|ngn)?\b/);
-  if (plainNumMatch?.[1] && Number(plainNumMatch[1]) > 0) {
-    const nairaVal = Number(plainNumMatch[1]);
-    return {
-      amountKobo: nairaToKobo(plainNumMatch[1]),
-      confusableWarning: CONFUSABLE_PAIRS[Math.round(nairaVal)],
-    };
+  // Parse the replacement on its own. A malformed correction must never reuse the original amount.
+  const clean = (text.toLowerCase().split(/\b(?:na|instead|make it|actually|i meant|meant)\s+/).at(-1) ?? '')
+    .trim().replace(/[.!?,]+$/, '')
+    .replace(/\b\d{10}\b/g, ' ').replace(/\b(?:\d[ -]?){9}\d\b/g, ' ')
+    .replace(/(\d),(?=\d{3}(?:\D|$))/g, '$1').replace(/₦/g, ' ').trim();
+  if (/(?:-\s*\d|\b(?:negative|minus|kobo|point)\b|\.\d{3}|\d,\d|(?:^|\s)\.\d)/.test(clean)) return {};
+  const numeric = [...clean.matchAll(/\b(\d+(?:\.\d{1,2})?)\s*(k|thousand|million|hundred)?\b/g)];
+  if (numeric.length > 1) return {};
+  if (numeric[0]?.[1]) {
+    if (clean.split(/[\s-]+/).some(word => Object.hasOwn(WORD_NUMBERS, word))) return {};
+    const [, value, unit] = numeric[0];
+    const scale = unit === 'million' ? 1_000_000 : unit === 'hundred' ? 100 : unit ? 1000 : 1;
+    if (!value || value.length > 15 || value.split('.')[0]!.length > 13) return {};
+    const amountKobo = nairaToKobo(value) * scale;
+    if (!Number.isSafeInteger(amountKobo) || amountKobo <= 0) return {};
+    return { amountKobo, confusableWarning: CONFUSABLE_PAIRS[amountKobo / 100] };
   }
 
   const tokens = clean.split(/[\s-]+/);
@@ -185,7 +162,7 @@ export function parseSpokenNairaAmount(text: string): { amountKobo?: KoboAmount;
   let sawNumberWord = false;
 
   for (const tok of tokens) {
-    if (tok in WORD_NUMBERS) {
+    if (Object.hasOwn(WORD_NUMBERS, tok)) {
       current += WORD_NUMBERS[tok] ?? 0;
       sawNumberWord = true;
     } else if (tok === 'hundred' && sawNumberWord) {
@@ -200,7 +177,7 @@ export function parseSpokenNairaAmount(text: string): { amountKobo?: KoboAmount;
   }
 
   const finalNaira = total + current;
-  if (sawNumberWord && finalNaira > 0) {
+  if (sawNumberWord && finalNaira > 0 && Number.isSafeInteger(finalNaira * 100)) {
     return {
       amountKobo: nairaToKobo(finalNaira),
       confusableWarning: CONFUSABLE_PAIRS[finalNaira],
@@ -211,7 +188,7 @@ export function parseSpokenNairaAmount(text: string): { amountKobo?: KoboAmount;
 }
 
 export function extractRecipientQuery(text: string): string | undefined {
-  const cleaned = text
+  const cleaned = text.trim().replace(/[.!?,]+$/, '')
     .replace(/\b(please|abeg|now|quickly|new beneficiary|new person)\b/gi, '')
     .trim();
   const prepMatch = cleaned.match(
@@ -253,7 +230,7 @@ export function parseDeterministicCommand(
   rawText: string,
   _language: SupportedPrototypeLanguage = 'en-NG',
 ): DeterministicIntent {
-  const text = rawText.trim();
+  const text = rawText.trim().replace(/[.!?,]+$/, '');
   const low = text.toLowerCase();
 
   if (/^(stop speaking|quiet|hush|shut up|wait,? stop talking)\b/i.test(low)) {

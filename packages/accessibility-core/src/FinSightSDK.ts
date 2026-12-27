@@ -316,8 +316,8 @@ export class FinSightSDK {
     await this.coordinator.triggerHaptic('completed');
     const msg = `Your simulated transfer of ${koboToSpokenNaira(result.transaction.amountKobo)} to ${result.transaction.counterpartyName} was successful. Would you like to hear your remaining balance or review your receipt?`;
     this.lastReply = msg;
-    this.lastReplyIsSensitive = false;
-    await this.coordinator.announce({ text: msg, priority: 'interrupt' });
+    this.lastReplyIsSensitive = true;
+    await this.coordinator.announce({ text: msg, priority: 'interrupt', containsSensitiveInfo: true });
   }
 
   private assertCapability(capability: BankingCapability, friendlyAction: string): void {
@@ -412,7 +412,6 @@ export class FinSightSDK {
       providerId: this.stt?.id ?? 'none',
       event: `mic_pressed:${source}`,
     });
-    void this.coordinator.triggerHaptic('listening_start');
 
     if (!this.stt || !(await this.stt.isAvailable())) {
       if (generation !== this.listeningGeneration) return;
@@ -432,7 +431,9 @@ export class FinSightSDK {
       throw err;
     }
 
+    if (generation !== this.listeningGeneration) return;
     const diag = await this.stt.getDiagnosticInfo?.().catch(() => null);
+    if (generation !== this.listeningGeneration) return;
     if (diag) {
       this.voiceStateMachine.updateRuntimeSnapshot({
         nativeRecognitionAvailable: diag.nativeAvailable,
@@ -443,10 +444,12 @@ export class FinSightSDK {
     }
 
     await this.stt?.abort();
+    if (generation !== this.listeningGeneration) return;
     await this.stopSpeaking();
     if (generation !== this.listeningGeneration) return;
 
     const currentPermStatus = (await this.stt.getPermissionStatus?.().catch(() => 'undetermined')) ?? 'undetermined';
+    if (generation !== this.listeningGeneration) return;
     let granted = currentPermStatus === 'granted';
     if (!granted) {
       this.voiceStateMachine.transition('requesting_permission', { providerId: this.stt.id });
@@ -506,11 +509,14 @@ export class FinSightSDK {
       );
     });
 
+    let settled = false;
+    let transcribing = false;
     let captureAnnounced = false;
     let captureStartedAtMs = 0;
     const ensureListeningState = () => {
-      if (captureAnnounced || generation !== this.listeningGeneration) return;
+      if (settled || transcribing || captureAnnounced || generation !== this.listeningGeneration) return;
       captureAnnounced = true;
+      void this.coordinator.triggerHaptic('listening_start');
       captureStartedAtMs = Date.now();
       this.voiceStateMachine.updateRuntimeSnapshot({
         recordingStartResult: this.stt?.mode === 'audio_recording' ? 'fallback_started' : 'started',
@@ -531,14 +537,15 @@ export class FinSightSDK {
           ensureListeningState();
         },
         onSpeechDetected: () => {
-          if (generation !== this.listeningGeneration) return;
+          if (settled || generation !== this.listeningGeneration) return;
+          if (transcribing) return;
           ensureListeningState();
           if (this.voiceStateMachine.getState() !== 'speech_detected') {
             this.voiceStateMachine.transition('speech_detected', { providerId: this.stt?.id });
           }
         },
         onVolumeChange: (level) => {
-          if (generation === this.listeningGeneration) {
+          if (!settled && generation === this.listeningGeneration) {
             this.emit({ type: 'voice_amplitude_changed', amplitude: level });
             this.voiceStateMachine.updateRuntimeSnapshot({
               liveAmplitude: Number(level.toFixed(3)),
@@ -547,7 +554,8 @@ export class FinSightSDK {
           }
         },
         onTranscribing: () => {
-          if (generation !== this.listeningGeneration) return;
+          if (settled || generation !== this.listeningGeneration) return;
+          transcribing = true;
           this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
           this.voiceStateMachine.updateRuntimeSnapshot({
             actualRecordingActive: false,
@@ -556,26 +564,38 @@ export class FinSightSDK {
           this.voiceStateMachine.transition('transcribing', { providerId: this.stt?.id });
         },
         onPartialResult: (text) => {
-          if (generation !== this.listeningGeneration) return;
+          if (settled || generation !== this.listeningGeneration) return;
           ensureListeningState();
           params.onPartial?.(text);
         },
         onFinalResult: async (transcript) => {
-          if (generation !== this.listeningGeneration) return;
+          if (settled || generation !== this.listeningGeneration) return;
+          settled = true;
           this.voiceStateMachine.clearTimeoutWatchdog();
           this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
           this.voiceStateMachine.updateRuntimeSnapshot({
             actualRecordingActive: false,
             liveAmplitude: 0,
             recordingDurationMs: captureStartedAtMs ? Date.now() - captureStartedAtMs : 0,
-            transcriptionResultSnippet: transcript,
+            transcriptionResultSnippet: 'Speech received',
           });
-          await this.stt?.abort();
-          if (generation !== this.listeningGeneration) return;
-          await params.onTranscript(transcript);
+          this.voiceStateMachine.transition('idle');
+          try {
+            await this.stt?.abort();
+            if (generation !== this.listeningGeneration) return;
+            await params.onTranscript(transcript);
+          } catch {
+            if (generation !== this.listeningGeneration) return;
+            this.voiceStateMachine.transition('error');
+            params.onError?.(new FinSightError({
+              code: 'SPEECH_RECOGNITION_FAILED', message: 'Could not process voice input',
+              userMessage: 'Please try again or type your request.',
+            }));
+          }
         },
         onError: (msg, code) => {
-          if (generation !== this.listeningGeneration) return;
+          if (settled || generation !== this.listeningGeneration) return;
+          settled = true;
           this.voiceStateMachine.clearTimeoutWatchdog();
           this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
           const nextState = code === 'UNAVAILABLE' ? 'unavailable' : 'error';
@@ -596,7 +616,12 @@ export class FinSightSDK {
         playCue: this.preferences.listeningSoundsEnabled,
         purpose: params.purpose ?? 'standard',
         onDiagnostic: (patch) => {
-          if (generation === this.listeningGeneration) {
+          if (!settled && generation === this.listeningGeneration) {
+            if (patch.recordingStartResult === 'pending') {
+              captureAnnounced = false;
+              transcribing = false;
+              this.voiceStateMachine.transition('connecting');
+            }
             this.voiceStateMachine.updateRuntimeSnapshot(patch);
           }
         },
@@ -713,7 +738,8 @@ export class FinSightSDK {
     if (this.conversationActive && !this.conversationMuted && this.conversationTurnInFlight) {
       return;
     }
-    this.activeConversationParams = params ?? this.activeConversationParams;
+    if (this.screenContext.requiresAuth) return;
+    this.activeConversationParams = params ?? {};
     this.conversationActive = true;
     this.conversationMuted = false;
     this.conversationTurnInFlight = false;
@@ -751,6 +777,7 @@ export class FinSightSDK {
 
   public async muteConversation(): Promise<void> {
     if (this.disposed) return;
+    const generation = ++this.conversationGeneration;
     this.conversationMuted = true;
     this.conversationTurnInFlight = false;
     this.listeningGeneration++;
@@ -761,7 +788,9 @@ export class FinSightSDK {
     this.voiceStateMachine.clearTimeoutWatchdog();
     this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
     await this.stt?.abort();
+    if (generation !== this.conversationGeneration) return;
     await this.stopSpeaking();
+    if (generation !== this.conversationGeneration) return;
     this.voiceStateMachine.updateRuntimeSnapshot({
       isMuted: true,
       actualRecordingActive: false,
@@ -865,7 +894,6 @@ export class FinSightSDK {
         await new Promise((r) => setTimeout(r, 140));
       }
       if (convGen !== this.conversationGeneration || !this.conversationActive || this.conversationMuted || this.disposed) {
-        this.conversationTurnInFlight = false;
         return;
       }
 
@@ -934,7 +962,6 @@ export class FinSightSDK {
         },
         onTranscript: async (transcript) => {
           if (convGen !== this.conversationGeneration || captureGen !== this.listeningGeneration) {
-            this.conversationTurnInFlight = false;
             return;
           }
           this.consecutiveRecoveryErrors = 0;
@@ -947,7 +974,6 @@ export class FinSightSDK {
           if (params?.onCustomTranscript) {
             const customOutcome = await params.onCustomTranscript(transcript);
             if (convGen !== this.conversationGeneration || this.disposed) {
-              this.conversationTurnInFlight = false;
               return;
             }
             if (customOutcome?.replyText) {
@@ -966,7 +992,6 @@ export class FinSightSDK {
               }
             }
             if (convGen !== this.conversationGeneration || this.disposed) {
-              this.conversationTurnInFlight = false;
               return;
             }
             this.voiceStateMachine.updateRuntimeSnapshot({ ttsStatus: 'completed' });
@@ -993,7 +1018,6 @@ export class FinSightSDK {
 
           const result = await this.processUserUtterance(transcript, { speakReply: false });
           if (convGen !== this.conversationGeneration || this.disposed) {
-            this.conversationTurnInFlight = false;
             return;
           }
 
@@ -1002,17 +1026,19 @@ export class FinSightSDK {
             ttsStatus: 'speaking',
             ttsLocale: this.preferences.preferredLanguage,
           });
+          const privateReply = result.containsSensitiveInfo && !this.preferences.speakSensitiveInfo;
           await this.coordinator.announce({
-            text: result.replyText,
+            text: privateReply
+              ? 'Your answer is on screen. To hear it, allow spoken financial details and ask me to repeat.'
+              : result.replyText,
             priority: 'interrupt',
-            containsSensitiveInfo: result.containsSensitiveInfo,
+            containsSensitiveInfo: !privateReply && result.containsSensitiveInfo,
           });
           if (this.tts?.waitForIdle) {
             this.voiceStateMachine.updateRuntimeSnapshot({ ttsStatus: 'waiting_idle' });
             await this.tts.waitForIdle(15_000);
           }
           if (convGen !== this.conversationGeneration || this.disposed) {
-            this.conversationTurnInFlight = false;
             return;
           }
           this.voiceStateMachine.updateRuntimeSnapshot({ ttsStatus: 'completed' });
@@ -1042,13 +1068,19 @@ export class FinSightSDK {
             this.voiceStateMachine.transition('awaiting_follow_up');
             this.scheduleNextConversationTurn(convGen, 220);
           } else {
+            this.conversationMuted = true;
+            this.voiceStateMachine.updateRuntimeSnapshot({ isMuted: true });
             this.voiceStateMachine.transition(result.voiceState);
           }
         },
       });
     } catch (err) {
+      if (convGen !== this.conversationGeneration || !this.conversationTurnInFlight) return;
       this.conversationTurnInFlight = false;
-      if (convGen !== this.conversationGeneration) return;
+      this.voiceStateMachine.clearTimeoutWatchdog();
+      this.voiceStateMachine.transition('error');
+      this.conversationMuted = true;
+      this.voiceStateMachine.updateRuntimeSnapshot({ isMuted: true, actualRecordingActive: false });
       const fErr =
         err instanceof FinSightError
           ? err
@@ -1111,6 +1143,10 @@ export class FinSightSDK {
     this.voiceStateMachine.transition('processing');
 
     try {
+      const intent = parseDeterministicCommand(trimmed, this.preferences.preferredLanguage);
+      if (intent.type !== 'unknown' && ['cancel_or_stop', 'start_again', 'repeat_last', 'update_draft_amount', 'update_draft_recipient'].includes(intent.type)) {
+        return await this.handleDeterministicIntent(intent, trimmed, startMs, options?.speakReply ?? true);
+      }
       // 1. Handle active ambiguity pick (e.g. "David Adeyemi" or "1")
       if (this.draft?.candidateMatches && this.draft.candidateMatches.length > 1) {
         const picked = this.matchClarificationChoice(trimmed, this.draft.candidateMatches);
@@ -1148,7 +1184,10 @@ export class FinSightSDK {
       }
 
       // 4. Deterministic Nigerian English & Pidgin NLU (0ms network latency)
-      const intent = parseDeterministicCommand(trimmed, this.preferences.preferredLanguage);
+      if (intent.type === 'unknown' && this.draft && !this.draft.beneficiary &&
+          !this.draft.candidateMatches && !this.draft.awaitingNewAccountDetails && /^[\p{L} '-]{2,50}[.!?]?$/u.test(trimmed)) {
+        return await this.resolveRecipientIntoDraft(trimmed.replace(/[.!?]$/, ''), startMs, options?.speakReply ?? true);
+      }
       if (
         this.preferences.autoDetectLanguage &&
         intent.type !== 'switch_language' &&
@@ -1826,6 +1865,18 @@ export class FinSightSDK {
         }
         this.draft.preview = undefined;
         this.draft.amountKobo = intent.amountKobo;
+        const matches = this.draft.candidateMatches;
+        if (matches && matches.length > 1) {
+          const choices = matches.map((m, i) => [i + 1, m.name, m.bankName].join(' ')).join(', ');
+          const amount = koboToSpokenNaira(intent.amountKobo);
+          return this.finishTurn({
+            utterance, replyText: this.preferences.preferredLanguage === 'pcm-NG'
+              ? 'Okay, na ' + amount + '. Which person? ' + choices
+              : 'Amount updated to ' + amount + '. Which recipient? ' + choices,
+            nextState: 'awaiting_clarification', clarificationOptions: matches,
+            containsSensitiveInfo: true, isFallback: false, providerLabel: 'Deterministic Core', startMs, speakReply,
+          });
+        }
         return await this.advanceTransferDraft(startMs, speakReply, intent.confusableWarning);
       }
       case 'update_draft_recipient': {
@@ -1963,6 +2014,7 @@ export class FinSightSDK {
         startMs,
         speakReply,
         clarificationOptions: matches,
+        containsSensitiveInfo: true,
       });
     }
 
@@ -2036,6 +2088,7 @@ export class FinSightSDK {
     if (!this.draft?.amountKobo) {
       return await this.finishTurn({
         utterance: '',
+        containsSensitiveInfo: true,
         replyText: `Verified ${ben.name} at ${ben.bankName}. How much would you like to send?`,
         nextState: 'awaiting_clarification',
         isFallback: false,
@@ -2086,19 +2139,20 @@ export class FinSightSDK {
       startMs,
       speakReply,
       preview,
+      containsSensitiveInfo: true,
     });
   }
 
   private matchClarificationChoice(utterance: string, candidates: Beneficiary[]): Beneficiary | undefined {
-    const low = utterance.toLowerCase();
-    if (/\b(first|1|one)\b/.test(low) && candidates[0]) return candidates[0];
-    if (/\b(second|2|two)\b/.test(low) && candidates[1]) return candidates[1];
-    return candidates.find(
-      (c) =>
-        low.includes(c.name.toLowerCase()) ||
-        low.includes(c.bankName.toLowerCase()) ||
-        (c.alias ? low.includes(c.alias.toLowerCase()) : false),
-    );
+    const low = utterance.toLowerCase().trim().replace(/[.!?,]+$/, '');
+    const choice = low.match(/^(?:(?:the|number|option) )?(first|one|second|two|[1-9]\d?)(?: one)?$/)?.[1];
+    if (choice) {
+      const index = ['first', 'one'].includes(choice) ? 0 : ['second', 'two'].includes(choice) ? 1 : Number(choice) - 1;
+      return candidates[index];
+    }
+    const full = candidates.filter(c => low === c.name.toLowerCase());
+    const matches = full.length ? full : candidates.filter(c => low === c.bankName.toLowerCase() || low === c.alias?.toLowerCase());
+    return matches.length === 1 ? matches[0] : undefined;
   }
 
   private async handleValidatedLLMTools(

@@ -55,12 +55,12 @@ function statusCopyForState(
     };
   }
   switch (state) {
+    case 'awaiting_follow_up':
     case 'connecting':
     case 'initializing':
     case 'requesting_permission':
       return { heading: 'Connecting…', subtitle: 'Getting your microphone ready.' };
     case 'listening':
-    case 'awaiting_follow_up':
       return {
         heading: 'Listening…',
         subtitle: 'Speak naturally — pause anytime, I will wait until you finish.',
@@ -73,7 +73,7 @@ function statusCopyForState(
     case 'speaking':
       return { heading: 'Speaking…', subtitle: 'Tap the orb anytime to interrupt and speak.' };
     case 'interrupted':
-      return { heading: 'Go ahead…', subtitle: 'Listening for what you want instead.' };
+      return { heading: 'Getting ready…', subtitle: 'Wait for the microphone to start.' };
     case 'recovering':
       return { heading: 'Reconnecting…', subtitle: 'Adjusting microphone quietly for you.' };
     case 'awaiting_clarification':
@@ -230,13 +230,10 @@ export default function AssistantScreen() {
     } else {
       await sdk.stopSpeaking();
     }
-    if (!preferences.speakSensitiveInfo) {
-      updatePreferences({ speakSensitiveInfo: true });
-    }
     setVoiceTurn(null);
     setMicWarning('');
     setPermissionDenied(false);
-    const result = await sendUtterance(cmd, true);
+    const result = await sendUtterance(cmd, false);
     if (!activeRef.current) return;
     appendTurnToHistory(cmd, result);
     if (result.preview && useAppStore.getState().sessionRevision === sessionRevision) {
@@ -251,14 +248,6 @@ export default function AssistantScreen() {
     setPermissionDenied(false);
     setPartialTranscript('');
     setTextMode(false);
-
-    // Ensure user-opened voice conversation actually speaks balances & replies aloud
-    if (!preferences.speakSensitiveInfo || !preferences.autoContinueListening) {
-      updatePreferences({
-        speakSensitiveInfo: true,
-        autoContinueListening: true,
-      });
-    }
 
     if (!isSpeechCaptureAvailable) {
       setMicWarning('Voice capture is unavailable on this device. Type your request or tap a sample phrase below.');
@@ -618,6 +607,15 @@ export default function AssistantScreen() {
               }}
             />
           </View>
+        ) : null}
+
+        {!textMode && isSpeechCaptureAvailable ? (
+          <AccessibleButton
+            variant="ghost"
+            label={preferences.speakSensitiveInfo ? 'Stop speaking financial details' : 'Allow spoken financial details'}
+            accessibilityHint="Controls whether the assistant says amounts, balances and recipient details aloud. Use headphones for privacy."
+            onPress={() => updatePreferences({ speakSensitiveInfo: !preferences.speakSensitiveInfo })}
+          />
         ) : null}
 
         {/* Conversational dock */}

@@ -78,6 +78,8 @@ test('suspending a voice session while permission is pending prevents capture', 
   });
   const listening = sdk.startVoiceListening();
   await requested;
+  assert.equal(sdk.voiceStateMachine.isActivelyCapturing(), false);
+  assert.equal(sdk.voiceStateMachine.isBusy(), true);
   await sdk.suspendVoiceInteraction();
   resolvePermission(true);
   await listening;
@@ -428,6 +430,11 @@ test('captureSpeechInput tracks real start confirmation, permission denial recov
   assert.equal(sdk.voiceStateMachine.getRuntimeSnapshot().liveAmplitude, 0.42);
   await capturedHandlers!.onFinalResult('Samuel account 0123456789 bearer sk_secret_12345');
   assert.deepEqual(capturedTranscripts, ['Samuel account 0123456789 bearer sk_secret_12345']);
+  await capturedHandlers!.onFinalResult('unexpected duplicate');
+  capturedHandlers!.onListeningStart?.();
+  capturedHandlers!.onError('late provider error', 'NO_SPEECH');
+  assert.equal(capturedTranscripts.length, 1);
+  assert.equal(sdk.voiceStateMachine.getState(), 'idle');
   const snapAfterTurn = sdk.voiceStateMachine.getRuntimeSnapshot();
   assert.ok(!snapAfterTurn.transcriptionResultSnippet?.includes('0123456789'));
   assert.ok(!snapAfterTurn.transcriptionResultSnippet?.includes('sk_secret_12345'));
@@ -693,4 +700,29 @@ test('manual and spoken registration preserve Nigerian names, reject invalid add
   assert.equal(form.submitVoiceAnswer('Yes').step,'review_profile');
   assert.equal(form.submitSpokenOrTypedStep('confirm').step,'create_password');
   assert.equal(form.submitVoiceAnswer('ignored').step,'create_password');
+});
+
+test('Pidgin correction while choosing David updates the amount without picking the second recipient', async () => {
+  const { sdk, spoken } = createTestSDK();
+  const first = await sdk.processUserUtterance('Abeg send five thousand give David.');
+  assert.equal(first.clarificationOptions?.length, 2);
+  const changed = await sdk.processUserUtterance('No be five thousand, na two thousand.');
+  assert.equal(changed.preview, undefined);
+  assert.equal(changed.clarificationOptions?.length, 2);
+  assert.equal((await sdk.processUserUtterance('Abeg repeat am.')).replyText, changed.replyText);
+  const selected = await sdk.processUserUtterance('David Okafor.');
+  assert.equal(selected.preview?.recipientName, 'David Okafor');
+  assert.equal(selected.preview?.amountKobo, 200_000);
+  assert.equal(selected.containsSensitiveInfo, true);
+  assert.deepEqual(spoken, []);
+  await sdk.dispose();
+});
+
+test('a name can complete an amount-only transfer request', async () => {
+  const { sdk } = createTestSDK();
+  await sdk.processUserUtterance('Send ₦5,000.');
+  const result = await sdk.processUserUtterance('Amina.');
+  assert.equal(result.preview?.amountKobo, 500_000);
+  assert.match(result.preview!.recipientName, /Amina/);
+  await sdk.dispose();
 });
