@@ -1,5 +1,6 @@
 import { useScreenContext } from '../src/lib/useFocusedScreen.ts';
 import React from 'react';
+import { useRouter } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell } from 'phosphor-react-native';
@@ -10,6 +11,7 @@ import { useAppStore } from '../src/store/useAppStore.ts';
 import { ScreenShell } from '../src/components/ScreenShell.tsx';
 
 export default function NotificationsScreen() {
+  const router = useRouter();
   const { palette } = useFinSight();
   const queryClient = useQueryClient();
   const localNotifications = useAppStore((s) => s.notifications);
@@ -17,7 +19,8 @@ export default function NotificationsScreen() {
   const cloudActive = isCloudBackendActive();
 
   const revision = useAppStore(s => s.sessionRevision);
-  const [failed, setFailed] = React.useState(false);
+  const [notice, setNotice] = React.useState('');
+  const opening = React.useRef(false);
   const { data: cloudNotifications, isPending, isError, refetch } = useQuery({
     queryKey: ['notifications', revision],
     queryFn: () => bankingSimulator.getNotifications(),
@@ -30,28 +33,43 @@ export default function NotificationsScreen() {
     screenId: 'notifications',
     title: 'Notifications',
     summary: `You have ${notifications.filter((n) => !n.isRead).length} unread notifications.`,
-    availableActions: ['Tap notification to mark as read'],
+    availableActions: ['Mark as read', 'Open linked transaction receipt'],
     nextStepHint: 'Tap any unread notification to mark it as read, or go back home.',
   });
 
-  const handleMarkRead = async (id: string) => {
-    if (cloudActive) {
-      setFailed(false);
-      try {
-        await bankingSimulator.markNotificationRead(id);
-      } catch {
-        setFailed(true);
+  const openNotification = async (item: typeof notifications[number]) => {
+    if (opening.current) return;
+    opening.current = true;
+    setNotice('');
+    try {
+      if (!item.isRead) {
+        if (cloudActive) {
+          await bankingSimulator.markNotificationRead(item.id);
+          if (useAppStore.getState().sessionRevision !== revision) return;
+          void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+        } else {
+          markLocalRead(item.id);
+        }
+      }
+      if (!item.transactionId) return;
+      const transaction = await bankingSimulator.getTransactionStatus(item.transactionId);
+      if (useAppStore.getState().sessionRevision !== revision) return;
+      if (!transaction || transaction.id !== item.transactionId) {
+        setNotice('Receipt unavailable. Try again or check Activity.');
         return;
       }
-      await queryClient.invalidateQueries({ queryKey: ['notifications'] });
-    } else {
-      markLocalRead(id);
+      useAppStore.getState().setSelectedTransaction(transaction);
+      router.push('/transaction-detail');
+    } catch {
+      setNotice('Could not open this notification. Tap it to retry.');
+    } finally {
+      opening.current = false;
     }
   };
 
   return (
     <ScreenShell title="Notifications" subtitle="Incoming, outgoing, budget, and security alerts.">
-      {failed ? <Text accessibilityRole="alert" style={{ color: palette.errorText }}>Could not mark as read. Tap to retry.</Text> : null}
+      {notice ? <Text accessibilityRole="alert" style={{ color: palette.errorText }}>{notice}</Text> : null}
       {cloudActive && isError ? <Pressable accessibilityRole="button" onPress={() => void refetch()} style={{ minHeight: 48 }}>
         <Text style={{ color: palette.errorText }}>Alerts unavailable. Retry</Text>
       </Pressable> : !notifications.length ? <Text style={{ color: palette.ink }}>
@@ -60,12 +78,13 @@ export default function NotificationsScreen() {
       {notifications.map((n) => (
         <Pressable
           key={n.id}
-          disabled={n.isRead}
-          accessibilityHint={n.isRead ? undefined : 'Mark as read'}
-          onPress={() => void handleMarkRead(n.id)}
+          disabled={n.isRead && !n.transactionId}
+          accessibilityHint={n.transactionId ? 'Open transaction receipt' : n.isRead ? undefined : 'Mark as read'}
+          onPress={() => void openNotification(n)}
           accessible
-          accessibilityRole={n.isRead ? "text" : "button"}
-          accessibilityLabel={`${n.isRead ? '' : 'Unread. '}${n.title}. ${n.body}`}
+          accessibilityRole={n.isRead && !n.transactionId ? "text" : "button"}
+          accessibilityLabel={[n.isRead ? 'Read' : 'Unread', n.title, n.createdAtLabel, n.body,
+            n.transactionId ? 'View receipt' : ''].join(' ')}
           style={[
             styles.card,
             {
@@ -82,6 +101,7 @@ export default function NotificationsScreen() {
           <Text style={{ color: palette.muted, fontSize: 14, lineHeight: 20, fontFamily: TYPOGRAPHY.uiRegular }}>
             {n.body}
           </Text>
+          {n.transactionId ? <Text style={{ color: palette.brand, fontFamily: TYPOGRAPHY.uiSemiBold }}>View receipt</Text> : null}
         </Pressable>
       ))}
     </ScreenShell>

@@ -209,6 +209,7 @@ test('punctuated requests preserve amount and intent, rejecting ambiguous figure
   assert.equal(parseSpokenNairaAmount('100 or 200').amountKobo, undefined);
   assert.equal(parseSpokenNairaAmount('five thousand, na -200').amountKobo, undefined);
   assert.equal(parseDeterministicCommand('How much I get for my account?').type, 'check_balance');
+  assert.equal(parseDeterministicCommand('Wetin I fit do here?').type, 'what_can_i_do');
   assert.equal(parseDeterministicCommand('Wetin remain for my account?').type, 'check_balance');
   const incoming = parseDeterministicCommand('Who send me money?');
   assert.ok(incoming.type === 'transaction_history' && incoming.direction === 'credit');

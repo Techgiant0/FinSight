@@ -1,6 +1,6 @@
 import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, CheckCircle, MagnifyingGlass, UserCircle } from 'phosphor-react-native';
@@ -90,7 +90,8 @@ export default function BankSelectionScreen() {
                 }}
                 accessible
                 accessibilityRole="button"
-                accessibilityLabel={`Send to ${b.name} ${b.bankName} · ${b.accountNumber}`}
+                accessibilityHint="Send to this recipient"
+                accessibilityLabel={Platform.OS === 'web' ? undefined : `Send to ${b.name} ${b.bankName} · ${b.accountNumber}`}
                 style={[styles.benChip, { backgroundColor: palette.soft, borderColor: palette.line }]}
               >
                 <UserCircle size={20} color={palette.brand} />

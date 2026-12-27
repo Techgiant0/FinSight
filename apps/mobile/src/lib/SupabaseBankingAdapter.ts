@@ -868,6 +868,7 @@ export class SupabaseBankingAdapter implements BankingAdapter {
       title: string;
       body: string;
       createdAtLabel: string;
+      transactionId?: string;
       isRead: boolean;
     }>
   > {
@@ -875,7 +876,7 @@ export class SupabaseBankingAdapter implements BankingAdapter {
     const data: Array<Record<string, unknown>> = [];
     for (let offset = 0; ; offset += 250) {
       const page = await this.client.from('notifications')
-        .select('id, category, title, body, is_read, created_at')
+        .select('id, category, title, body, is_read, created_at, transaction_id')
         .order('created_at', { ascending: false }).order('id').range(offset, offset + 249);
       if (page.error || !page.data) throw new FinSightError({ code: 'NETWORK_TIMEOUT', message: 'Could not load notifications.' });
       data.push(...page.data);
@@ -883,6 +884,7 @@ export class SupabaseBankingAdapter implements BankingAdapter {
     }
     return (data ?? []).map((n) => ({
       id: String(n.id),
+      transactionId: typeof n.transaction_id === 'string' ? n.transaction_id : undefined,
       category: String(n.category) as 'incoming' | 'outgoing' | 'failed' | 'security' | 'budget' | 'savings' | 'insight',
       title: String(n.title),
       body: String(n.body),

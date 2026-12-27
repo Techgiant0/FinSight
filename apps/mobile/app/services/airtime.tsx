@@ -72,6 +72,7 @@ export default function AirtimeAndDataScreen() {
       void refreshAccount(queryClient);
       if (!isCloudBackendActive()) pushNotification({
         category: 'outgoing',
+        transactionId: res.transaction.id,
         title: `${network} ${isData ? 'data' : 'airtime'} succeeded`,
         body: `${formatNaira(amountKobo)} for ${phone}.`,
       });

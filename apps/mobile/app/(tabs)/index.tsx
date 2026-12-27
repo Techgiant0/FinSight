@@ -426,6 +426,8 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   brandbar: {
+    flexWrap: 'wrap',
+    rowGap: 4,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -435,6 +437,7 @@ const styles = StyleSheet.create({
     letterSpacing: -1.2,
   },
   brandRight: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
@@ -546,6 +549,7 @@ const styles = StyleSheet.create({
   },
   actionCol: { flex: 1 },
   quickStrip: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     gap: 8,
   },
@@ -553,7 +557,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   quickItem: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 62,
     minHeight: 56,
     borderRadius: 10,
     alignItems: 'center',

@@ -321,7 +321,7 @@ export function parseDeterministicCommand(
   if (/\b(what should i do next|what next|wetin i go do next|help me complete this form)\b/i.test(low)) {
     return { type: 'what_next' };
   }
-  if (/\b(what can i do|help me|available actions|read (?:the )?options(?: available)?|how does this work)\b/i.test(low) && !/savings goal/i.test(low)) {
+  if (/\b(what can i do|wetin i fit do|help me|available actions|read (?:the )?options(?: available)?|how does this work)\b/i.test(low) && !/savings goal/i.test(low)) {
     return { type: 'what_can_i_do' };
   }
   if (/\b(read this screen|read screen|read everything)\b/i.test(low)) {

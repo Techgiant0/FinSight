@@ -7,6 +7,7 @@ import { TOUCH_TARGETS, TYPOGRAPHY } from '@finsight/design-system';
 import { nairaToKobo } from '@finsight/shared-types';
 import { refreshAccount } from '../../src/lib/accountSync.ts';
 import { useBillAttempt } from '../../src/lib/useBillAttempt.ts';
+import { useAppStore } from '../../src/store/useAppStore.ts';
 import { bankingSimulator, isCloudBackendActive } from '../../src/lib/bankingClient.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 
@@ -59,7 +60,11 @@ export default function ElectricityBillScreen() {
       attempt.complete();
       void refreshAccount(queryClient);
       setPin('');
-      const msg = `${res.receiptSummaryText} Demo token: 4821-9034-1120-5582-3319.`;
+      if (!isCloudBackendActive()) useAppStore.getState().pushNotification({
+        category: 'outgoing', transactionId: res.transaction.id,
+        title: 'Electricity payment simulated', body: res.receiptSummaryText,
+      });
+      const msg = res.receiptSummaryText + ' Simulated payment only. No electricity token is issued.';
       setResultMsg(msg);
       void sdk.coordinator.announce({ text: msg, priority: 'interrupt', containsSensitiveInfo: true });
     } catch (err) {

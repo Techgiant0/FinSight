@@ -11,6 +11,7 @@ import { bankingSimulator, setCloudBackendActive } from '../lib/bankingClient.ts
 import { supabase } from '../lib/supabase.ts';
 
 export interface AppNotification {
+  transactionId?: string;
   id: string;
   category: 'incoming' | 'outgoing' | 'failed' | 'security' | 'budget' | 'savings' | 'insight';
   title: string;
@@ -74,10 +75,11 @@ interface AppState {
 const INITIAL_NOTIFICATIONS: AppNotification[] = [
   {
     id: 'not_1',
+    transactionId: 'tx_demo_2',
     category: 'incoming',
     title: 'Incoming transfer received',
     body: 'Chidi Okafor sent ₦20,000.00 for Project payment.',
-    createdAtLabel: 'Today, 09:20',
+    createdAtLabel: '25 Nov 2026',
     isRead: false,
   },
   {
@@ -85,7 +87,7 @@ const INITIAL_NOTIFICATIONS: AppNotification[] = [
     category: 'budget',
     title: 'Food budget at 84%',
     body: 'You have used ₦18,400.00 of your ₦22,000.00 Food budget for November 2026.',
-    createdAtLabel: 'Yesterday',
+    createdAtLabel: '24 Nov 2026',
     isRead: false,
   },
   {

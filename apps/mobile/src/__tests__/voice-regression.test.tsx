@@ -89,6 +89,7 @@ jest.mock('../lib/bankingClient.ts', () => {
   const { FinSightBankingSimulator: Sim } = require('@finsight/banking-simulator');
   return {
     bankingSimulator: new Sim({ preset: 'demo' }),
+    isCloudBackendActive: () => false,
     sttProvider: {
       id: 'mock-adaptive',
       mode: 'audio_recording',
@@ -141,6 +142,10 @@ import GuidedRegisterScreen from '../../app/auth/register.tsx';
 import LoginScreen from '../../app/auth/login.tsx';
 import AssistantScreen from '../../app/assistant.tsx';
 import VoiceDiagnosticsScreen from '../../app/voice-diagnostics.tsx';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import NotificationsScreen from '../../app/notifications.tsx';
+import { useAppStore } from '../store/useAppStore.ts';
+import { badgeForeground } from '../components/BankBadge.tsx';
 import WelcomeScreen from '../../app/welcome.tsx';
 
 function makeSilentTts() {
@@ -818,4 +823,28 @@ describe('FinSight Android Voice Blocker Regression Tests', () => {
       jest.useRealTimers();
     }
   });
+});
+
+test('incoming demo notification opens its own credit receipt, keeping the read state', async () => {
+  const client = new QueryClient();
+  const { getByLabelText } = await render(
+    <QueryClientProvider client={client}>
+      <FinSightProvider config={{ bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }), ttsProvider: makeSilentTts() }}>
+        <NotificationsScreen />
+      </FinSightProvider>
+    </QueryClientProvider>,
+  );
+  await fireEvent.press(getByLabelText(/Unread Incoming transfer received/));
+  await waitFor(() => expect(useAppStore.getState().selectedTransaction?.id).toBe('tx_demo_2'));
+  expect(useAppStore.getState().selectedTransaction?.direction).toBe('credit');
+  expect(useAppStore.getState().notifications.filter(n => !n.isRead)).toHaveLength(1);
+  expect(mockRouter.push).toHaveBeenCalledWith('/transaction-detail');
+  expect(getByLabelText(/Read Incoming transfer received/)).toBeTruthy();
+  client.clear();
+});
+
+test('badge foreground stays legible on orange and deep teal', () => {
+  expect(badgeForeground('#DD4F05')).toBe('#000000');
+  expect(badgeForeground('#EF7D00')).toBe('#000000');
+  expect(badgeForeground('#073B3A')).toBe('#FFFFFF');
 });

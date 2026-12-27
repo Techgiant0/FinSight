@@ -830,7 +830,7 @@ const styles = StyleSheet.create({
     minHeight: 52,
     fontSize: 16,
   },
-  bottomActions: { marginTop: 'auto', gap: 10 },
+  bottomActions: { gap: 10 },
   rowBtns: { flexDirection: 'row', gap: 10 },
   half: { flex: 1 },
   hint: { fontSize: 12, textAlign: 'center' },

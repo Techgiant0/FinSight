@@ -207,14 +207,14 @@ export function FinSightProvider({ config, sessionKey, onPreferencesChanged, chi
           AccessibilityInfo.announceForAccessibility(`${ctx.title}. ${ctx.nextStepHint ?? ''}`.trim());
         } else if (preferences.spokenGuidanceEnabled && !isScreenReaderActive && !ctx.requiresAuth) {
           void sdk.coordinator.announce({
-            text: `${ctx.title}. ${ctx.nextStepHint ?? ctx.summary}`,
+            text: `${ctx.title}. ${ctx.nextStepHint ?? (preferences.speakSensitiveInfo ? ctx.summary : '')}`,
             priority: 'polite',
             handledByScreenReader: false,
           });
         }
       }
     },
-    [sdk, preferences.spokenGuidanceEnabled, isScreenReaderActive],
+    [sdk, preferences.spokenGuidanceEnabled, preferences.speakSensitiveInfo, isScreenReaderActive],
   );
 
   const sendUtterance = useCallback(

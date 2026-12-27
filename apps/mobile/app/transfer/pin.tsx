@@ -90,6 +90,7 @@ export default function PinAuthoriseScreen() {
       ]);
       if (!cloud) pushNotification({
         category: 'outgoing',
+        transactionId: result.transaction.id,
         title: `Sent ${formatNaira(result.transaction.amountKobo)}`,
         body: `Transfer to ${result.transaction.counterpartyName} succeeded (${result.transaction.reference}).`,
       });
