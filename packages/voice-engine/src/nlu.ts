@@ -466,3 +466,17 @@ export function parseDeterministicCommand(
 
   return { type: 'unknown', rawText: text };
 }
+
+export function getPublicFinanceTopic(utterance: string): string | undefined {
+  const match =
+    /^(?:(?:abeg,? )?(?:what (?:is|does)|wetin be|explain|define) )?(nuban|compound interest|inflation|deposit insurance)(?: mean)?[?.!]*$/i.exec(
+      utterance.trim(),
+    );
+  return match?.[1]?.toLowerCase();
+}
+
+// The optional education endpoint may not present private account facts or ask for secrets.
+export function isPublicExplanation(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0 && value.length <= 700 &&
+    !/(?:₦|\b(?:NGN|naira|kobo|PIN|OTP|password|passcode|verification code|your balance|your transaction|your transfer|credited|debited|successful|executed|completed|sent to)\b|https?:\/\/|\d{10})/i.test(value);
+}

@@ -30,6 +30,8 @@ import {
   detectNigerianPidgin,
   extractAccountNumber,
   extractNigerianBank,
+  getPublicFinanceTopic,
+  isPublicExplanation,
   parseDeterministicCommand,
   parseSpokenNairaAmount,
 } from '@finsight/voice-engine';
@@ -2161,51 +2163,44 @@ export class FinSightSDK {
     startMs: number,
     speakReply: boolean,
   ): Promise<AssistantTurnResult> {
-    for (const tool of llmRes.toolCalls) {
-      if (tool.name === 'getAccountBalance') {
-        return await this.handleDeterministicIntent({ type: 'check_balance' }, utterance, startMs, speakReply);
+    const calls = llmRes?.toolCalls;
+    const topic = getPublicFinanceTopic(utterance);
+    if (topic && Array.isArray(calls) && calls.length === 0 && isPublicExplanation(llmRes.replyText)) {
+      return this.finishTurn({
+        utterance, replyText: llmRes.replyText.trim(), nextState: 'completed',
+        isFallback: llmRes.isFallback === true, providerLabel: 'Financial education', startMs, speakReply,
+      });
+    }
+    // Only a single, shaped proposal may enter a local flow. The model never selects a route or confirms.
+    const tool = !topic && Array.isArray(calls) && calls.length === 1 ? calls[0] : undefined;
+    const args = tool?.args;
+    if (tool && args && typeof args === 'object' && !Array.isArray(args)) {
+      const keys = Object.keys(args);
+      if (tool.name === 'getAccountBalance' && keys.length === 0 && /\b(balance|funds)\b/i.test(utterance)) {
+        return this.handleDeterministicIntent({ type: 'check_balance' }, utterance, startMs, speakReply);
       }
-      if (tool.name === 'getTransactionHistory') {
-        return await this.handleDeterministicIntent(
-          { type: 'transaction_history', limit: Number(tool.args.limit) || 5 },
-          utterance,
-          startMs,
-          speakReply,
-        );
-      }
-      if (tool.name === 'prepareTransfer') {
-        const rawAmount = tool.args.amountNaira;
-        const amount = typeof rawAmount === 'number' || typeof rawAmount === 'string' ? String(rawAmount) : '';
-        const amountKobo = /^\d+(?:\.\d{1,2})?$/.test(amount)
-          ? parseSpokenNairaAmount(amount).amountKobo
-          : undefined;
-        const recipientQuery = typeof tool.args.recipientName === 'string' ? tool.args.recipientName : undefined;
-        if (amountKobo && recipientQuery) {
-          return await this.handleDeterministicIntent(
-            {
-              type: 'initiate_transfer',
-              amountKobo,
-              recipientQuery,
-            },
-            utterance,
-            startMs,
-            speakReply,
-          );
+      if (tool.name === 'getTransactionHistory' && keys.every(key => key === 'limit') &&
+          /\b(transactions?|history|payments?)\b/i.test(utterance)) {
+        const limit = args.limit ?? 5;
+        if (typeof limit === 'number' && Number.isInteger(limit) && limit >= 1 && limit <= 20) {
+          return this.handleDeterministicIntent({ type: 'transaction_history', limit }, utterance, startMs, speakReply);
         }
       }
-      if (tool.name === 'navigateToScreen' && typeof tool.args.screen === 'string') {
-        this.navigation?.navigate(tool.args.screen);
+      if (tool.name === 'prepareTransfer' && keys.length === 2) {
+        const { amountNaira, recipientName } = args;
+        const amount = typeof amountNaira === 'number' || typeof amountNaira === 'string' ? String(amountNaira) : '';
+        const amountKobo = /^\d{1,9}(?:\.\d{1,2})?$/.test(amount) ? parseSpokenNairaAmount(amount).amountKobo : undefined;
+        if (amountKobo && parseSpokenNairaAmount(utterance).amountKobo === amountKobo &&
+            typeof recipientName === 'string' && /^[\p{L}][\p{L} '-]{1,59}$/u.test(recipientName) &&
+            utterance.toLowerCase().includes(recipientName.toLowerCase())) {
+          return this.handleDeterministicIntent({ type: 'initiate_transfer', amountKobo, recipientQuery: recipientName },
+            utterance, startMs, speakReply);
+        }
       }
     }
-
-    return await this.finishTurn({
-      utterance,
-      replyText: llmRes.replyText,
-      nextState: 'completed',
-      isFallback: llmRes.isFallback,
-      providerLabel: llmRes.providerLabel,
-      startMs,
-      speakReply,
+    return this.finishTurn({
+      utterance, replyText: 'I could not verify that request. You can check your balance, view activity or start a transfer.',
+      nextState: 'completed', isFallback: true, providerLabel: 'Local fallback', startMs, speakReply,
     });
   }
 

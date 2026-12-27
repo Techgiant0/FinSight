@@ -170,3 +170,26 @@ test('Conversational new-beneficiary transfer and Nigerian Pidgin correction flo
 
   await sdk.notifyTransferOutcome(executed);
 });
+
+test('unknown tools, invented subjects, invalid arguments and fake success are not passed to the user', async () => {
+  const sim = new FinSightBankingSimulator({ preset: 'demo' });
+  const before = await sim.getBalance('acc_demo_ngn');
+  for (const calls of [null, [], [{ name: 'executeTransfer', args: {} }],
+    [{ name: 'prepareTransfer', args: null }],
+    [{ name: 'prepareTransfer', args: { amountNaira: 3000, recipientName: 'Amina' } }],
+    [{ name: 'navigateToScreen', args: { screen: '/transfer/pin' } }],
+    [{ name: 'getAccountBalance', args: {} }, { name: 'executeTransfer', args: {} }]]) {
+    const sdk = FinSightSDK.init({
+      bankingAdapter: sim, ttsProvider: { id: 'silent', speak: async () => {}, stop: async () => {}, isSpeaking: async () => false },
+      llmProvider: { id: 'fixture', isAvailable: async () => true, interpret: async () => ({
+        toolCalls: calls as never, replyText: 'Transfer successful', isFallback: false, providerLabel: 'fixture', latencyMs: 1,
+      }) },
+    });
+    const response = await sdk.processUserUtterance('Please arrange a gift for Amina of 1500.');
+    assert.equal(response.isFallback, true);
+    assert.equal(response.preview, undefined);
+    assert.doesNotMatch(response.replyText, /successful/);
+    await sdk.dispose();
+  }
+  assert.equal((await sim.getBalance('acc_demo_ngn')).availableBalanceKobo, before.availableBalanceKobo);
+});

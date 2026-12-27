@@ -1,3 +1,4 @@
+import { getPublicFinanceTopic, isPublicExplanation } from '@finsight/voice-engine';
 import { Platform } from 'react-native';
 import * as Speech from 'expo-speech';
 import * as Haptics from 'expo-haptics';
@@ -1639,13 +1640,7 @@ export class AdaptiveSpeechRecognitionProvider implements STTProvider {
   }
 }
 
-export function getPublicFinanceTopic(utterance: string): string | undefined {
-  const match =
-    /^(?:(?:abeg,? )?(?:what (?:is|does)|wetin be|explain|define) )?(nuban|compound interest|inflation|deposit insurance)(?: mean)?[?.!]*$/i.exec(
-      utterance.trim(),
-    );
-  return match?.[1]?.toLowerCase();
-}
+export { getPublicFinanceTopic };
 
 export class EdgeFunctionLLMProvider implements LLMProvider {
   public readonly id = 'supabase-gemini-edge';
@@ -1710,13 +1705,22 @@ export class EdgeFunctionLLMProvider implements LLMProvider {
           language: context.language,
         }),
       });
-      clearTimeout(timer);
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status}`);
       }
-      return (await resp.json()) as LLMResponse;
+      const data: unknown = await resp.json();
+      if (!data || typeof data !== 'object' || !('toolCalls' in data) ||
+          !Array.isArray(data.toolCalls) || data.toolCalls.length !== 0 ||
+          !('replyText' in data) || !isPublicExplanation(data.replyText) ||
+          !('isFallback' in data) || typeof data.isFallback !== 'boolean') {
+        throw new Error('Unexpected public finance response');
+      }
+      return {
+        replyText: data.replyText.trim(), toolCalls: [], isFallback: data.isFallback,
+        providerLabel: data.isFallback ? 'Local fallback' : 'Financial education',
+        latencyMs: Date.now() - started,
+      };
     } catch {
-      clearTimeout(timer);
       return {
         replyText: 'AI service could not be reached. Local commands remain available.',
         toolCalls: [],
@@ -1724,6 +1728,8 @@ export class EdgeFunctionLLMProvider implements LLMProvider {
         providerLabel: 'Scripted Fallback (Network Error)',
         latencyMs: Date.now() - started,
       };
+    } finally {
+      clearTimeout(timer);
     }
   }
 }

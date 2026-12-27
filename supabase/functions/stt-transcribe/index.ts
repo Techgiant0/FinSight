@@ -156,8 +156,10 @@ Deno.serve(async (req) => {
   // Scoped onboarding session token issuance (prevents open unauthenticated abuse)
   if (body.action === 'issue_onboarding_token') {
     const reqApiKey = req.headers.get('apikey') ?? '';
-    if (!reqApiKey) {
-      return jsonResponse({ error: 'Missing apikey header' }, 401);
+    // A public client key identifies this project. Token scope and throttling remain mandatory.
+    const publishable = Deno.env.get('FINSIGHT_PUBLISHABLE_KEY') ?? '';
+    if (!reqApiKey || (reqApiKey !== apiKey && reqApiKey !== publishable)) {
+      return jsonResponse({ error: 'Invalid client key' }, 401);
     }
     const installId = typeof body.installId === 'string' ? body.installId.trim() : '';
     if (!/^[a-zA-Z0-9_-]{16,128}$/.test(installId)) {
@@ -218,7 +220,8 @@ Deno.serve(async (req) => {
 
   const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
   const rawMime = typeof body.mimeType === 'string' ? body.mimeType.trim().toLowerCase() : 'audio/m4a';
-  const mimeType = ALLOWED_MIME_TYPES.has(rawMime) ? rawMime : 'audio/m4a';
+  if (!ALLOWED_MIME_TYPES.has(rawMime)) return jsonResponse({ error: 'Unsupported recording format' }, 400);
+  const mimeType = rawMime;
   const languageHint =
     body.language === 'pcm-NG' ? 'Nigerian Pidgin or Nigerian English' : 'Nigerian English or Nigerian Pidgin';
 
@@ -227,6 +230,10 @@ Deno.serve(async (req) => {
   }
   if (audioBase64.length > maxBase64) {
     return jsonResponse({ error: 'Audio clip too long for this step.' }, 413);
+  }
+
+  if (audioBase64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(audioBase64)) {
+    return jsonResponse({ error: 'Invalid recording data' }, 400);
   }
 
   const promptText =
@@ -245,38 +252,44 @@ Deno.serve(async (req) => {
     ? [configuredModel, ...MODEL_CANDIDATES.filter((m) => m !== configuredModel)]
     : MODEL_CANDIDATES;
 
+  const signal = AbortSignal.timeout(12_000);
   for (const model of models) {
-    const resp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: promptText }, { inlineData: { mimeType, data: audioBase64 } }],
+    try {
+      const resp = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: 'POST', signal,
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: 'user',
+                parts: [{ text: promptText }, { inlineData: { mimeType, data: audioBase64 } }],
+              },
+            ],
+            generationConfig: {
+              temperature: 0,
+              maxOutputTokens: 160,
             },
-          ],
-          generationConfig: {
-            temperature: 0,
-            maxOutputTokens: 160,
-          },
-        }),
-      },
-    );
+          }),
+        },
+      );
 
-    if (resp.ok) {
-      const data = await resp.json();
-      const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-      let transcript = typeof raw === 'string' ? raw.trim() : '';
-      if (/^NO_AUDIBLE_SPEECH$/i.test(transcript) || /^\[?silence\]?$/i.test(transcript)) {
-        transcript = '';
+      if (resp.ok) {
+        const data = await resp.json();
+        const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+        let transcript = typeof raw === 'string' ? raw.trim() : '';
+        if (/^NO_AUDIBLE_SPEECH$/i.test(transcript) || /^\[?silence\]?$/i.test(transcript)) {
+          transcript = '';
+        }
+        return jsonResponse({ transcript, modelUsed: model });
       }
-      return jsonResponse({ transcript, modelUsed: model });
-    }
-    if (resp.status !== 404 && resp.status !== 400 && resp.status !== 429 && resp.status < 500) {
-      return jsonResponse({ error: `Transcription failed (${resp.status})` }, 502);
+      if (resp.status === 429) return jsonResponse({ error: 'Speech service is busy' }, 429);
+      if (resp.status !== 404 && resp.status !== 400 && resp.status < 500) {
+        return jsonResponse({ error: `Transcription failed (${resp.status})` }, 502);
+      }
+    } catch {
+      return jsonResponse({ error: 'Speech service unavailable. Please type or try later.' }, signal.aborted ? 504 : 502);
     }
   }
 
