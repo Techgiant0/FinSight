@@ -12,7 +12,7 @@ const FEATURED_PREVIEWS: AppPreviewItem[] = [
   {
     src: '/screenshots/welcome.png',
     title: 'Voice-guided first launch',
-    caption: 'Choose voice-guided setup or standard setup before opening your demo account.',
+    caption: 'Create an account with guided or manual setup, sign in, or explore the offline demo.',
     alt: 'FinSight welcome screen showing Voice-guided setup, Continue with standard setup, and language selector.',
   },
   {
@@ -85,8 +85,8 @@ const VOICE_EXAMPLES: Record<'english' | 'pidgin', { label: string; langCode: st
       },
       {
         task: 'Starting a demo transfer',
-        phrase: '“Send five thousand naira to David on FinSight.”',
-        result: 'Looks up the FinSight demo recipient and prepares a ₦0 fee summary for you to review.',
+        phrase: '“Send five thousand naira to David.”',
+        result: 'If several saved recipients are named David, choose the right person before reviewing the amount and fee.',
       },
     ],
   },
@@ -102,12 +102,12 @@ const VOICE_EXAMPLES: Record<'english' | 'pidgin', { label: string; langCode: st
       {
         task: 'Asking for help',
         phrase: '“Wetin I fit do here?”',
-        result: 'Reads clear guidance in Pidgin for the screen you are currently using.',
+        result: 'Asks for help with the actions on the current screen. Some instructions are in English.',
       },
       {
         task: 'Starting a demo transfer',
-        phrase: '“Abeg, send five thousand naira give David for FinSight.”',
-        result: 'Checks the FinSight demo account and fee so you can confirm or change the amount.',
+        phrase: '“Abeg send five thousand give David.”',
+        result: 'Choose the right David. Say “No be five thousand, na two thousand” to change the amount before review.',
       },
     ],
   },
@@ -271,7 +271,7 @@ export function App() {
             <ul className="capability-list">
               <li>
                 <h3>Get started with guidance</h3>
-                <p>Choose voice-guided setup before you create your demo account.</p>
+                <p>Choose how to register. You can use the keyboard at every step.</p>
               </li>
               <li>
                 <h3>Check your balance and activity</h3>
@@ -288,7 +288,7 @@ export function App() {
 
             <p className="supporting-features">
               <strong>Also in this demo build:</strong> Share or listen to receipts, track sample budgets and savings
-              goals, receive transfer alerts, and try simulated airtime or electricity flows. Voice controls appear on
+              goals, check in-app notifications, and try simulated airtime or electricity flows. Voice controls appear on
               everyday screens and stay paused on masked password and PIN screens. Any commercial bank names shown in the
               directory are simulated.
             </p>
@@ -310,8 +310,7 @@ export function App() {
                     <div className="step-body">
                       <h3>Choose voice-guided setup.</h3>
                       <p>
-                        Pick voice guidance or your usual setup on the welcome screen, then explore the preloaded demo or
-                        create your own FinSight demo account.
+                        Choose Create an account, then Guide me by voice or Continue manually. You can also select Explore demo to try sample data.
                       </p>
                     </div>
                   </li>
@@ -319,8 +318,7 @@ export function App() {
                     <div className="step-body">
                       <h3>Ask FinSight to start a demo transfer.</h3>
                       <p>
-                        Tap Talk to FinSight and speak or type in Nigerian English or Pidgin, or choose FinSight from the
-                        simulated bank list.
+                        Open Ask FinSight. Start a voice conversation or type your request. For a transfer to another registered user, choose FinSight under Send money.
                       </p>
                     </div>
                   </li>
@@ -380,16 +378,14 @@ export function App() {
               <span className="section-kicker">Accessibility &amp; Comfort</span>
               <h2>Choose how you use FinSight</h2>
               <p className="lead">
-                Adjust reading scale, high contrast, sounds and spoken privacy right from welcome or settings—with or
-                without voice commands.
+                Open Accessibility before signing in to adjust contrast and reading size. Voice settings include sounds and spoken privacy.
               </p>
 
               <ul className="dark-benefit-list">
                 <li>
                   <strong>TalkBack screen-reader support</strong>
                   <p>
-                    Built for Android’s built-in screen reader with predictable focus order, spoken screen summaries, and
-                    announced validation errors.
+                    Screen titles, control labels and form errors are designed for TalkBack. Independent use with blind participants still needs testing.
                   </p>
                 </li>
                 <li>
@@ -402,8 +398,7 @@ export function App() {
                 <li>
                   <strong>Listening sounds, vibration and spoken privacy</strong>
                   <p>
-                    Gentle tones and haptics confirm when FinSight is listening, while spoken privacy lets you mask
-                    balances unless explicitly asked.
+                    You can adjust listening cues and vibration. Use headphones before allowing the assistant to speak financial details.
                   </p>
                 </li>
               </ul>
@@ -457,7 +452,7 @@ export function App() {
                 ))}
               </ul>
 
-              <p className="voice-setting-note">The spoken accent can vary with your Android voice settings.</p>
+              <p className="voice-setting-note">Speech needs microphone permission. Recognition varies by phone and may use cloud transcription over the internet. The accent depends on your installed Android voices.</p>
             </div>
           </div>
         </section>
@@ -469,7 +464,7 @@ export function App() {
               <span className="section-kicker">App Previews</span>
               <h2>See FinSight in action</h2>
               <p className="lead">
-                Genuine screens from the current FinSight build covering voice setup, conversation and zero-fee transfer
+                Screens from the Android demo illustrate registration, conversation and zero-fee FinSight transfer
                 confirmation.
               </p>
             </div>
@@ -537,8 +532,7 @@ export function App() {
               </div>
 
               <p className="download-install-copy">
-                On your Android phone, download and open the FinSight APK from our GitHub release. Android may ask for
-                permission to install it from your browser. You’ll need internet access for the two-phone demo.
+                Download v{RELEASE_CONFIG.version} from the linked GitHub release. Check the file name and release details before opening it on Android. If prompted, allow installs from that source only for this installation. The two-phone demo needs internet access.
               </p>
 
               <p className="alt-routes">
@@ -578,12 +572,11 @@ export function App() {
                 <span className="section-kicker">Quick Single-Phone Check</span>
                 <h3>Try with one Android phone</h3>
                 <p className="one-phone-prompt">
-                  Open FinSight, choose voice-guided setup or your usual setup, then ask it to read your demo balance.
+                  Explore demo starts with fictional data. It cannot send money to a registered FinSight user.
                 </p>
                 <p className="one-phone-note">
-                  Shortest route: tap <strong>Explore demo (<span className="num">₦128,450.00</span>)</strong> on the
-                  welcome screen to begin offline right away, or sign up with an internet connection. Next, tap{' '}
-                  <strong>Talk to FinSight</strong> and ask <em>“What’s my balance?”</em>
+                  Choose <strong>Explore demo</strong> on the welcome screen. Open <strong>Ask FinSight</strong> and
+                  type or say <em>“What’s my balance?”</em> You can also read the balance on Home.
                 </p>
               </div>
 
@@ -624,10 +617,10 @@ export function App() {
                   </li>
                   <li>
                     <div className="step-body">
-                      Check both phones: starting from fresh <strong className="num">₦128,450</strong> balances, the
+                      Check both phones. Starting from fresh <strong className="num">₦128,450</strong> balances, the
                       expected balances are <strong className="num">₦123,450</strong> for the sender and{' '}
                       <strong className="num">₦133,450</strong> for the recipient, along with updated histories and
-                      notifications.
+                      in-app notifications. If activity looks stale, reopen the app and check both receipts before retrying. This demo does not send Android push alerts.
                     </div>
                   </li>
                 </ol>
@@ -650,8 +643,7 @@ export function App() {
                   <div>
                     <h3>Android app</h3>
                     <p>
-                      Built with Expo 58 and React Native, bundling on-device speech recognition, cloud transcription
-                      fallback, spoken text-to-speech, haptics and TalkBack focus management inside one standalone APK.
+                      Built with Expo 58 and React Native. Android speech services and installed voices vary by device. Typing remains available if speech is unavailable.
                     </p>
                   </div>
                   <div>
