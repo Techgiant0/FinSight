@@ -198,7 +198,7 @@ export default function VoiceSettingsScreen() {
       <View style={[styles.switchRow, { borderBottomColor: palette.line }]}>
         <View style={{ flex: 1 }}>
           <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiBold }}>Speak private financial info aloud</Text>
-          <Text style={{ color: palette.muted, fontSize: 13 }}>Allow reading balances and receipts aloud even outside manual requests</Text>
+          <Text style={{ color: palette.muted, fontSize: 13 }}>Allow financial details aloud for this session only</Text>
         </View>
         <Switch
           value={preferences.speakSensitiveInfo}
@@ -210,12 +210,12 @@ export default function VoiceSettingsScreen() {
       <View style={[styles.switchRow, { borderBottomColor: palette.line }]}>
         <View style={{ flex: 1 }}>
           <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiBold }}>Headphone-preferred privacy reminder</Text>
-          <Text style={{ color: palette.muted, fontSize: 13 }}>Remind to use headphones when listening in public places</Text>
+          <Text style={{ color: palette.muted, fontSize: 13 }}>Show a reminder in Ask FinSight. Your phone controls audio routing.</Text>
         </View>
         <Switch
           value={preferences.headphoneOnlyAudio}
           onValueChange={(v) => updatePreferences({ headphoneOnlyAudio: v })}
-          accessibilityLabel="Headphone-preferred audio"
+          accessibilityLabel="Headphone-preferred privacy reminder"
         />
       </View>
 

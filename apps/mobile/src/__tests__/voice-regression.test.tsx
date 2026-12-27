@@ -143,6 +143,7 @@ import LoginScreen from '../../app/auth/login.tsx';
 import AssistantScreen from '../../app/assistant.tsx';
 import VoiceDiagnosticsScreen from '../../app/voice-diagnostics.tsx';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import SecuritySettingsScreen from '../../app/settings/security.tsx';
 import NotificationsScreen from '../../app/notifications.tsx';
 import { useAppStore } from '../store/useAppStore.ts';
 import { badgeForeground } from '../components/BankBadge.tsx';
@@ -709,12 +710,14 @@ describe('FinSight Android Voice Blocker Regression Tests', () => {
           bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }),
           ttsProvider: makeSilentTts(),
           sttProvider: stt,
+          initialPreferences: { headphoneOnlyAudio: true },
         }}
       >
         <AssistantScreen />
       </FinSightProvider>,
     );
 
+    expect(getByText(/For privacy, connect headphones/)).toBeTruthy();
     await waitFor(() => expect(getByText('Start voice conversation')).toBeTruthy());
 
     // Start continuous conversation -> shows Mute microphone & End conversation
@@ -850,4 +853,24 @@ test('badge foreground stays legible on orange and deep teal', () => {
   expect(badgeForeground('#DD4F05')).toBe('#000000');
   expect(badgeForeground('#EF7D00')).toBe('#000000');
   expect(badgeForeground('#073B3A')).toBe('#FFFFFF');
+});
+
+test('failure simulation and biometric approval are labelled and available only in offline practice', async () => {
+  const initial = useAppStore.getState().isDemoSession;
+  const view = await render(
+    <FinSightProvider config={{ bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }), ttsProvider: makeSilentTts() }}>
+      <SecuritySettingsScreen />
+    </FinSightProvider>,
+  );
+  try {
+    await act(async () => { useAppStore.setState({ isDemoSession: true }); });
+    expect(view.getByLabelText('Simulate next transfer failing')).toBeTruthy();
+    expect(view.getByLabelText('Biometric quick authorisation')).toBeTruthy();
+    await act(async () => { useAppStore.setState({ isDemoSession: false }); });
+    expect(view.queryByLabelText('Simulate next transfer failing')).toBeNull();
+    expect(view.queryByLabelText('Biometric quick authorisation')).toBeNull();
+    expect(view.getByText(/Registered transfers require your transaction PIN/)).toBeTruthy();
+  } finally {
+    await act(async () => { useAppStore.setState({ isDemoSession: initial }); });
+  }
 });

@@ -117,6 +117,10 @@ export default function PinAuthoriseScreen() {
         setPin('');
         return;
       }
+      if (!cloud && err instanceof FinSightError && err.code === 'INTERNAL_ERROR' && err.details?.transaction) {
+        useAppStore.getState().setSimulateNextFailure(false);
+        void refreshAccount(queryClient);
+      }
       const msg = err instanceof FinSightError ? err.userMessage : err instanceof Error ? err.message : 'Transfer could not be completed.';
       setLastFailureReason(msg);
       if (!cloud) pushNotification({

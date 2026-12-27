@@ -386,6 +386,11 @@ export default function AssistantScreen() {
           >
             {subtitle}
           </Text>
+          {preferences.headphoneOnlyAudio ? (
+            <Text style={{ color: palette.muted, fontFamily: TYPOGRAPHY.uiRegular }}>
+              For privacy, connect headphones before listening to financial details.
+            </Text>
+          ) : null}
         </View>
 
         {isSpeaking || isListening ? <VoiceOrbVisualizer

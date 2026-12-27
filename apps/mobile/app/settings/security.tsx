@@ -12,6 +12,7 @@ import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 export default function SecuritySettingsScreen() {
   const router = useRouter();
   const { palette } = useFinSight();
+  const offline = useAppStore(s => s.isDemoSession);
   const biometricEnabled = useAppStore((s) => s.biometricEnabled);
   const simulateNextFailure = useAppStore((s) => s.simulateNextFailure);
   const setBiometricEnabled = useAppStore((s) => s.setBiometricEnabled);
@@ -21,8 +22,11 @@ export default function SecuritySettingsScreen() {
   useScreenContext({
     screenId: 'security_settings',
     title: 'Security Settings',
-    summary: 'Manage biometric preference, simulated transfer failure testing, and ledger reconciliation.',
-    availableActions: ['Toggle biometrics', 'Toggle simulated failure', 'Verify ledger reconciliation'],
+    summary: offline
+      ? 'Manage offline demo biometrics, simulated failures and reconciliation.'
+      : 'Manage your transaction PIN and reconcile your simulated account.',
+    availableActions: ['Change transaction PIN', 'Verify ledger reconciliation',
+      ...(offline ? ['Toggle biometrics', 'Toggle simulated failure'] : [])],
   });
 
   return (
@@ -37,29 +41,37 @@ export default function SecuritySettingsScreen() {
         </Text>
       </View>
 
-      <View style={[styles.row, { borderBottomColor: palette.line }]}>
-        <View style={{ flex: 1 }}>
-          <Text style={{ color: palette.ink, fontSize: 16, fontFamily: TYPOGRAPHY.uiBold }}>
-            Biometric quick authorisation
-          </Text>
-          <Text style={{ color: palette.muted, fontSize: 13 }}>
-            Allow Android fingerprint/face prompt alongside session verification
-          </Text>
-        </View>
-        <Switch value={biometricEnabled} onValueChange={setBiometricEnabled} />
-      </View>
+      {offline ? (
+        <>
+          <View style={[styles.row, { borderBottomColor: palette.line }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: palette.ink, fontSize: 16, fontFamily: TYPOGRAPHY.uiBold }}>
+                Biometric quick authorisation
+              </Text>
+              <Text style={{ color: palette.muted, fontSize: 13 }}>
+                Use your phone’s biometric prompt for offline demo transfers
+              </Text>
+            </View>
+            <Switch accessibilityLabel="Biometric quick authorisation" value={biometricEnabled} onValueChange={setBiometricEnabled} />
+          </View>
 
-      <View style={[styles.row, { borderBottomColor: palette.line }]}>
-        <View style={{ flex: 1 }}>
-          <Text style={{ color: palette.ink, fontSize: 16, fontFamily: TYPOGRAPHY.uiBold }}>
-            Simulate next transfer failing
-          </Text>
-          <Text style={{ color: palette.muted, fontSize: 13 }}>
-            Test failure recovery without debiting the balance
-          </Text>
-        </View>
-        <Switch value={simulateNextFailure} onValueChange={setSimulateNextFailure} />
-      </View>
+          <View style={[styles.row, { borderBottomColor: palette.line }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: palette.ink, fontSize: 16, fontFamily: TYPOGRAPHY.uiBold }}>
+                Simulate next transfer failing
+              </Text>
+              <Text style={{ color: palette.muted, fontSize: 13 }}>
+                Test failure recovery without debiting the balance
+              </Text>
+            </View>
+            <Switch accessibilityLabel="Simulate next transfer failing" value={simulateNextFailure} onValueChange={setSimulateNextFailure} />
+          </View>
+        </>
+      ) : (
+        <Text style={{ color: palette.muted, fontFamily: TYPOGRAPHY.uiRegular }}>
+          Registered transfers require your transaction PIN. Failure simulation and biometric approval are offline demo options.
+        </Text>
+      )}
 
       <AccessibleButton
         label="Change transaction PIN"
