@@ -1,3 +1,4 @@
+import { useScreenContext } from '../src/lib/useFocusedScreen.ts';
 import React, { useState } from 'react';
 import { Share, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -6,7 +7,6 @@ import { ArrowDownLeft, Copy, ShareNetwork, ShieldCheck, SpeakerHigh } from 'pho
 import {
   AccessibleButton,
   useFinSight,
-  useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
 import { nairaToKobo } from '@finsight/shared-types';

@@ -1,3 +1,4 @@
+import { useScreenContext } from '../src/lib/useFocusedScreen.ts';
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -10,7 +11,6 @@ import {
   FinSightProvider,
   FirstLaunchAccessibilityCard,
   useFinSight,
-  useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { NairaTrustMockAdapter } from '@finsight/banking-simulator';
 import { SPACING, TOUCH_TARGETS, TYPOGRAPHY } from '@finsight/design-system';
@@ -61,17 +61,17 @@ function NairaTrustHostApp() {
     }
     try {
       const result = await nairaTrustAdapter.executeTransfer({
-      confirmationSessionId: pendingReview.confirmationSessionId,
-      snapshotHash: pendingReview.snapshotHash,
-      idempotencyKey: `nt_idem_${pendingReview.confirmationSessionId}`,
-      correlationId: `nt_corr_${Date.now()}`,
-      authorization: { method: 'pin', pin },
-    });
-    await queryClient.invalidateQueries({ queryKey: ['nairatrust-accounts'] });
-    await queryClient.invalidateQueries({ queryKey: ['nairatrust-txs'] });
-    clearPendingReview();
-    setPin('');
-    setStatusMsg(result.receiptSummaryText);
+        confirmationSessionId: pendingReview.confirmationSessionId,
+        snapshotHash: pendingReview.snapshotHash,
+        idempotencyKey: `nt_idem_${pendingReview.confirmationSessionId}`,
+        correlationId: `nt_corr_${Date.now()}`,
+        authorization: { method: 'pin', pin },
+      });
+      await queryClient.invalidateQueries({ queryKey: ['nairatrust-accounts'] });
+      await queryClient.invalidateQueries({ queryKey: ['nairatrust-txs'] });
+      clearPendingReview();
+      setPin('');
+      setStatusMsg(result.receiptSummaryText);
       await sdk.notifyTransferOutcome(result);
     } catch {
       setPin('');

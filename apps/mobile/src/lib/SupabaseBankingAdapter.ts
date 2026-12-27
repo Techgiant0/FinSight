@@ -381,7 +381,7 @@ export class SupabaseBankingAdapter implements BankingAdapter {
       accountNumber: cleanAcc,
       bankCode: bank.code,
       bankName: bank.shortName,
-      accountName: dir?.accountName ?? `Simulated recipient (${cleanAcc.slice(-4)})`,
+      accountName: dir?.bankCode === bank.code ? dir.accountName : `Simulated recipient (${cleanAcc.slice(-4)})`,
       isKnownBeneficiary: false,
     };
   }

@@ -98,8 +98,8 @@ const INITIAL_NOTIFICATIONS: AppNotification[] = [
   },
 ];
 
-const emptyDraft = (): TransferDraftState => ({
-  selectedBank: NIGERIAN_BANKS.find(bank => bank.code !== '999001')!,
+const emptyDraft = (registered = false): TransferDraftState => ({
+  selectedBank: NIGERIAN_BANKS.find(bank => bank.code === (registered ? '999001' : '058'))!,
   accountNumber: '',
   resolvedRecipient: null,
   amountInput: '',
@@ -158,7 +158,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(sameSession ? {} : {
         sessionRevision: state.sessionRevision + 1,
         biometricEnabled: false, pinConfigured: !cloudSession, simulateNextFailure: false,
-        transferDraft: emptyDraft(),
+        transferDraft: emptyDraft(cloudSession),
         selectedTransaction: null,
         notifications: cloudSession ? [] : INITIAL_NOTIFICATIONS,
       }),
@@ -191,18 +191,24 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   resetDemoData: async (preset) => {
     const target = preset ?? 'demo';
+    const revision = get().sessionRevision;
     await bankingSimulator.reset(target);
+    if (get().sessionRevision !== revision) return;
     set({
       demoPreset: target,
       simulateNextFailure: false,
-      transferDraft: emptyDraft(),
+      selectedTransaction: null,
+      transferDraft: emptyDraft(!get().isDemoSession),
       notifications: get().isDemoSession ? INITIAL_NOTIFICATIONS : [],
     });
   },
 
   setSelectedTransaction: (selectedTransaction) => set({ selectedTransaction }),
   setSelectedBank: (selectedBank) =>
-    set((s) => ({ transferDraft: { ...s.transferDraft, selectedBank, resolvedRecipient: null, preview: null } })),
+    set((s) => ({ transferDraft: {
+      ...s.transferDraft, selectedBank, resolvedRecipient: null, preview: null, saveBeneficiary: false,
+      accountNumber: selectedBank.code === s.transferDraft.selectedBank.code ? s.transferDraft.accountNumber : '',
+    } })),
   setAccountNumber: (accountNumber) =>
     set((s) => ({ transferDraft: { ...s.transferDraft, accountNumber, resolvedRecipient: null, preview: null } })),
   setResolvedRecipient: (resolvedRecipient) =>
@@ -219,7 +225,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({ transferDraft: { ...s.transferDraft, lastResult } })),
   setLastFailureReason: (lastFailureReason) =>
     set((s) => ({ transferDraft: { ...s.transferDraft, lastFailureReason } })),
-  resetTransferDraft: () => set({ transferDraft: emptyDraft() }),
+  resetTransferDraft: () => set({ transferDraft: emptyDraft(!get().isDemoSession) }),
 
   pushNotification: (n) =>
     set((s) => ({

@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, AppState, Platform } from 'react-native';
+import { AccessibilityInfo, AppState, Platform, useColorScheme } from 'react-native';
 import {
   type AssistantTurnResult,
   FinSightSDK,
@@ -104,23 +104,25 @@ export function FinSightProvider({ config, sessionKey, onPreferencesChanged, chi
   });
 
   useEffect(() => {
+    let active = true;
+    let request = 0;
+    const refreshCapability = async (prewarm = false) => {
+      const version = ++request;
+      const cap = await sdk.getSpeechCapability().catch(() => null);
+      if (!active || version !== request) return;
+      setSpeechCapability(cap ?? { available: false, mode: 'unavailable', providerId: 'none' });
+      if (cap?.available && prewarm) void sdk.prewarmSpeech().catch(() => {});
+    };
     setVoiceState(sdk.voiceStateMachine.getState());
     setVoiceAmplitude(0);
     setLastTurn(null);
     setPendingReview(null);
 
-    sdk
-      .getSpeechCapability()
-      .then((cap) => {
-        setSpeechCapability(cap);
-        if (cap.available) {
-          void sdk.prewarmSpeech();
-        }
-      })
-      .catch(() => setSpeechCapability({ available: false, mode: 'unavailable', providerId: 'none' }));
+    void refreshCapability(true);
 
     AccessibilityInfo.isScreenReaderEnabled()
       .then((enabled) => {
+        if (!active) return;
         setIsScreenReaderActive(enabled);
         sdk.coordinator.setScreenReaderEnabled(enabled);
       })
@@ -145,7 +147,7 @@ export function FinSightProvider({ config, sessionKey, onPreferencesChanged, chi
     const unsubSdk = sdk.subscribe((evt) => {
       if (evt.type === 'voice_state_changed') {
         setVoiceState(evt.state);
-        void sdk.getSpeechCapability().then(setSpeechCapability).catch(() => {});
+        void refreshCapability();
       }
       if (evt.type === 'voice_amplitude_changed') setVoiceAmplitude(evt.amplitude);
       if (evt.type === 'preferences_updated') {
@@ -156,6 +158,7 @@ export function FinSightProvider({ config, sessionKey, onPreferencesChanged, chi
       if (evt.type === 'transfer_review_ready') setPendingReview({ sdk, preview: evt.preview });
     });
     return () => {
+      active = false;
       sub.remove();
       appStateSub?.remove?.();
       unsubDiag();
@@ -164,13 +167,23 @@ export function FinSightProvider({ config, sessionKey, onPreferencesChanged, chi
     };
   }, [sdk]);
 
+  const systemTheme = useColorScheme();
+  const [systemReducedMotion, setSystemReducedMotion] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void AccessibilityInfo.isReduceMotionEnabled?.().then(value => {
+      if (active) setSystemReducedMotion(value);
+    }).catch(() => {});
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setSystemReducedMotion);
+    return () => { active = false; sub.remove(); };
+  }, []);
   const palette = useMemo(
     () =>
       resolveThemePalette({
-        isDark: preferences.themeMode === 'dark',
+        isDark: preferences.themeMode === 'dark' || (preferences.themeMode === 'system' && systemTheme === 'dark'),
         highContrast: preferences.highContrast,
       }),
-    [preferences.themeMode, preferences.highContrast],
+    [preferences.themeMode, preferences.highContrast, systemTheme],
   );
 
   const updatePreferences = useCallback(
@@ -256,16 +269,16 @@ export function FinSightProvider({ config, sessionKey, onPreferencesChanged, chi
   }, []);
 
   const toggleTheme = useCallback(() => {
-    const next = preferences.themeMode === 'dark' ? 'light' : 'dark';
+    const next = palette.mode === 'dark' ? 'light' : 'dark';
     sdk.updatePreferences({ themeMode: next });
-  }, [preferences.themeMode, sdk]);
+  }, [palette.mode, sdk]);
 
   const isNativeSpeechAvailable = speechCapability.mode === 'native_streaming';
   const isSpeechCaptureAvailable = speechCapability.available;
 
   const value: FinSightContextValue = {
     sdk,
-    preferences,
+    preferences: systemReducedMotion ? { ...preferences, reducedMotion: true } : preferences,
     palette,
     voiceState,
     voiceAmplitude,

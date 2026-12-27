@@ -1,8 +1,9 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useState } from 'react';
 import { StyleSheet, Switch, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Fingerprint, Key, ShieldCheck } from 'phosphor-react-native';
-import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
+import { AccessibleButton, useFinSight } from '@finsight/accessibility-react-native';
 import { TOUCH_TARGETS, TYPOGRAPHY } from '@finsight/design-system';
 import { bankingSimulator } from '../../src/lib/bankingClient.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';

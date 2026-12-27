@@ -726,3 +726,23 @@ test('a name can complete an amount-only transfer request', async () => {
   assert.match(result.preview!.recipientName, /Amina/);
   await sdk.dispose();
 });
+
+test('an explicit FinSight bank request cannot resolve to an external saved David', async () => {
+  const { sdk } = createTestSDK();
+  const reply = await sdk.processUserUtterance('Send five thousand to David on FinSight.');
+  assert.equal(reply.preview, undefined);
+  assert.equal(reply.clarificationOptions, undefined);
+  assert.equal(reply.voiceState, 'awaiting_clarification');
+  await sdk.dispose();
+});
+
+test('voice confirmation stops automatic capture before the secure review', async () => {
+  const { sdk } = createTestSDK();
+  const start = await sdk.processUserUtterance('Send Amina 5000');
+  const confirm = await sdk.processUserUtterance('Continue');
+  assert.ok(start.preview);
+  assert.equal(confirm.preview?.confirmationSessionId, start.preview.confirmationSessionId);
+  assert.equal(confirm.shouldContinueListening, false);
+  assert.doesNotMatch(confirm.replyText, /Amina|5,000/);
+  await sdk.dispose();
+});

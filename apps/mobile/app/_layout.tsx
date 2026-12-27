@@ -41,12 +41,12 @@ const queryClient = new QueryClient({
 });
 
 function ThemedStack() {
-  const { palette } = useFinSight();
+  const { palette, preferences } = useFinSight();
   const authenticated = useAppStore((state) => state.isAuthenticated);
   return (
     <>
       <StatusBar style={palette.mode === 'dark' ? 'light' : 'dark'} />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.paper } }}>
+      <Stack screenOptions={{ headerShown: false, animation: preferences.reducedMotion ? 'none' : 'default', contentStyle: { backgroundColor: palette.paper } }}>
         <Stack.Protected guard={authenticated}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="assistant" />

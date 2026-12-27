@@ -1,3 +1,5 @@
+import { FinSightError } from '@finsight/shared-types';
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -5,7 +7,6 @@ import { ArrowRight, CheckCircle, WarningCircle } from 'phosphor-react-native';
 import {
   AccessibleButton,
   useFinSight,
-  useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
 import { bankingSimulator } from '../../src/lib/bankingClient.ts';
@@ -36,6 +37,7 @@ export default function RecipientDetailsScreen() {
 
   useEffect(() => {
     let active = true;
+    setError('');
     const digits = accountNumber.replace(/\D/g, '');
     if (digits.length === 10) {
       bankingSimulator
@@ -49,7 +51,7 @@ export default function RecipientDetailsScreen() {
         .catch((err) => {
           if (active) {
             setResolvedRecipient(null);
-            setError(err instanceof Error ? err.message : 'Unable to verify account number');
+            setError(err instanceof FinSightError ? err.userMessage : 'Unable to verify account number. Check the bank and try again.');
           }
         });
     } else {
@@ -121,7 +123,9 @@ export default function RecipientDetailsScreen() {
           ]}
         />
         <Text style={[styles.hint, { color: palette.muted, fontFamily: TYPOGRAPHY.uiRegular }]}>
-          Demo tip: try 0123456789 (Amina Yusuf) or 0234567891 (David Adeyemi).
+          {selectedBank.code === '999001'
+            ? 'Use the account number from the recipient’s signed-in FinSight profile.'
+            : 'External payment simulation only. Choose FinSight to credit a registered user.'}
         </Text>
       </View>
 
@@ -136,9 +140,8 @@ export default function RecipientDetailsScreen() {
               {resolvedRecipient.accountName}
             </Text>
             <Text style={[styles.verifiedMeta, { color: palette.muted, fontFamily: TYPOGRAPHY.uiRegular }]}>
-              {resolvedRecipient.isKnownBeneficiary
-                ? 'Saved beneficiary · Name confirmed'
-                : 'Name confirmed · New demo recipient'}
+              {selectedBank.code === '999001' ? 'Registered FinSight recipient'
+                : resolvedRecipient.isKnownBeneficiary ? 'Saved external demo recipient' : 'Simulated external recipient'}
             </Text>
           </View>
         </View>

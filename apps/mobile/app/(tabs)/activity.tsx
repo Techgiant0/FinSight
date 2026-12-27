@@ -1,3 +1,4 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -7,7 +8,6 @@ import { MagnifyingGlass } from 'phosphor-react-native';
 import {
   AccessibleButton,
   useFinSight,
-  useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { SPACING, TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
 import { bankingSimulator } from '../../src/lib/bankingClient.ts';

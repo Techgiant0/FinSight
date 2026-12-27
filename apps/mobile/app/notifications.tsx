@@ -1,8 +1,9 @@
+import { useScreenContext } from '../src/lib/useFocusedScreen.ts';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell } from 'phosphor-react-native';
-import { useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
+import { useFinSight } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
 import { bankingSimulator, isCloudBackendActive } from '../src/lib/bankingClient.ts';
 import { useAppStore } from '../src/store/useAppStore.ts';

@@ -1,3 +1,4 @@
+import { useScreenContext } from '../src/lib/useFocusedScreen.ts';
 import React from 'react';
 import { Share, StyleSheet, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
@@ -5,7 +6,6 @@ import { Receipt, ShareNetwork, SpeakerHigh } from 'phosphor-react-native';
 import {
   AccessibleButton,
   useFinSight,
-  useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
 import { formatNaira } from '@finsight/shared-types';

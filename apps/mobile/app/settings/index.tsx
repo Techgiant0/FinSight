@@ -1,7 +1,8 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React from 'react';
 import { StyleSheet, Switch, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
+import { AccessibleButton, useFinSight } from '@finsight/accessibility-react-native';
 import { TOUCH_TARGETS, TYPOGRAPHY } from '@finsight/design-system';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 

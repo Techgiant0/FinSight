@@ -1,3 +1,4 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -6,7 +7,6 @@ import { ArrowRight, WarningCircle } from 'phosphor-react-native';
 import {
   AccessibleButton,
   useFinSight,
-  useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
 import { formatNaira, nairaToKobo } from '@finsight/shared-types';

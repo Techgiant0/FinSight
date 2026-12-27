@@ -1,7 +1,8 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
+import { AccessibleButton, useFinSight } from '@finsight/accessibility-react-native';
 import { bankingSimulator } from '../../src/lib/bankingClient.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
@@ -22,7 +23,7 @@ export default function PinSetupScreen() {
     summary: 'Choose a 4-digit PIN to authorise simulated transfers.',
     availableActions: ['Enter 4-digit PIN', 'Save PIN'],
     validationError: error,
-    nextStepHint: 'Use the secure keypad to choose 4 digits (e.g. 1234 for demo), then tap Save PIN & personalise.',
+    nextStepHint: first ? 'Repeat the same four digits and select Save PIN.' : 'Choose four digits on the keypad, then select Continue.',
     requiresAuth: true,
   });
 
@@ -70,7 +71,7 @@ export default function PinSetupScreen() {
       <Text accessibilityLiveRegion="polite" style={{ color: palette.ink }}>
         {first ? 'Confirm your PIN' : 'Choose your PIN'} · {pin.length} of 4 digits entered
       </Text>
-      <View accessible={false} importantForAccessibility="no-hide-descendants" accessibilityLabel={`${pin.length} of 4 PIN digits entered`} style={styles.pinRow}>
+      <View accessible={false} importantForAccessibility="no-hide-descendants" aria-hidden style={styles.pinRow}>
         {[0, 1, 2, 3].map((i) => (
           <View key={i} style={[styles.pinBox, { borderColor: palette.line }]}>
             <Text style={{ color: palette.ink, fontSize: 28 }}>{pin.length > i ? '•' : ''}</Text>

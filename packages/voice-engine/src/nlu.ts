@@ -192,7 +192,7 @@ export function extractRecipientQuery(text: string): string | undefined {
     .replace(/\b(please|abeg|now|quickly|new beneficiary|new person)\b/gi, '')
     .trim();
   const prepMatch = cleaned.match(
-    /\b(?:to|give|for)\s+(?:my\s+)?([a-zA-Z][a-zA-Z\s]{1,35}?)(?:\s+(?:at|using|via|for|naira|abeg|with|account)\b|$)/i,
+    /\b(?:to|give|for)\s+(?:my\s+)?([a-zA-Z][a-zA-Z\s]{1,35}?)(?:\s+(?:at|on|using|via|for|naira|abeg|with|account)\b|$)/i,
   );
   if (prepMatch?.[1]) {
     const candidate = prepMatch[1].trim();

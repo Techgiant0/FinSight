@@ -1,8 +1,9 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Microphone, SpeakerHigh } from 'phosphor-react-native';
-import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
+import { AccessibleButton, useFinSight } from '@finsight/accessibility-react-native';
 import { TOUCH_TARGETS, TYPOGRAPHY } from '@finsight/design-system';
 import type { TTSVoiceInfo, TTSVoiceSummary } from '@finsight/voice-engine';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
@@ -74,6 +75,7 @@ export default function VoiceSettingsScreen() {
               onPress={() => updatePreferences({ preferredLanguage: code })}
               accessible
               accessibilityRole="radio"
+              aria-checked={active}
               accessibilityState={{ checked: active }}
               accessibilityLabel={label}
               style={[
@@ -126,6 +128,7 @@ export default function VoiceSettingsScreen() {
               onPress={() => updatePreferences({ speechRate: Number(rate) })}
               accessible
               accessibilityRole="radio"
+              aria-checked={active}
               accessibilityState={{ checked: active }}
               accessibilityLabel={`Speech speed ${String(label)}`}
               style={[
@@ -229,6 +232,7 @@ export default function VoiceSettingsScreen() {
                 onPress={() => updatePreferences({ preferredVoiceId: v.identifier })}
                 accessible
                 accessibilityRole="radio"
+                aria-checked={selected}
                 accessibilityState={{ checked: selected }}
                 accessibilityLabel={`${v.name}, locale ${v.language}`}
                 style={[

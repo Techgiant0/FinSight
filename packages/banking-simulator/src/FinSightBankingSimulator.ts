@@ -363,7 +363,7 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
     }
 
     const dirMatch = SIMULATED_DIRECTORY[cleanAcc];
-    const resolvedName = dirMatch?.accountName ?? `Simulated recipient (${cleanAcc.slice(-4)})`;
+    const resolvedName = dirMatch?.bankCode === bank.code ? dirMatch.accountName : `Simulated recipient (${cleanAcc.slice(-4)})`;
     return {
       accountNumber: cleanAcc,
       bankCode: bank.code,

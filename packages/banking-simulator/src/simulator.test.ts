@@ -128,3 +128,10 @@ test('fictional partner approvals require a demo PIN, a matching account and a s
   await assert.rejects(bank.executeTransfer({...request,idempotencyKey:'other'}));
   assert.ok((await bank.executeTransfer(request)).wasIdempotentReplay);
 });
+
+test('demo name lookup is bound to the selected bank', async () => {
+  const simulator = new FinSightBankingSimulator({ preset: 'demo' });
+  const recipient = await simulator.resolveBeneficiary({ bankCode: '044', accountNumber: '0123456789' });
+  assert.doesNotMatch(recipient.accountName, /Amina/);
+  assert.equal(recipient.bankCode, '044');
+});

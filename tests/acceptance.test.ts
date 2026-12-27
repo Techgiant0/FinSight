@@ -42,6 +42,11 @@ test('Section 50 primary acceptance scenario: ₦75,500 -> ₦2,500 transfer to 
   assert.equal(turn.preview.recipientName, 'Amina Yusuf');
   assert.equal(turn.preview.feeKobo, nairaToKobo('10'));
   assert.equal(turn.preview.totalDebitKobo, nairaToKobo('2510'));
+  assert.equal(turn.containsSensitiveInfo, true);
+  assert.equal(spoken.length, 0, 'private preview stays silent by default');
+  sdk.updatePreferences({ speakSensitiveInfo: true });
+  const repeat = await sdk.processUserUtterance('Abeg repeat am.');
+  assert.equal(repeat.replyText, turn.replyText);
   assert.ok(spoken.at(-1)?.includes('two thousand, five hundred naira'));
 
   // 3. Explicit confirmation + secure PIN authorisation -> execute once

@@ -1,3 +1,4 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -9,16 +10,13 @@ import {
   EyeSlash,
   Keyboard as KeyboardIcon,
   Microphone,
-  MicrophoneSlash,
   ShieldCheck,
   SpeakerHigh,
   WarningCircle,
 } from 'phosphor-react-native';
 import {
   AccessibleButton,
-  VoiceOrbVisualizer,
   useFinSight,
-  useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { ACTIVE_LISTENING_STATES, type VoiceState } from '@finsight/voice-engine';
 import { TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
@@ -110,7 +108,6 @@ export default function GuidedRegisterScreen() {
     palette,
     preferences,
     voiceState,
-    voiceAmplitude,
   } = useFinSight();
   const sizes = getScaledFontSizes(preferences);
   const signInUser = useAppStore((s) => s.signInUser);
@@ -217,6 +214,22 @@ export default function GuidedRegisterScreen() {
     [engine, router, sdk],
   );
 
+  useScreenContext({
+    screenId: 'register',
+    title: 'Create Account',
+    summary: guidanceMode === 'choose'
+      ? 'Choose voice-guided registration or manual typing to create your FinSight account.'
+      : onboarding.lastPrompt,
+    availableActions: isSensitiveStep
+      ? ['Enter password securely', 'Create account']
+      : guidanceMode === 'choose'
+        ? ['Guide me by voice', 'Continue manually', 'Sign in']
+        : ['Speak answer', 'Pause or resume voice', 'Type answer', 'Continue'],
+    nextStepHint: onboarding.lastPrompt,
+    validationError: onboarding.errorMessage || passwordError || voiceNote,
+    requiresAuth: isSensitiveStep,
+  });
+
   useFocusEffect(
     useCallback(() => {
       activeScreenRef.current = true;
@@ -237,22 +250,6 @@ export default function GuidedRegisterScreen() {
       void stopVoiceSession();
     }
   }, [isSensitiveStep, stopVoiceSession]);
-
-  useScreenContext({
-    screenId: 'register',
-    title: 'Create Account',
-    summary: guidanceMode === 'choose'
-      ? 'Choose voice-guided registration or manual typing to create your FinSight account.'
-      : onboarding.lastPrompt,
-    availableActions: isSensitiveStep
-      ? ['Enter password securely', 'Create account']
-      : guidanceMode === 'choose'
-        ? ['Guide me by voice', 'Continue manually', 'Sign in']
-        : ['Speak answer', 'Pause or resume voice', 'Type answer', 'Continue'],
-    nextStepHint: onboarding.lastPrompt,
-    validationError: onboarding.errorMessage || passwordError || voiceNote,
-    requiresAuth: isSensitiveStep,
-  });
 
   const handleManualStepSubmit = async (value: string) => {
     Keyboard.dismiss();
@@ -473,32 +470,6 @@ export default function GuidedRegisterScreen() {
                   </Text>
                 </View>
 
-                <View style={styles.orbSlot}>
-                  <VoiceOrbVisualizer
-                    state={voiceState}
-                    amplitude={voiceAmplitude}
-                    onPress={() => {
-                      if (voiceState === 'speaking') {
-                        void sdk.interruptConversation();
-                      } else {
-                        void handleToggleVoicePause();
-                      }
-                    }}
-                    accessibilityLabel={
-                      isListening
-                        ? 'Pause voice microphone'
-                        : voiceState === 'speaking'
-                          ? 'Interrupt and speak'
-                          : 'Resume voice guidance'
-                    }
-                  >
-                    {isListening ? (
-                      <Microphone size={20} color={palette.onBrand} weight="fill" />
-                    ) : (
-                      <MicrophoneSlash size={20} color={palette.brand} weight="bold" />
-                    )}
-                  </VoiceOrbVisualizer>
-                </View>
               </View>
 
               <View style={styles.voiceControlsRow}>
@@ -506,11 +477,11 @@ export default function GuidedRegisterScreen() {
                   onPress={() => void handleToggleVoicePause()}
                   accessible
                   accessibilityRole="button"
-                  accessibilityLabel={isListening ? 'Pause voice guidance' : 'Resume voice guidance'}
+                  accessibilityLabel={isVoicePaused ? 'Resume voice guidance' : 'Pause voice guidance'}
                   style={[styles.voicePillBtn, { backgroundColor: palette.brand }]}
                 >
                   <Text style={{ color: palette.onBrand, fontSize: 13, fontFamily: TYPOGRAPHY.uiSemiBold }}>
-                    {isListening ? 'Pause' : 'Resume'}
+                    {isVoicePaused ? 'Resume' : 'Pause'}
                   </Text>
                 </Pressable>
 
@@ -519,7 +490,7 @@ export default function GuidedRegisterScreen() {
                     onPress={() => void sdk.stopVoiceListening()}
                     accessible
                     accessibilityRole="button"
-                    accessibilityLabel="Finish speaking now"
+                    accessibilityLabel="Done speaking"
                     style={[styles.voicePillBtn, { backgroundColor: palette.paper, borderWidth: 1, borderColor: palette.line }]}
                   >
                     <Text style={{ color: palette.ink, fontSize: 13, fontFamily: TYPOGRAPHY.uiSemiBold }}>
@@ -528,7 +499,10 @@ export default function GuidedRegisterScreen() {
                   </Pressable>
                 ) : (
                   <Pressable
-                    onPress={() => void sdk.coordinator.announce({ text: onboarding.lastPrompt, priority: 'interrupt' })}
+                    onPress={async () => {
+                      await sdk.muteConversation();
+                      await sdk.coordinator.announce({ text: onboarding.lastPrompt, priority: 'interrupt' });
+                    }}
                     accessible
                     accessibilityRole="button"
                     accessibilityLabel="Repeat question aloud"
@@ -817,10 +791,6 @@ const styles = StyleSheet.create({
   voiceTextCol: {
     flex: 1,
     gap: 4,
-  },
-  orbSlot: {
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   voiceControlsRow: {
     flexDirection: 'row',

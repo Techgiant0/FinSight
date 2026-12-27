@@ -1,3 +1,4 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useMemo, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -7,7 +8,6 @@ import { ArrowRight, Fingerprint, WarningCircle } from 'phosphor-react-native';
 import {
   AccessibleButton,
   useFinSight,
-  useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
 import { FinSightError, formatNaira, koboToSpokenNaira } from '@finsight/shared-types';
@@ -190,6 +190,9 @@ export default function PinAuthoriseScreen() {
     >
       <View
         accessible
+        accessibilityRole="progressbar"
+        accessibilityValue={{ min: 0, max: 4, now: pin.length }}
+        accessibilityLiveRegion="polite"
         accessibilityLabel={`${pin.length} of 4 PIN digits entered`}
         style={styles.pinRow}
       >

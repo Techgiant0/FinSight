@@ -1,3 +1,4 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useCallback, useRef, useState } from 'react';
 import { Keyboard, Linking, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -6,7 +7,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { CheckCircle, Fingerprint, Microphone, Stop, WarningCircle } from 'phosphor-react-native';
-import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
+import { AccessibleButton, useFinSight } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
 import { ACTIVE_LISTENING_STATES } from '@finsight/voice-engine';
 import { isSupabaseConfigured, supabase } from '../../src/lib/supabase.ts';
@@ -50,7 +51,8 @@ export default function LoginScreen() {
   });
 
   const isListening = ACTIVE_LISTENING_STATES.has(voiceState);
-  const isBusy = voiceState === 'transcribing' || voiceState === 'processing' || voiceState === 'initializing';
+  const isBusy = voiceState === 'transcribing' || voiceState === 'processing' || voiceState === 'initializing' ||
+    voiceState === 'connecting' || voiceState === 'requesting_permission';
 
   useScreenContext({
     screenId: 'login',

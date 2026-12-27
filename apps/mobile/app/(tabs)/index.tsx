@@ -1,3 +1,4 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useMemo, useState } from 'react';
 import { ImageBackground, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -27,7 +28,6 @@ import {
   AccessibleAmountText,
   AccessibleButton,
   useFinSight,
-  useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { SPACING, TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
 import { koboToSpokenNaira } from '@finsight/shared-types';
@@ -445,7 +445,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     borderWidth: 1,
     marginRight: 4,
-    minHeight: 36,
+    minHeight: 48,
     justifyContent: 'center',
   },
   demoText: { fontSize: 11 },
@@ -511,6 +511,8 @@ const styles = StyleSheet.create({
   },
   balanceBottom: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
     alignItems: 'center',
     justifyContent: 'space-between',
   },
@@ -518,10 +520,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    minHeight: 36,
+    minHeight: 48,
   },
   balanceSub: { fontSize: 12 },
   speakBalBtn: {
+    minWidth: 48,
+    justifyContent: 'center',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
@@ -529,7 +533,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 8,
     backgroundColor: 'rgba(255,255,255,0.14)',
-    minHeight: 36,
+    minHeight: 48,
   },
   speakBalText: { fontSize: 12 },
   copyNotice: { fontSize: 13 },

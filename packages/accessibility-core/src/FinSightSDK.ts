@@ -1911,7 +1911,8 @@ export class FinSightSDK {
           bankCode: intent.bankCode,
           bankName: intent.bankName,
         };
-        if (intent.accountNumber && intent.bankCode) {
+        if (intent.accountNumber || (intent.bankCode && !intent.recipientQuery)) {
+          this.draft.awaitingNewAccountDetails = true;
           return await this.advanceNewBeneficiaryDraft(startMs, speakReply, intent.confusableWarning);
         }
         if (!intent.recipientQuery) {
@@ -1938,7 +1939,8 @@ export class FinSightSDK {
           this.emit({ type: 'transfer_auth_requested', preview: this.draft.preview });
           return await this.finishTurn({
             utterance,
-            replyText: `Please authenticate using your fingerprint or secure transaction PIN to authorise ${formatNaira(this.draft.preview.totalDebitKobo)} to ${this.draft.preview.recipientName}.`,
+            replyText: 'Select Review transfer to check the details. Enter your PIN only on the secure keypad.',
+            pauseAfterReply: true,
             nextState: 'awaiting_confirmation',
             isFallback: false,
             providerLabel: 'Deterministic Core',
@@ -1968,10 +1970,11 @@ export class FinSightSDK {
   ): Promise<AssistantTurnResult> {
     const beneficiaries = await this.banking.getBeneficiaries();
     const q = query.trim().toLowerCase();
+    if (!q) return this.advanceTransferDraft(startMs, speakReply);
+    const requestedBank = this.draft?.bankCode;
     const matches = beneficiaries.filter(
-      (b) =>
-        b.name.toLowerCase().includes(q) ||
-        (b.alias?.toLowerCase().includes(q) ?? false),
+      (b) => (!requestedBank || b.bankCode === requestedBank) && (
+        b.name.toLowerCase().includes(q) || (b.alias?.toLowerCase().includes(q) ?? false)),
     );
 
     if (matches.length === 0) {
@@ -2213,6 +2216,7 @@ export class FinSightSDK {
     startMs: number;
     speakReply: boolean;
     containsSensitiveInfo?: boolean;
+    pauseAfterReply?: boolean;
     preview?: TransferPreview;
     clarificationOptions?: Beneficiary[];
     transactions?: Transaction[];
@@ -2246,6 +2250,7 @@ export class FinSightSDK {
     });
 
     const shouldContinueListening =
+      !params.pauseAfterReply &&
       this.preferences.autoContinueListening &&
       !this.screenContext.requiresAuth &&
       (params.nextState === 'completed' ||

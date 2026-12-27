@@ -1,3 +1,4 @@
+import { useScreenContext } from '../src/lib/useFocusedScreen.ts';
 import React from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -6,7 +7,6 @@ import { ArrowRight, Ear, Microphone, SlidersHorizontal } from 'phosphor-react-n
 import {
   AccessibleButton,
   useFinSight,
-  useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { SPACING, TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
 import { useAppStore } from '../src/store/useAppStore.ts';
@@ -177,6 +177,7 @@ Choose voice guidance or use the keyboard. Passwords and PINs are always typed.
                   onPress={() => updatePreferences({ preferredLanguage: code })}
                   accessible
                   accessibilityRole="radio"
+                  aria-checked={active}
                   accessibilityState={{ checked: active }}
                   accessibilityLabel={`Prefer ${label}`}
                   style={[
