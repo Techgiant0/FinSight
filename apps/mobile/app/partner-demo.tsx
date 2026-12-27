@@ -9,7 +9,6 @@ import {
   AccessibleButton,
   FinSightProvider,
   FirstLaunchAccessibilityCard,
-  PersistentAssistantBar,
   useFinSight,
   useScreenContext,
 } from '@finsight/accessibility-react-native';
@@ -21,7 +20,7 @@ import { hapticsProvider, sttProvider, ttsProvider } from '../src/lib/bankingCli
 /**
  * Independent Partner Bank Adapter Demo ("NairaTrust Microfinance Bank").
  * Adopts the exact same @finsight/accessibility-core + @finsight/accessibility-react-native
- * SDK (including FirstLaunchAccessibilityCard, PersistentAssistantBar, screen context,
+ * SDK (including FirstLaunchAccessibilityCard, screen context,
  * and multi-turn transfers) while retaining NairaTrust's own branding and host-controlled auth.
  */
 const nairaTrustAdapter = new NairaTrustMockAdapter();
@@ -40,7 +39,7 @@ function NairaTrustHostApp() {
     title: 'NairaTrust Partner Dashboard',
     summary: 'Simulated partner banking app powered by FinSight Accessibility SDK.',
     availableActions: ['Check balance', 'Send money to Tunde or Ngozi', 'View NairaTrust activity'],
-    nextStepHint: 'Use the persistent assistant bar below to check your NairaTrust balance or send money.',
+    nextStepHint: 'Use the command field below to check your NairaTrust balance or send money.',
   });
 
   const { data: accounts = [] } = useQuery({
@@ -56,23 +55,28 @@ function NairaTrustHostApp() {
 
   const handlePartnerConfirm = async () => {
     if (!pendingReview) return;
-    if (pin.length !== 4) {
-      setStatusMsg('Enter any 4 digits for NairaTrust host PIN confirmation.');
+    if (pin !== '1234') {
+      setStatusMsg('Use the fictional demo PIN 1234.');
       return;
     }
-    const result = await nairaTrustAdapter.executeTransfer({
+    try {
+      const result = await nairaTrustAdapter.executeTransfer({
       confirmationSessionId: pendingReview.confirmationSessionId,
       snapshotHash: pendingReview.snapshotHash,
       idempotencyKey: `nt_idem_${pendingReview.confirmationSessionId}`,
       correlationId: `nt_corr_${Date.now()}`,
-      authorization: { method: 'host_token', sessionChallengeToken: `nt_host_${pin}` },
+      authorization: { method: 'pin', pin },
     });
     await queryClient.invalidateQueries({ queryKey: ['nairatrust-accounts'] });
     await queryClient.invalidateQueries({ queryKey: ['nairatrust-txs'] });
     clearPendingReview();
     setPin('');
     setStatusMsg(result.receiptSummaryText);
-    await sdk.notifyTransferOutcome(result);
+      await sdk.notifyTransferOutcome(result);
+    } catch {
+      setPin('');
+      setStatusMsg('Could not confirm this payment. Check activity before trying again.');
+    }
   };
 
   return (
@@ -143,6 +147,7 @@ function NairaTrustHostApp() {
           <TextInput
             value={command}
             onChangeText={setCommand}
+            accessibilityLabel="NairaTrust command"
             placeholder="Ask NairaTrust via FinSight SDK"
             style={styles.input}
           />
@@ -170,7 +175,8 @@ function NairaTrustHostApp() {
             <TextInput
               value={pin}
               onChangeText={setPin}
-              placeholder="Enter 4-digit host PIN"
+              accessibilityLabel="Fictional partner demo PIN. Enter 1234."
+              placeholder="Demo PIN 1234"
               keyboardType="number-pad"
               maxLength={4}
               secureTextEntry
@@ -200,8 +206,7 @@ function NairaTrustHostApp() {
         ))}
       </ScrollView>
 
-      {/* Host bank mounts the exact same reusable SDK PersistentAssistantBar */}
-      <PersistentAssistantBar />
+
     </SafeAreaView>
   );
 }

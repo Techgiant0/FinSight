@@ -98,11 +98,11 @@ const INITIAL_NOTIFICATIONS: AppNotification[] = [
 ];
 
 const emptyDraft = (): TransferDraftState => ({
-  selectedBank: NIGERIAN_BANKS[0]!,
+  selectedBank: NIGERIAN_BANKS.find(bank => bank.code !== '999001')!,
   accountNumber: '',
   resolvedRecipient: null,
-  amountInput: '5000',
-  narration: 'Food',
+  amountInput: '',
+  narration: '',
   saveBeneficiary: false,
   preview: null,
   lastResult: null,
@@ -187,7 +187,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       demoPreset: target,
       simulateNextFailure: false,
       transferDraft: emptyDraft(),
-      notifications: INITIAL_NOTIFICATIONS,
+      notifications: get().isDemoSession ? INITIAL_NOTIFICATIONS : [],
     });
   },
 
@@ -195,7 +195,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSelectedBank: (selectedBank) =>
     set((s) => ({ transferDraft: { ...s.transferDraft, selectedBank, resolvedRecipient: null, preview: null } })),
   setAccountNumber: (accountNumber) =>
-    set((s) => ({ transferDraft: { ...s.transferDraft, accountNumber, preview: null } })),
+    set((s) => ({ transferDraft: { ...s.transferDraft, accountNumber, resolvedRecipient: null, preview: null } })),
   setResolvedRecipient: (resolvedRecipient) =>
     set((s) => ({ transferDraft: { ...s.transferDraft, resolvedRecipient } })),
   setAmountInput: (amountInput) =>

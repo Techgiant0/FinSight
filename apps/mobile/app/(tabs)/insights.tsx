@@ -22,7 +22,7 @@ export default function InsightsScreen() {
   const demoPreset = useAppStore((s) => s.demoPreset);
   const [period, setPeriod] = useState<'daily' | 'weekly' | 'monthly'>('monthly');
 
-  const { data: summary } = useQuery({
+  const { data: summary, isError, refetch } = useQuery({
     queryKey: ['insights', demoPreset, period],
     queryFn: () => bankingSimulator.getSpendingSummary(period),
   });
@@ -77,18 +77,20 @@ export default function InsightsScreen() {
           })}
         </View>
 
+        {isError ? <AccessibleButton label="Insights unavailable. Retry" onPress={() => void refetch()} /> :
+          !summary ? <Text style={{ color: palette.ink }}>Loading insights…</Text> :
         <View style={[styles.summaryCard, { backgroundColor: palette.soft }]}>
           <Text style={{ color: palette.muted, fontSize: 12, fontFamily: TYPOGRAPHY.uiRegular }}>
             Total spent
           </Text>
-          <AccessibleAmountText kobo={summary?.totalSpentKobo ?? 0} style={{ fontSize: 36 }} />
+          <AccessibleAmountText kobo={summary.totalSpentKobo} style={{ fontSize: 36 }} />
           <Text style={{ color: palette.ink, fontSize: 15, lineHeight: 22, fontFamily: TYPOGRAPHY.uiRegular }}>
             {summary?.narrativeSummary}
           </Text>
           <Text style={{ color: palette.muted, fontSize: 13, fontFamily: TYPOGRAPHY.uiMedium }}>
-            Income recorded: {formatNaira(summary?.totalIncomeKobo ?? 0)}
+            Income recorded: {formatNaira(summary.totalIncomeKobo)}
           </Text>
-        </View>
+        </View>}
 
         {/* Accessible Text + Bar Category Breakdown */}
         <View style={styles.categories}>

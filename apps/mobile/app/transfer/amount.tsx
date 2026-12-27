@@ -25,6 +25,7 @@ export default function TransferAmountScreen() {
   const setAmountInput = useAppStore((s) => s.setAmountInput);
   const setNarration = useAppStore((s) => s.setNarration);
   const setTransferPreview = useAppStore((s) => s.setTransferPreview);
+  const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState('');
 
   const { data: accounts } = useQuery({
@@ -32,7 +33,7 @@ export default function TransferAmountScreen() {
     queryFn: () => bankingSimulator.getAccounts(),
   });
   const primaryAccount = accounts?.[0];
-  const recipientName = draft.resolvedRecipient?.accountName ?? 'Amina Yusuf';
+  const recipientName = draft.resolvedRecipient?.accountName ?? 'recipient';
 
   useScreenContext({
     screenId: 'transfer_amount',
@@ -50,36 +51,49 @@ export default function TransferAmountScreen() {
   })();
 
   const handleReview = async () => {
-    if (!primaryAccount) return;
+    if (preparing) return;
+    if (!primaryAccount) return setError('Account unavailable. Check your connection and try again.');
+    if (!draft.resolvedRecipient || draft.resolvedRecipient.accountNumber !== draft.accountNumber ||
+        draft.resolvedRecipient.bankCode !== draft.selectedBank.code) {
+      return setError('Go back and verify the recipient and bank first.');
+    }
     if (parsedAmountKobo <= 0) {
       setError('Enter an amount above ₦0.00.');
       return;
     }
     try {
+      setPreparing(true);
       const preview = await bankingSimulator.prepareTransfer({
         senderAccountId: primaryAccount.id,
-        recipientAccountNumber: draft.accountNumber || '0123456789',
+        recipientAccountNumber: draft.accountNumber,
         recipientBankCode: draft.selectedBank.code,
         recipientName,
         amountKobo: parsedAmountKobo,
         narration: draft.narration,
         saveBeneficiary: draft.saveBeneficiary,
       });
+      if (useAppStore.getState().transferDraft !== draft) {
+        setError('Details changed. Review the updated transfer again.');
+        return;
+      }
       setTransferPreview(preview);
       setError('');
       router.push('/transfer/review');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to prepare transfer');
+    } finally {
+      setPreparing(false);
     }
   };
 
   return (
     <ScreenShell
       title={`Send to ${recipientName}`}
-      subtitle={`${draft.selectedBank.shortName} · ${draft.accountNumber || '0123456789'}`}
+      subtitle={`${draft.selectedBank.shortName} · ${draft.accountNumber}`}
       footer={
         <AccessibleButton
-          label="Review transfer"
+          label={preparing ? "Checking transfer…" : "Review transfer"}
+          disabled={preparing}
           onPress={handleReview}
           rightIcon={<ArrowRight size={20} color={palette.onBrand} weight="bold" />}
         />
@@ -100,7 +114,7 @@ export default function TransferAmountScreen() {
           </Text>
         </View>
         <Text style={[styles.hint, { color: palette.muted, fontFamily: TYPOGRAPHY.uiRegular }]}>
-          Available balance: {formatNaira(primaryAccount?.availableBalanceKobo ?? 0)} · Simulated fee: ₦10.00
+          Available balance: {primaryAccount ? formatNaira(primaryAccount.availableBalanceKobo) : 'Unavailable'} · Simulated fee: {formatNaira(draft.selectedBank.code === '999001' ? 0 : 1000)}
         </Text>
       </View>
 

@@ -4,6 +4,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
 import { TOUCH_TARGETS, TYPOGRAPHY } from '@finsight/design-system';
 import { nairaToKobo } from '@finsight/shared-types';
+import { refreshAccount } from '../../src/lib/accountSync.ts';
+import { useBillAttempt } from '../../src/lib/useBillAttempt.ts';
 import { bankingSimulator, isCloudBackendActive } from '../../src/lib/bankingClient.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 
@@ -13,8 +15,8 @@ export default function ElectricityBillScreen() {
   const queryClient = useQueryClient();
   const { sdk, palette } = useFinSight();
   const [disco, setDisco] = useState(DISCOS[0]!);
-  const [meter, setMeter] = useState('45021983412');
-  const [amount, setAmount] = useState('5000');
+  const [meter, setMeter] = useState('');
+  const [amount, setAmount] = useState('');
   const [pin, setPin] = useState('');
   const [resultMsg, setResultMsg] = useState('');
   const [error, setError] = useState('');
@@ -29,7 +31,14 @@ export default function ElectricityBillScreen() {
     requiresAuth: true,
   });
 
+  const attempt = useBillAttempt();
   const handlePay = async () => {
+    if (!/^\d{6,15}$/.test(meter) || pin.length !== 4) {
+      setError('Enter a valid meter number and your 4-digit transaction PIN.');
+      return;
+    }
+    const key = attempt.begin(JSON.stringify([disco, meter, amount]));
+    if (!key) return;
     setError('');
     setResultMsg('');
     try {
@@ -42,17 +51,21 @@ export default function ElectricityBillScreen() {
         customerIdentifier: meter,
         amountKobo: nairaToKobo(amount),
         planName: `${disco} Token`,
-        idempotencyKey: `bill_elec_${Date.now()}`,
+        idempotencyKey: key,
         authorization: { method: 'pin', pin },
       });
-      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
-      await queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      if (!attempt.current()) return;
+      attempt.complete();
+      void refreshAccount(queryClient);
       setPin('');
       const msg = `${res.receiptSummaryText} Demo token: 4821-9034-1120-5582-3319.`;
       setResultMsg(msg);
-      await sdk.coordinator.announce({ text: msg, priority: 'interrupt', containsSensitiveInfo: true });
+      void sdk.coordinator.announce({ text: msg, priority: 'interrupt', containsSensitiveInfo: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Electricity payment failed');
+    } finally {
+      setPin('');
+      attempt.finish();
     }
   };
 
@@ -102,10 +115,10 @@ export default function ElectricityBillScreen() {
         style={[styles.input, { color: palette.ink, borderColor: palette.line }]}
       />
 
-      {error ? <Text style={{ color: palette.errorText }}>{error}</Text> : null}
-      {resultMsg ? <Text style={{ color: palette.brand, fontFamily: TYPOGRAPHY.uiSemiBold }}>{resultMsg}</Text> : null}
+      {error ? <Text accessibilityLiveRegion="assertive" style={{ color: palette.errorText }}>{error}</Text> : null}
+      {resultMsg ? <Text accessibilityLiveRegion="polite" style={{ color: palette.brand, fontFamily: TYPOGRAPHY.uiSemiBold }}>{resultMsg}</Text> : null}
 
-      <AccessibleButton label="Pay electricity bill" onPress={handlePay} />
+      <AccessibleButton label="Pay electricity bill" disabled={attempt.busy} onPress={handlePay} />
     </ScreenShell>
   );
 }

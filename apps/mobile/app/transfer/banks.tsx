@@ -23,7 +23,7 @@ export default function BankSelectionScreen() {
   const selectedBank = useAppStore((s) => s.transferDraft.selectedBank);
   const setSelectedBank = useAppStore((s) => s.setSelectedBank);
   const setAccountNumber = useAppStore((s) => s.setAccountNumber);
-  const setResolvedRecipient = useAppStore((s) => s.setResolvedRecipient);
+
 
   const { data: banks = [] } = useQuery({
     queryKey: ['banks'],
@@ -70,22 +70,15 @@ export default function BankSelectionScreen() {
           Saved beneficiaries
         </Text>
         <View style={styles.benList}>
-          {beneficiaries.slice(0, 3).map((b) => (
+          {beneficiaries.filter(b => banks.some(bank => bank.code === b.bankCode)).slice(0, 3).map((b) => (
             <Pressable
               key={b.id}
               onPress={() => {
-                const matchBank = banks.find((bk) => bk.code === b.bankCode) ?? selectedBank;
+                const matchBank = banks.find((bk) => bk.code === b.bankCode);
+                if (!matchBank) return;
                 setSelectedBank(matchBank);
                 setAccountNumber(b.accountNumber);
-                setResolvedRecipient({
-                  accountNumber: b.accountNumber,
-                  bankCode: b.bankCode,
-                  bankName: b.bankName,
-                  accountName: b.name,
-                  isKnownBeneficiary: true,
-                  beneficiaryId: b.id,
-                });
-                router.push('/transfer/amount');
+router.push('/transfer/recipient');
               }}
               accessible
               accessibilityRole="button"

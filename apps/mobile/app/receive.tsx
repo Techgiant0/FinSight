@@ -53,7 +53,7 @@ export default function ReceiveMoneyScreen() {
     if (!account) return;
     await Share.share({
       title: 'FinSight Simulated Account Details',
-      message: `FinSight Simulated Account (Demo Only)\nName: ${account.accountName}\nBank: FinSight Simulated Bank (999001)\nAccount Number: ${account.accountNumber}\nNote: Simulated account — not connected to real banking networks.`,
+      message: `FinSight Simulated Account (Demo Only)\nName: ${account.accountName}\nBank: FinSight Simulated Bank (999001)\nAccount Number: ${account.accountNumber}\nNote: ${localDemo ? 'Practice number only. Cannot receive transfers.' : 'Simulated funds only.'}`,
     });
   };
 
@@ -88,10 +88,10 @@ export default function ReceiveMoneyScreen() {
   };
 
   return (
-    <ScreenShell title="Account & receive details" subtitle="Share this simulated FinSight number with another registered FinSight user.">
+    <ScreenShell title="Account & receive details" subtitle={localDemo ? "Offline practice account. Sign in to receive transfers from registered FinSight users." : "Share this simulated FinSight number with another registered FinSight user."}>
       <View style={[styles.card, { backgroundColor: palette.soft }]}>
         <Text style={{ color: palette.muted, fontSize: 13, fontFamily: TYPOGRAPHY.uiRegular }}>
-          FinSight simulated account number (Free internal transfers)
+          {localDemo ? 'Practice number only' : 'FinSight account number · Free internal transfers'}
         </Text>
         <Text
           selectable
@@ -100,7 +100,7 @@ export default function ReceiveMoneyScreen() {
           {account?.accountNumber ?? 'Account number unavailable'}
         </Text>
         <Text style={{ color: palette.ink, fontSize: 16, fontFamily: TYPOGRAPHY.uiMedium }}>
-          {account?.accountName ?? 'Simon Samuel'} · FinSight Simulated Bank
+          {account?.accountName ?? 'Account unavailable'} · FinSight Simulated Bank
         </Text>
       </View>
 

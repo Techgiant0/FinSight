@@ -15,13 +15,15 @@ export default function NotificationsScreen() {
   const markLocalRead = useAppStore((s) => s.markNotificationRead);
   const cloudActive = isCloudBackendActive();
 
-  const { data: cloudNotifications } = useQuery({
-    queryKey: ['notifications', cloudActive],
+  const revision = useAppStore(s => s.sessionRevision);
+  const [failed, setFailed] = React.useState(false);
+  const { data: cloudNotifications, isPending, isError, refetch } = useQuery({
+    queryKey: ['notifications', revision],
     queryFn: () => bankingSimulator.getNotifications(),
     enabled: cloudActive,
   });
 
-  const notifications = cloudActive && cloudNotifications ? cloudNotifications : localNotifications;
+  const notifications = cloudActive ? cloudNotifications ?? [] : localNotifications;
 
   useScreenContext({
     screenId: 'notifications',
@@ -33,7 +35,13 @@ export default function NotificationsScreen() {
 
   const handleMarkRead = async (id: string) => {
     if (cloudActive) {
-      await bankingSimulator.markNotificationRead(id);
+      setFailed(false);
+      try {
+        await bankingSimulator.markNotificationRead(id);
+      } catch {
+        setFailed(true);
+        return;
+      }
       await queryClient.invalidateQueries({ queryKey: ['notifications'] });
     } else {
       markLocalRead(id);
@@ -42,12 +50,20 @@ export default function NotificationsScreen() {
 
   return (
     <ScreenShell title="Notifications" subtitle="Incoming, outgoing, budget, and security alerts.">
+      {failed ? <Text accessibilityRole="alert" style={{ color: palette.errorText }}>Could not mark as read. Tap to retry.</Text> : null}
+      {cloudActive && isError ? <Pressable accessibilityRole="button" onPress={() => void refetch()} style={{ minHeight: 48 }}>
+        <Text style={{ color: palette.errorText }}>Alerts unavailable. Retry</Text>
+      </Pressable> : !notifications.length ? <Text style={{ color: palette.ink }}>
+        {cloudActive && isPending ? 'Loading notifications…' : 'No notifications yet.'}
+      </Text> : null}
       {notifications.map((n) => (
         <Pressable
           key={n.id}
+          disabled={n.isRead}
+          accessibilityHint={n.isRead ? undefined : 'Mark as read'}
           onPress={() => void handleMarkRead(n.id)}
           accessible
-          accessibilityRole="button"
+          accessibilityRole={n.isRead ? "text" : "button"}
           accessibilityLabel={`${n.isRead ? '' : 'Unread. '}${n.title}. ${n.body}`}
           style={[
             styles.card,

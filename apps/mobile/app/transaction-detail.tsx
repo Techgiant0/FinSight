@@ -21,7 +21,7 @@ export default function TransactionDetailScreen() {
     screenId: 'transaction_detail',
     title: 'Transaction Details',
     summary: tx
-      ? `${tx.direction === 'credit' ? 'Received' : 'Sent'} ${koboToSpokenNaira(tx.amountKobo)} ${tx.direction === 'credit' ? 'from' : 'to'} ${tx.counterpartyName}.`
+      ? `${tx.state !== 'successful' ? tx.state : tx.direction === 'credit' ? 'Received' : 'Sent'} ${koboToSpokenNaira(tx.amountKobo)} ${tx.direction === 'credit' ? 'from' : 'to'} ${tx.counterpartyName}.`
       : 'No transaction selected.',
     availableActions: ['Read receipt aloud', 'Share receipt', 'Explain this transaction'],
     selectedTransaction: tx ?? undefined,
@@ -35,6 +35,7 @@ export default function TransactionDetailScreen() {
     );
   }
 
+  const complete = tx.state === 'successful';
   const receiptText = [
     `FinSight Simulated Receipt`,
     `Reference: ${tx.reference}`,
@@ -48,12 +49,12 @@ export default function TransactionDetailScreen() {
 
   return (
     <ScreenShell title="Transaction details">
-      <View style={[styles.hero, { backgroundColor: palette.successBg }]}>
-        <CheckCircle size={48} color={palette.successText} weight="fill" />
-        <Text style={{ color: palette.successText, fontSize: 16, fontFamily: TYPOGRAPHY.uiSemiBold }}>
-          {tx.direction === 'credit' ? 'Received' : 'Sent'} · {tx.state}
+      <View style={[styles.hero, { backgroundColor: complete ? palette.successBg : palette.soft }]}>
+        {complete ? <CheckCircle size={48} color={palette.successText} weight="fill" /> : null}
+        <Text style={{ color: complete ? palette.successText : palette.ink, fontSize: 16, fontFamily: TYPOGRAPHY.uiSemiBold }}>
+          {tx.direction === 'credit' ? 'Credit' : 'Debit'} · {tx.state}
         </Text>
-        <Text style={[styles.amount, { color: palette.successText, fontFamily: TYPOGRAPHY.numericBold }]}>
+        <Text style={[styles.amount, { color: complete ? palette.successText : palette.ink, fontFamily: TYPOGRAPHY.numericBold }]}>
           {formatNaira(tx.amountKobo)}
         </Text>
       </View>
@@ -81,7 +82,7 @@ export default function TransactionDetailScreen() {
         leftIcon={<SpeakerHigh size={18} color={palette.ink} />}
         onPress={() =>
           sdk.coordinator.announce({
-            text: `${tx.direction === 'credit' ? 'Received' : 'Sent'} ${koboToSpokenNaira(tx.amountKobo)} ${tx.direction === 'credit' ? 'from' : 'to'} ${tx.counterpartyName}. Note: ${tx.narration || 'none'}. Status: ${tx.state}.`,
+            text: `${tx.state !== 'successful' ? tx.state : tx.direction === 'credit' ? 'Received' : 'Sent'} ${koboToSpokenNaira(tx.amountKobo)} ${tx.direction === 'credit' ? 'from' : 'to'} ${tx.counterpartyName}. Note: ${tx.narration || 'none'}. Fee ${koboToSpokenNaira(tx.feeKobo)}. Reference ${tx.reference}. Status: ${tx.state}.`,
             priority: 'interrupt',
           })
         }

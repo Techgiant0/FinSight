@@ -81,3 +81,50 @@ test('NairaTrust partner adapter works independently with subset capabilities', 
   assert.equal(bal.availableBalanceKobo, nairaToKobo('245000'));
 });
 
+
+test('offline demo cannot claim to credit another FinSight user, and goal progress never debits funds', async () => {
+  const sim = new FinSightBankingSimulator();
+  const [account] = await sim.getAccounts();
+  const [goal] = await sim.getSavingsGoals();
+  assert.ok(account && goal);
+  await assert.rejects(sim.resolveBeneficiary({ bankCode:'999001',accountNumber:'8011111111' }),/registered account/);
+  const before = goal.savedKobo;
+  await sim.contributeSavingsGoal(goal.id,20000,'save');
+  await sim.contributeSavingsGoal(goal.id,20000,'save');
+  assert.equal((await sim.getSavingsGoals())[0]?.savedKobo,before+20000);
+  assert.equal((await sim.getAccounts())[0]?.availableBalanceKobo,account.availableBalanceKobo);
+});
+
+test('a mutated preview cannot change the debit, and concurrent confirmation and bill retries post once', async () => {
+  const sim = new FinSightBankingSimulator();
+  const [account] = await sim.getAccounts();
+  assert.ok(account);
+  const preview = await sim.prepareTransfer({ senderAccountId:account.id, recipientAccountNumber:'0123456789',
+    recipientBankCode:'058', amountKobo:30000 });
+  preview.amountKobo = 70000;
+  const authorization = {method:'pin' as const, pin:'1234'};
+  const send = (idempotencyKey:string) => sim.executeTransfer({
+    ...preview, authorization, correlationId:'race', idempotencyKey,
+  });
+  const results = await Promise.allSettled([send('x'),send('y')]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  const bill = { accountId:account.id, serviceType:'airtime' as const, providerName:'MTN',
+    customerIdentifier:'08000000000', amountKobo:5000, authorization, idempotencyKey:'bill' };
+  const [first,again] = await Promise.all([sim.payBill(bill),sim.payBill(bill)]);
+  assert.equal(first.transaction.id,again.transaction.id);
+  await assert.rejects(sim.payBill({...bill,amountKobo:6000}));
+  assert.equal((await sim.getAccounts())[0]?.availableBalanceKobo,account.availableBalanceKobo-36000);
+  assert.ok(sim.reconcile().isAccountBalanced);
+});
+
+test('fictional partner approvals require a demo PIN, a matching account and a single live review', async () => {
+  const bank = new NairaTrustMockAdapter();
+  const data = {senderAccountId:'nt_acc_1',recipientAccountNumber:'1122334455',recipientBankCode:'058',amountKobo:10000};
+  await assert.rejects(bank.prepareTransfer({...data,senderAccountId:'other'}));
+  const review = await bank.prepareTransfer(data);
+  const request = {...review,correlationId:'test',idempotencyKey:'partner',authorization:{method:'pin' as const,pin:'1234'}};
+  await assert.rejects(bank.executeTransfer({...request,authorization:{ method:'pin',pin:'0000' }}));
+  await bank.executeTransfer(request);
+  await assert.rejects(bank.executeTransfer({...request,idempotencyKey:'other'}));
+  assert.ok((await bank.executeTransfer(request)).wasIdempotentReplay);
+});

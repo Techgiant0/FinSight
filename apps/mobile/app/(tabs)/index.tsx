@@ -57,19 +57,27 @@ export default function HomeDashboardScreen() {
   const { sdk, palette, preferences, toggleTheme, updatePreferences, sendUtterance } = useFinSight();
   const sizes = getScaledFontSizes(preferences);
   const userFullName = useAppStore((s) => s.userFullName);
-  const unreadCount = useAppStore((s) => s.notifications.filter((n) => !n.isRead).length);
+  const isDemo = useAppStore(s => s.isDemoSession);
+  const revision = useAppStore(s => s.sessionRevision);
+  const alerts = useAppStore(s => s.notifications);
+  const { data: cloudAlerts } = useQuery({
+    queryKey: ['notifications', revision],
+    queryFn: () => bankingSimulator.getNotifications(),
+    enabled: !isDemo,
+  });
+  const unreadCount = (isDemo ? alerts : cloudAlerts ?? []).filter(n => !n.isRead).length;
   const setSelectedTransaction = useAppStore((s) => s.setSelectedTransaction);
   const resetTransferDraft = useAppStore((s) => s.resetTransferDraft);
   const demoPreset = useAppStore((s) => s.demoPreset);
   const [copyBanner, setCopyBanner] = useState('');
 
-  const { data: accounts } = useQuery({
+  const { data: accounts, isPending, isError, refetch } = useQuery({
     queryKey: ['accounts', demoPreset],
     queryFn: () => bankingSimulator.getAccounts(),
   });
   const primaryAccount = accounts?.[0];
 
-  const { data: transactions } = useQuery({
+  const { data: transactions, isError: historyError, refetch: refreshHistory } = useQuery({
     queryKey: ['transactions', 'recent', demoPreset],
     queryFn: () => bankingSimulator.getTransactions({ limit: 3 }),
   });
@@ -112,7 +120,7 @@ export default function HomeDashboardScreen() {
     try {
       await Share.share({
         title: 'FinSight Simulated Account Details',
-        message: `FinSight Simulated Account (Demo Only)\nName: ${primaryAccount.accountName}\nBank: FinSight Simulated Bank (999001)\nAccount Number: ${primaryAccount.accountNumber}\nNote: Simulated funds only, not connected to real banking networks.`,
+        message: `FinSight Simulated Account (Demo Only)\nName: ${primaryAccount.accountName}\nBank: FinSight Simulated Bank (999001)\nAccount Number: ${primaryAccount.accountNumber}\nNote: ${isDemo ? 'Practice number only. Cannot receive transfers.' : 'Simulated funds only.'}`,
       });
     } catch {
       // Ignore user cancel
@@ -207,6 +215,9 @@ export default function HomeDashboardScreen() {
         ) : null}
 
         {/* Balance Card (Ocean Wave — simplified high-contrast background in Low-Vision) */}
+        {isError && primaryAccount ? <Text accessibilityRole="alert" style={{ color: palette.errorText }}>Connection lost. Showing the last known balance.</Text> : null}
+        {!primaryAccount ? isPending ? <Text style={{ color: palette.ink }}>Loading your account…</Text>
+          : <AccessibleButton label="Account unavailable. Retry" onPress={() => void refetch()} /> :
         <ImageBackground
           source={isLowVision ? undefined : require('../../assets/images/finsight-wave.png')}
           style={[styles.balanceCard, { backgroundColor: palette.balanceCardBg }]}
@@ -239,7 +250,7 @@ export default function HomeDashboardScreen() {
 
           <AccessibleAmountText
             testID="home-balance-amount"
-            kobo={primaryAccount?.availableBalanceKobo ?? 0}
+            kobo={primaryAccount.availableBalanceKobo}
             hidden={hidden}
             style={[styles.balanceAmount, { color: palette.balanceCardText, fontSize: sizes.balanceAmount }]}
           />
@@ -249,11 +260,11 @@ export default function HomeDashboardScreen() {
               onPress={handleCopyAccount}
               accessible
               accessibilityRole="button"
-              accessibilityLabel={`Simulated FinSight account number ${primaryAccount?.accountNumber ?? '0123456789'}. Tap to copy`}
+              accessibilityLabel={`Simulated FinSight account number ${primaryAccount.accountNumber}. Tap to copy`}
               style={styles.accountRow}
             >
               <Text style={[styles.balanceSub, { color: palette.balanceCardSubtext, fontFamily: TYPOGRAPHY.uiRegular }]}>
-                FinSight Simulated · {primaryAccount?.accountNumber ?? '0123456789'}
+                FinSight Simulated · {primaryAccount.accountNumber}
               </Text>
               <Copy size={14} color={palette.balanceCardSubtext} />
             </Pressable>
@@ -282,7 +293,7 @@ export default function HomeDashboardScreen() {
               </Pressable>
             </View>
           </View>
-        </ImageBackground>
+        </ImageBackground>}
 
         {copyBanner ? (
           <Text accessibilityLiveRegion="polite" style={[styles.copyNotice, { color: palette.brand, fontFamily: TYPOGRAPHY.uiMedium }]}>
@@ -362,9 +373,8 @@ export default function HomeDashboardScreen() {
           </Pressable>
         </View>
 
-        <Text style={[styles.eyebrow, { color: palette.muted, fontFamily: TYPOGRAPHY.uiRegular }]}>
-          Today, 25 November 2026
-        </Text>
+        {historyError ? <AccessibleButton label="Activity unavailable. Retry" onPress={() => void refreshHistory()} />
+          : transactions?.length === 0 ? <Text style={{ color: palette.ink }}>No transactions yet.</Text> : null}
 
         <View>
           {(transactions ?? []).map((tx) => (

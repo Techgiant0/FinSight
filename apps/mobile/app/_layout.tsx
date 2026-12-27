@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AppState } from 'react-native';
+import { refreshAccount, watchAccount } from '../src/lib/accountSync.ts';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { AccessibilityPreferences } from '@finsight/shared-types';
 import { Stack, useRouter } from 'expo-router';
@@ -77,6 +79,17 @@ const PREFS_STORAGE_KEY = 'finsight_accessibility_prefs_v1';
 export default function RootLayout() {
   const router = useRouter();
   const sessionRevision = useAppStore((state) => state.sessionRevision);
+  const cloud = useAppStore(s => s.isAuthenticated && !s.isDemoSession);
+  useEffect(() => {
+    if (!cloud) return;
+    const watcher = watchAccount(() => refreshAccount(queryClient), AppState.currentState === 'active');
+    const subscription = AppState.addEventListener('change', state => watcher.setActive(state === 'active'));
+    return () => {
+      watcher.stop();
+      subscription.remove();
+    };
+  }, [cloud, sessionRevision]);
+
   const [savedPrefs, setSavedPrefs] = useState<Partial<AccessibilityPreferences> | undefined>(undefined);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [fontsLoaded, fontError] = useFonts({

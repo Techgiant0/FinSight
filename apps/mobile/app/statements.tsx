@@ -21,28 +21,33 @@ export default function StatementsScreen() {
   const demoPreset = useAppStore((s) => s.demoPreset);
   const setSelectedTransaction = useAppStore((s) => s.setSelectedTransaction);
 
-  const { data: statement } = useQuery({
+  const { data: statement, isError, refetch } = useQuery({
     queryKey: ['statement', demoPreset],
-    queryFn: () =>
-      bankingSimulator.getStatement('acc_demo_ngn', '2026-11-01T00:00:00Z', '2026-11-30T23:59:59Z'),
+    queryFn: async () => {
+      const [account] = await bankingSimulator.getAccounts();
+      if (!account) throw new Error('No account found');
+      return bankingSimulator.getStatement(account.id, new Date(0).toISOString(), new Date().toISOString());
+    },
   });
 
   useScreenContext({
     screenId: 'statements',
     title: 'Account Statements',
-    summary: statement?.accessibleTextSummary ?? 'Simulated account statement for November 2026.',
+    summary: statement?.accessibleTextSummary ?? 'Account activity since opening.',
     availableActions: ['Read statement summary aloud', 'Share text statement'],
     nextStepHint: 'Tap Read statement summary aloud to hear your opening and closing balances.',
   });
 
   return (
     <ScreenShell title="Account statements" subtitle="Review your simulated account activity.">
+      {isError ? <AccessibleButton label="Statement unavailable. Retry" onPress={() => void refetch()} />
+        : !statement ? <Text style={{ color: palette.ink }}>Loading statement…</Text> : null}
       {statement ? (
         <>
           <View style={[styles.card, { backgroundColor: palette.soft }]}>
             <Receipt size={30} color={palette.brand} />
             <Text style={{ color: palette.ink, fontSize: 19, fontFamily: TYPOGRAPHY.uiBold }}>
-              November 2026
+              Since account opening
             </Text>
             <Text style={{ color: palette.muted, fontFamily: TYPOGRAPHY.uiRegular }}>
               Opening balance: {formatNaira(statement.openingBalanceKobo)}

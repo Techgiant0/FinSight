@@ -11,6 +11,7 @@ import {
 } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
 import { FinSightError, formatNaira, koboToSpokenNaira } from '@finsight/shared-types';
+import { refreshAccount } from '../../src/lib/accountSync.ts';
 import { bankingSimulator, isCloudBackendActive } from '../../src/lib/bankingClient.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
@@ -78,8 +79,7 @@ export default function PinAuthoriseScreen() {
 
       if (useAppStore.getState().sessionRevision !== sessionRevision) return;
       void Promise.allSettled([
-        queryClient.invalidateQueries({ queryKey: ['accounts'] }),
-        queryClient.invalidateQueries({ queryKey: ['transactions'] }),
+        refreshAccount(queryClient),
         queryClient.invalidateQueries({ queryKey: ['beneficiaries'] }),
         sdk.coordinator.triggerHaptic('completed'),
         sdk.coordinator.announce({
@@ -88,7 +88,7 @@ export default function PinAuthoriseScreen() {
           containsSensitiveInfo: true,
         }),
       ]);
-      pushNotification({
+      if (!cloud) pushNotification({
         category: 'outgoing',
         title: `Sent ${formatNaira(result.transaction.amountKobo)}`,
         body: `Transfer to ${result.transaction.counterpartyName} succeeded (${result.transaction.reference}).`,
@@ -118,7 +118,7 @@ export default function PinAuthoriseScreen() {
       }
       const msg = err instanceof FinSightError ? err.userMessage : err instanceof Error ? err.message : 'Transfer could not be completed.';
       setLastFailureReason(msg);
-      pushNotification({
+      if (!cloud) pushNotification({
         category: 'failed',
         title: 'Transfer not completed',
         body: msg,

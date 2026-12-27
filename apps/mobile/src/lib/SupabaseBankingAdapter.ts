@@ -28,6 +28,7 @@ import {
   formatNaira,
   koboToSpokenNaira,
   parseBigIntKobo,
+  lagosPeriodStart,
 } from '@finsight/shared-types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getEdgeFunctionUrl, supabaseAnonKey } from './supabase.ts';
@@ -95,22 +96,31 @@ export class SupabaseBankingAdapter implements BankingAdapter {
     return data.session;
   }
 
+  private provisioning?: { id: string; task: Promise<void> };
+
   public async ensureWorkspace(): Promise<void> {
     const session = await this.requireSession();
     if (this.ensuredForUserId === session.user.id) return;
-    const { error } = await this.client.rpc('ensure_user_workspace');
-    if (error) {
-      throw new FinSightError({
-        code: 'INTERNAL_ERROR',
-        message: error.message,
-        userMessage: 'Could not initialize your cloud demo workspace.',
-      });
+    if (this.provisioning?.id === session.user.id) return this.provisioning.task;
+    const task = this.provisionWorkspace();
+    this.provisioning = { id: session.user.id, task };
+    try {
+      await task;
+      if (this.provisioning?.task === task) this.ensuredForUserId = session.user.id;
+    } finally {
+      if (this.provisioning?.task === task) this.provisioning = undefined;
     }
-    this.ensuredForUserId = session.user.id;
+  }
+
+  private async provisionWorkspace() {
+    const { error } = await this.client.rpc('ensure_user_workspace');
+    if (error) throw new FinSightError({ code: 'INTERNAL_ERROR', message: 'Could not load your account. Try again.' });
   }
 
   public resetLocalCache(): void {
     this.ensuredForUserId = null;
+    this.provisioning = undefined;
+    this.bankCache = null;
   }
 
   public async getBanks(): Promise<BankInfo[]> {
@@ -190,38 +200,33 @@ export class SupabaseBankingAdapter implements BankingAdapter {
     const banks = await this.getBanks();
     const bankShortNames = new Map(banks.map((b) => [b.code, b.shortName]));
 
-    let query = this.client
-      .from('transactions')
-      .select('*')
-      .order('created_at', { ascending: false });
-
-    if (filters?.accountId) query = query.eq('account_id', filters.accountId);
-    if (filters?.direction && filters.direction !== 'all') query = query.eq('direction', filters.direction);
-    if (filters?.category) query = query.eq('category', filters.category);
-    if (filters?.fromIso) query = query.gte('created_at', filters.fromIso);
-    if (filters?.toIso) query = query.lte('created_at', filters.toIso);
-    if (filters?.limit && filters.limit > 0) query = query.limit(filters.limit);
-
-    const { data, error } = await query;
-    if (error) {
-      throw new FinSightError({
-        code: 'NETWORK_TIMEOUT',
-        message: error.message,
-        userMessage: 'Could not load cloud transactions.',
-      });
+    const list: Transaction[] = [];
+    const limit = filters?.searchQuery?.trim() ? undefined : filters?.limit;
+    const pageSize = Math.min(limit || 500, 500);
+    for (let offset = 0; ; offset += pageSize) {
+      let query = this.client.from('transactions').select('*')
+        .order('created_at', { ascending: false }).order('id', { ascending: false });
+      if (filters?.accountId) query = query.eq('account_id', filters.accountId);
+      if (filters?.direction && filters.direction !== 'all') query = query.eq('direction', filters.direction);
+      if (filters?.category) query = query.eq('category', filters.category);
+      if (filters?.fromIso) query = query.gte('created_at', filters.fromIso);
+      if (filters?.toIso) query = query.lte('created_at', filters.toIso);
+      const { data, error } = await query.range(offset, offset + pageSize - 1);
+      if (error || !data) throw new FinSightError({ code: 'NETWORK_TIMEOUT', message: 'Could not load transactions.' });
+      list.push(...data.map(row => mapRowToTransaction(row, bankShortNames)));
+      if (data.length < pageSize || (limit && list.length >= limit)) break;
     }
-
-    let list = (data ?? []).map((r) => mapRowToTransaction(r as Record<string, unknown>, bankShortNames));
+    let matches = list;
     if (filters?.searchQuery?.trim()) {
       const q = filters.searchQuery.trim().toLowerCase();
-      list = list.filter(
+      matches = list.filter(
         (t) =>
           t.counterpartyName.toLowerCase().includes(q) ||
           t.narration.toLowerCase().includes(q) ||
           t.reference.toLowerCase().includes(q),
       );
     }
-    return list;
+    return filters?.limit ? matches.slice(0, filters.limit) : matches;
   }
 
   public async getBeneficiaries(): Promise<Beneficiary[]> {
@@ -376,7 +381,7 @@ export class SupabaseBankingAdapter implements BankingAdapter {
       accountNumber: cleanAcc,
       bankCode: bank.code,
       bankName: bank.shortName,
-      accountName: dir?.accountName ?? `Verified Cloud Recipient (${cleanAcc.slice(-4)})`,
+      accountName: dir?.accountName ?? `Simulated recipient (${cleanAcc.slice(-4)})`,
       isKnownBeneficiary: false,
     };
   }
@@ -396,7 +401,7 @@ export class SupabaseBankingAdapter implements BankingAdapter {
       accountNumber: request.recipientAccountNumber,
       bankCode: request.recipientBankCode,
     });
-    const recipientName = request.recipientName?.trim() || resolved.accountName;
+    const recipientName = resolved.accountName;
     const feeKobo: KoboAmount = resolved.bankCode === '999001' ? 0 : TRANSFER_FEE_KOBO;
     const totalDebitKobo = amountKobo + feeKobo;
     const balance = await this.getBalance(request.senderAccountId);
@@ -421,6 +426,7 @@ export class SupabaseBankingAdapter implements BankingAdapter {
       p_narration: narration,
     });
 
+    if (data?.error) throw new FinSightError({ code: 'NOT_FOUND', message: 'Verify the recipient again.' });
     if (error || !data?.confirmation_session_id || typeof data.snapshot_hash !== 'string' || !data.payload) {
       throw new FinSightError({
         code: 'INVALID_INPUT',
@@ -481,6 +487,7 @@ export class SupabaseBankingAdapter implements BankingAdapter {
       });
     }
 
+    let accepted = false;
     try {
       const resp = await fetch(getEdgeFunctionUrl('transfer-execute'), {
         signal: AbortSignal.timeout(15_000),
@@ -512,9 +519,10 @@ export class SupabaseBankingAdapter implements BankingAdapter {
         });
       }
 
+      accepted = true;
       const txId = String(payload.transaction_id);
       const tx = await this.getTransactionStatus(txId);
-      if (!tx) {
+      if (!tx || tx.state !== 'successful' || tx.idempotencyKey !== request.idempotencyKey) {
         throw new FinSightError({
           code: 'NETWORK_TIMEOUT',
           message: 'Cloud transfer returned without readable transaction details',
@@ -530,7 +538,7 @@ export class SupabaseBankingAdapter implements BankingAdapter {
         wasIdempotentReplay: Boolean(payload.was_idempotent_replay),
       };
     } catch (error) {
-      if (error instanceof FinSightError && error.code !== 'NETWORK_TIMEOUT') throw error;
+      if (!accepted && error instanceof FinSightError && error.code !== 'NETWORK_TIMEOUT') throw error;
       throw new FinSightError({
         code: 'NETWORK_TIMEOUT',
         message: 'Cloud transfer outcome could not be confirmed',
@@ -569,57 +577,55 @@ export class SupabaseBankingAdapter implements BankingAdapter {
         userMessage: 'Enter your 4-digit PIN to pay this bill.',
       });
     }
-    const resp = await fetch(getEdgeFunctionUrl('transfer-execute'), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${session.access_token}`,
-        apikey: supabaseAnonKey,
-      },
-      body: JSON.stringify({
-        action: 'bill',
-        accountId: request.accountId,
-        kind: request.serviceType,
-        providerName: request.providerName,
-        customerIdentifier: request.customerIdentifier,
-        amountKobo: request.amountKobo,
-        narration: request.planName ?? `${request.providerName} ${request.customerIdentifier}`,
-        idempotencyKey: request.idempotencyKey,
-        correlationId: `bill_${Date.now()}`,
-        pin: request.authorization.pin,
-      }),
-    });
-    const payload = (await resp.json()) as Record<string, unknown>;
-    if (!resp.ok) {
+    try {
+      const resp = await fetch(getEdgeFunctionUrl('transfer-execute'), {
+        signal: AbortSignal.timeout(15_000),
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+          apikey: supabaseAnonKey,
+        },
+        body: JSON.stringify({
+          action: 'bill',
+          accountId: request.accountId,
+          kind: request.serviceType,
+          providerName: request.providerName,
+          customerIdentifier: request.customerIdentifier,
+          amountKobo: request.amountKobo,
+          narration: request.planName ?? `${request.providerName} ${request.customerIdentifier}`,
+          idempotencyKey: request.idempotencyKey,
+          correlationId: `bill_${Date.now()}`,
+          pin: request.authorization.pin,
+        }),
+      });
+      const payload = (await resp.json()) as Record<string, unknown>;
+      if (resp.status >= 500) throw new Error('Unconfirmed payment');
+      if (!resp.ok) {
+        throw new FinSightError({
+          code: (payload.code as FinSightError['code']) ?? 'INVALID_INPUT',
+          message: String(payload.message ?? 'Bill payment rejected'),
+          userMessage: String(payload.message ?? 'Bill payment could not be completed.'),
+        });
+      }
+      const billTransaction = await this.getTransactionStatus(String(payload.transaction_id));
+      if (!billTransaction || billTransaction.state !== 'successful' || billTransaction.idempotencyKey !== request.idempotencyKey) {
+        throw new Error('Unable to verify receipt');
+      }
+      const updatedBalance = await this.getBalance(request.accountId);
+      return {
+        transaction: billTransaction,
+        updatedBalance,
+        receiptSummaryText: `FinSight Bill Receipt: ${formatNaira(request.amountKobo)} for ${request.providerName} (${request.customerIdentifier}). Reference ${billTransaction.reference}.`,
+        wasIdempotentReplay: Boolean(payload.was_idempotent_replay),
+      };
+    } catch (error) {
+      if (error instanceof FinSightError && !['NETWORK_TIMEOUT', 'NOT_FOUND'].includes(error.code)) throw error;
       throw new FinSightError({
-        code: (payload.code as FinSightError['code']) ?? 'INVALID_INPUT',
-        message: String(payload.message ?? 'Bill payment rejected'),
-        userMessage: String(payload.message ?? 'Bill payment could not be completed.'),
+        code: 'NETWORK_TIMEOUT',
+        message: 'Payment unconfirmed. Check Activity before paying again. Retry here with unchanged details.',
       });
     }
-    const tx = await this.getTransactionStatus(String(payload.transaction_id));
-    const updatedBalance = await this.getBalance(request.accountId);
-    const billTransaction: Transaction = tx ?? {
-      id: String(payload.transaction_id),
-      accountId: request.accountId,
-      reference: String(payload.reference ?? ''),
-      direction: 'debit',
-      kind: request.serviceType,
-      state: 'successful',
-      amountKobo: request.amountKobo,
-      feeKobo: 0,
-      totalDebitKobo: request.amountKobo,
-      counterpartyName: request.providerName,
-      narration: request.planName ?? request.providerName,
-      category: 'Bills',
-      createdAtIso: new Date().toISOString(),
-    };
-    return {
-      transaction: billTransaction,
-      updatedBalance,
-      receiptSummaryText: `FinSight Bill Receipt: ${formatNaira(request.amountKobo)} for ${request.providerName} (${request.customerIdentifier}). Reference ${billTransaction.reference}.`,
-      wasIdempotentReplay: Boolean(payload.was_idempotent_replay),
-    };
   }
 
   public async getTransactionStatus(transactionId: string): Promise<Transaction | null> {
@@ -635,13 +641,11 @@ export class SupabaseBankingAdapter implements BankingAdapter {
   }
 
   public async getSpendingSummary(period: 'daily' | 'weekly' | 'monthly' = 'monthly'): Promise<SpendingSummary> {
-    const txs = await this.getTransactions({ limit: 50 });
     const now = Date.now();
-    const windowMs = period === 'daily' ? 86_400_000 : period === 'weekly' ? 7 * 86_400_000 : 30 * 86_400_000;
-    const filtered = txs.filter((t) => {
-      const ts = Date.parse(t.createdAtIso);
-      return Number.isFinite(ts) && now - ts <= windowMs;
+    const txs = await this.getTransactions({
+      fromIso: new Date(lagosPeriodStart(period, now)).toISOString(), toIso: new Date(now).toISOString(),
     });
+    const filtered = txs.filter(tx => tx.state === 'successful');
 
     let totalSpentKobo = 0;
     let totalIncomeKobo = 0;
@@ -681,11 +685,11 @@ export class SupabaseBankingAdapter implements BankingAdapter {
 
   public async getBudgets(): Promise<Budget[]> {
     await this.ensureWorkspace();
-    const txs = await this.getTransactions({ direction: 'debit', limit: 100 });
+    const txs = await this.getTransactions({ direction: 'debit', fromIso: new Date(lagosPeriodStart('monthly', Date.now())).toISOString() });
     const { data, error } = await this.client
       .from('budget_categories')
       .select('id, category, limit_kobo, alert_threshold_percent');
-    if (error) return [];
+    if (error) throw new FinSightError({ code: 'NETWORK_TIMEOUT', message: 'Could not load data. Try again.' });
     return (data ?? []).map((row) => {
       const category = String(row.category) as SpendingCategory;
       const spentKobo = txs
@@ -696,7 +700,7 @@ export class SupabaseBankingAdapter implements BankingAdapter {
         category,
         limitKobo: parseBigIntKobo(row.limit_kobo),
         spentKobo,
-        periodLabel: 'November 2026',
+        periodLabel: 'This month',
         alertThresholdPercent: Number(row.alert_threshold_percent ?? 80),
       };
     });
@@ -715,17 +719,18 @@ export class SupabaseBankingAdapter implements BankingAdapter {
     if (!budgetRow) {
       const inserted = await this.client
         .from('budgets')
-        .insert({ user_id: session.user.id, period_label: 'November 2026', total_limit_kobo: 6_500_000 })
+        .insert({ user_id: session.user.id, period_label: 'This month', total_limit_kobo: 6_500_000 })
         .select('id')
         .single();
       budgetRow = inserted.data;
     }
 
+    if (!budgetRow) throw new FinSightError({ code: 'INTERNAL_ERROR', message: 'Could not load your budget.' });
     const { data, error } = await this.client
       .from('budget_categories')
       .upsert(
         {
-          budget_id: budgetRow!.id,
+          budget_id: budgetRow.id,
           user_id: session.user.id,
           category,
           limit_kobo: limitKobo,
@@ -749,7 +754,7 @@ export class SupabaseBankingAdapter implements BankingAdapter {
       category,
       limitKobo: parseBigIntKobo(data.limit_kobo),
       spentKobo: 0,
-      periodLabel: 'November 2026',
+      periodLabel: 'This month',
       alertThresholdPercent: Number(data.alert_threshold_percent ?? 80),
     };
   }
@@ -757,7 +762,7 @@ export class SupabaseBankingAdapter implements BankingAdapter {
   public async getSavingsGoals(): Promise<SavingsGoal[]> {
     await this.ensureWorkspace();
     const { data, error } = await this.client.from('savings_goals').select('*').order('created_at');
-    if (error) return [];
+    if (error) throw new FinSightError({ code: 'NETWORK_TIMEOUT', message: 'Could not load data. Try again.' });
     return (data ?? []).map((g) => ({
       id: String(g.id),
       title: String(g.title),
@@ -769,25 +774,9 @@ export class SupabaseBankingAdapter implements BankingAdapter {
 
   public async contributeSavingsGoal(goalId: string, amountKobo: KoboAmount): Promise<SavingsGoal> {
     await this.requireSession();
-    const { data: existing } = await this.client
-      .from('savings_goals')
-      .select('*')
-      .eq('id', goalId)
-      .single();
-    if (!existing) {
-      throw new FinSightError({
-        code: 'NOT_FOUND',
-        message: 'Savings goal not found',
-        userMessage: 'Selected savings goal was not found.',
-      });
-    }
-    const nextSaved = parseBigIntKobo(existing.saved_kobo) + amountKobo;
-    const { data, error } = await this.client
-      .from('savings_goals')
-      .update({ saved_kobo: nextSaved })
-      .eq('id', goalId)
-      .select()
-      .single();
+    const { data, error } = await this.client.rpc('record_goal_progress', {
+      p_goal_id: goalId, p_amount_kobo: amountKobo,
+    }).single<{ id: string; title: string; target_kobo: number; saved_kobo: number; deadline_label: string | null }>();
     if (error || !data) {
       throw new FinSightError({
         code: 'INTERNAL_ERROR',
@@ -804,10 +793,14 @@ export class SupabaseBankingAdapter implements BankingAdapter {
     };
   }
 
-  public async getStatement(accountId: string): Promise<AccountStatement> {
-    const accounts = await this.getAccounts();
-    const account = accounts.find((a) => a.id === accountId) ?? accounts[0]!;
-    const transactions = await this.getTransactions({ accountId: account.id, limit: 50 });
+  public async getStatement(accountId: string, fromIso: string, toIso: string): Promise<AccountStatement> {
+    const account = (await this.getAccounts()).find(a => a.id === accountId);
+    if (!account) throw new FinSightError({ code: 'NOT_FOUND', message: 'Account unavailable.' });
+    const throughEnd = await this.getTransactions({ accountId, toIso });
+    const delta = (rows: Transaction[]) => rows.reduce((value, tx) => tx.state !== 'successful' ? value :
+      value + (tx.direction === 'credit' ? tx.amountKobo : -tx.totalDebitKobo), 0);
+    const transactions = throughEnd.filter(tx => Date.parse(tx.createdAtIso) >= Date.parse(fromIso));
+    const closing = delta(throughEnd);
     const totalCreditsKobo = transactions
       .filter((t) => t.direction === 'credit' && t.state === 'successful')
       .reduce((acc, t) => acc + t.amountKobo, 0);
@@ -818,13 +811,13 @@ export class SupabaseBankingAdapter implements BankingAdapter {
       accountId: account.id,
       accountNumber: account.accountNumber,
       accountName: account.accountName,
-      periodLabel: 'Cloud Demo Statement',
-      openingBalanceKobo: 12_845_000,
-      closingBalanceKobo: account.availableBalanceKobo,
+      periodLabel: `${fromIso.slice(0, 10)} to ${toIso.slice(0, 10)}`,
+      openingBalanceKobo: closing - totalCreditsKobo + totalDebitsKobo,
+      closingBalanceKobo: closing,
       totalCreditsKobo,
       totalDebitsKobo,
       transactions,
-      accessibleTextSummary: `FinSight Cloud Statement for ${account.accountName}, account ${account.accountNumber}. Total received ${koboToSpokenNaira(totalCreditsKobo)}, total debited ${koboToSpokenNaira(totalDebitsKobo)}. Current balance is ${koboToSpokenNaira(account.availableBalanceKobo)}.`,
+      accessibleTextSummary: `FinSight Cloud Statement for ${account.accountName}, account ${account.accountNumber}. Total received ${koboToSpokenNaira(totalCreditsKobo)}, total debited ${koboToSpokenNaira(totalDebitsKobo)}. Closing balance is ${koboToSpokenNaira(closing)}.`,
     };
   }
 
@@ -879,17 +872,14 @@ export class SupabaseBankingAdapter implements BankingAdapter {
     }>
   > {
     await this.ensureWorkspace();
-    const { data, error } = await this.client
-      .from('notifications')
-      .select('id, category, title, body, is_read, created_at')
-      .order('created_at', { ascending: false })
-      .limit(40);
-    if (error) {
-      throw new FinSightError({
-        code: 'NETWORK_TIMEOUT',
-        message: error.message,
-        userMessage: 'Could not load cloud notifications.',
-      });
+    const data: Array<Record<string, unknown>> = [];
+    for (let offset = 0; ; offset += 250) {
+      const page = await this.client.from('notifications')
+        .select('id, category, title, body, is_read, created_at')
+        .order('created_at', { ascending: false }).order('id').range(offset, offset + 249);
+      if (page.error || !page.data) throw new FinSightError({ code: 'NETWORK_TIMEOUT', message: 'Could not load notifications.' });
+      data.push(...page.data);
+      if (page.data.length < 250) break;
     }
     return (data ?? []).map((n) => ({
       id: String(n.id),
@@ -903,6 +893,7 @@ export class SupabaseBankingAdapter implements BankingAdapter {
 
   public async markNotificationRead(id: string): Promise<void> {
     await this.requireSession();
-    await this.client.from('notifications').update({ is_read: true }).eq('id', id);
+    const { error } = await this.client.from('notifications').update({ is_read: true }).eq('id', id).select('id').single();
+    if (error) throw new Error('Could not mark this notification as read. Try again.');
   }
 }
