@@ -1,0 +1,60 @@
+name: Publish verified FinSight 1.0.4 Android preview
+on:
+  push:
+    branches: [publish-android-1.0.4-preview]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .preview
+      - uses: actions/download-artifact@v4
+        with:
+          name: FinSight-Android-preview
+          run-id: 52148730914
+          github-token: ${{ github.token }}
+      - name: Reconstruct the signed connected preview and verify the exact APK
+        run: |
+          set -eu
+          echo '99c70b6aedb7dfca4c6836dbadcf71bd2d787ea228481565663e7d492aea0d9b  FinSight-1.0.4-preview-offline.apk' | sha256sum -c -
+          cat .preview/part-* > preview.delta.xz
+          python3 - <<'PY'
+          import lzma,struct,pathlib
+          source=pathlib.Path('FinSight-1.0.4-preview-offline.apk').read_bytes()
+          with lzma.open('preview.delta.xz','rb') as patch,open('FinSight-1.0.4-preview.apk','wb') as result:
+              while header:=patch.read(12):
+                  length,offset,count=struct.unpack('>III',header)
+                  result.write(patch.read(length))
+                  result.write(source[offset:offset+count])
+          PY
+          apk=FinSight-1.0.4-preview.apk
+          echo "53cfdaf6190430cafa5fd19168dd7d32e107cc45d7d9347198adee29ab1b9365  $apk" > "$apk.sha256"
+          sha256sum -c "$apk.sha256"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/aapt" dump badging "$apk" | grep -E '^package:|^native-code:|^sdkVersion:'
+      - name: Publish only the connected package and its checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'NOTES'
+          Try FinSight Preview on an Android 7.0 or newer ARM phone. Download **FinSight-1.0.4-preview.apk** below and open the file to install it. No Expo Go required.
+
+          - Create an account with voice guidance or typing, sign in, or choose **Explore demo** for offline practice.
+          - Try Nigerian English or Pidgin in **Ask FinSight**. Type passwords, verification codes and PINs privately.
+          - With two registered accounts online, try a zero-fee FinSight transfer and check both histories, receipts and in-app notifications.
+
+          **Simulated banking only.** No real money moves. FinSight is not a licensed bank. Microphone behaviour and TalkBack still need testing on physical phones.
+
+          This test build installs separately from regular FinSight. If Android reports a conflict with an older offline FinSight Preview, removing that preview clears its local demo data. Keep the regular app installed.
+
+          Package `ng.finsight.mobile.preview` · 67,458,054 bytes · ARM64 and ARMv7
+          SHA-256 `53cfdaf6190430cafa5fd19168dd7d32e107cc45d7d9347198adee29ab1b9365`
+          NOTES
+          gh release create v1.0.4-preview --repo "$GITHUB_REPOSITORY" --prerelease --target 06664dff9aa1a7fd550067b63eaa7d0e8dd767f5 --title "FinSight 1.0.4 Preview for Android" --notes-file notes.md FinSight-1.0.4-preview.apk FinSight-1.0.4-preview.apk.sha256
