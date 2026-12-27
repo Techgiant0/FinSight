@@ -154,7 +154,7 @@ class RoutingBankingAdapter implements BankingAdapter {
 
   public getStatement(accountId: string, fromIso: string, toIso: string): Promise<AccountStatement> {
     const cloud = this.active();
-    if (cloud) return cloud.getStatement(accountId);
+    if (cloud) return cloud.getStatement(accountId, fromIso, toIso);
     return localBankingSimulator.getStatement(accountId, fromIso, toIso);
   }
 

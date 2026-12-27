@@ -1,12 +1,12 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, CheckCircle, MagnifyingGlass, UserCircle } from 'phosphor-react-native';
 import {
   AccessibleButton,
   useFinSight,
-  useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
 import { bankingSimulator } from '../../src/lib/bankingClient.ts';
@@ -20,12 +20,13 @@ export default function BankSelectionScreen() {
   const sizes = getScaledFontSizes(preferences);
   const [search, setSearch] = useState('');
 
+  const offline = useAppStore(s => s.isDemoSession);
   const selectedBank = useAppStore((s) => s.transferDraft.selectedBank);
   const setSelectedBank = useAppStore((s) => s.setSelectedBank);
   const setAccountNumber = useAppStore((s) => s.setAccountNumber);
-  const setResolvedRecipient = useAppStore((s) => s.setResolvedRecipient);
 
-  const { data: banks = [] } = useQuery({
+
+  const { data: banks = [], isError: bankError, refetch, isLoading } = useQuery({
     queryKey: ['banks'],
     queryFn: () => bankingSimulator.getBanks(),
   });
@@ -43,8 +44,9 @@ export default function BankSelectionScreen() {
 
   const filteredBanks = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return banks;
-    return banks.filter(
+    const sorted = [...banks].sort((a, b) => Number(b.code === '999001') - Number(a.code === '999001'));
+    if (!q) return sorted;
+    return sorted.filter(
       (b) => b.shortName.toLowerCase().includes(q) || b.name.toLowerCase().includes(q),
     );
   }, [banks, search]);
@@ -52,59 +54,60 @@ export default function BankSelectionScreen() {
   return (
     <ScreenShell
       title="Select a bank"
-      subtitle="Choose a saved beneficiary or the recipient’s bank in Nigeria."
+      subtitle={offline
+        ? 'Explore demo simulates payments. Sign in to send to another FinSight account.'
+        : 'Choose FinSight to credit a registered user. All other banks simulate external payments.'}
       footer={
         <AccessibleButton
           label="Continue"
+          disabled={bankError || !banks.some(bank => bank.code === selectedBank.code)}
+          accessibilityHint={"Continue with " + selectedBank.shortName}
           onPress={() => router.push('/transfer/recipient')}
           rightIcon={<ArrowRight size={20} color={palette.onBrand} weight="bold" />}
         />
       }
     >
-      {/* Saved beneficiaries quick strip */}
-      <View style={styles.section}>
-        <Text
-          accessibilityRole="header"
-          style={[styles.sectionTitle, { color: palette.muted, fontFamily: TYPOGRAPHY.uiSemiBold }]}
-        >
-          Saved beneficiaries
-        </Text>
-        <View style={styles.benList}>
-          {beneficiaries.slice(0, 3).map((b) => (
-            <Pressable
-              key={b.id}
-              onPress={() => {
-                const matchBank = banks.find((bk) => bk.code === b.bankCode) ?? selectedBank;
-                setSelectedBank(matchBank);
-                setAccountNumber(b.accountNumber);
-                setResolvedRecipient({
-                  accountNumber: b.accountNumber,
-                  bankCode: b.bankCode,
-                  bankName: b.bankName,
-                  accountName: b.name,
-                  isKnownBeneficiary: true,
-                  beneficiaryId: b.id,
-                });
-                router.push('/transfer/amount');
-              }}
-              accessible
-              accessibilityRole="button"
-              accessibilityLabel={`Send to ${b.name}, ${b.bankName}, account ending ${b.accountNumber.slice(-4)}`}
-              style={[styles.benChip, { backgroundColor: palette.soft, borderColor: palette.line }]}
-            >
-              <UserCircle size={20} color={palette.brand} />
-              <View style={styles.benTextCol}>
-                <Text style={[styles.benName, { color: palette.ink, fontFamily: TYPOGRAPHY.uiSemiBold }]}>
-                  {b.name}
-                </Text>
-                <Text style={[styles.benSub, { color: palette.muted, fontFamily: TYPOGRAPHY.uiRegular }]}>
-                  {b.bankName} · {b.accountNumber}
-                </Text>
-              </View>
-            </Pressable>
-          ))}
+      {isLoading ? <Text accessibilityLiveRegion="polite" style={{ color: palette.ink }}>Loading banks…</Text> : null}
+      {bankError ? <AccessibleButton label="Could not load banks. Retry" onPress={() => void refetch()} /> : null}
+      {beneficiaries.length > 0 ? (
+        <View style={styles.section}>
+          <Text
+            accessibilityRole="header"
+            style={[styles.sectionTitle, { color: palette.muted, fontFamily: TYPOGRAPHY.uiSemiBold }]}
+          >
+            Saved beneficiaries
+          </Text>
+          <View style={styles.benList}>
+            {beneficiaries.filter(b => banks.some(bank => bank.code === b.bankCode)).slice(0, 3).map((b) => (
+              <Pressable
+                key={b.id}
+                onPress={() => {
+                  const matchBank = banks.find((bk) => bk.code === b.bankCode);
+                  if (!matchBank) return;
+                  setSelectedBank(matchBank);
+                  setAccountNumber(b.accountNumber);
+                  router.push('/transfer/recipient');
+                }}
+                accessible
+                accessibilityRole="button"
+                accessibilityHint="Send to this recipient"
+                accessibilityLabel={Platform.OS === 'web' ? undefined : `Send to ${b.name} ${b.bankName} · ${b.accountNumber}`}
+                style={[styles.benChip, { backgroundColor: palette.soft, borderColor: palette.line }]}
+              >
+                <UserCircle size={20} color={palette.brand} />
+                <View style={styles.benTextCol}>
+                  <Text style={[styles.benName, { color: palette.ink, fontFamily: TYPOGRAPHY.uiSemiBold }]}>
+                    {b.name}
+                  </Text>
+                  <Text style={[styles.benSub, { color: palette.muted, fontFamily: TYPOGRAPHY.uiRegular }]}>
+                    {b.bankName} · {b.accountNumber}
+                  </Text>
+                </View>
+              </Pressable>
+            ))}
+          </View>
         </View>
-      </View>
+      ) : null}
 
       {/* Search banks */}
       <View style={[styles.searchBox, { borderColor: palette.line }]}>
@@ -129,7 +132,8 @@ export default function BankSelectionScreen() {
               onPress={() => setSelectedBank(b)}
               accessible
               accessibilityRole="radio"
-              accessibilityState={{ selected: isSelected }}
+              aria-checked={isSelected}
+              accessibilityState={{ checked: isSelected }}
               accessibilityLabel={`${b.shortName}, ${b.name}`}
               style={[
                 styles.bankRow,

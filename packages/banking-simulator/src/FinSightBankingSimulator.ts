@@ -1,3 +1,4 @@
+import { lagosPeriodStart } from '@finsight/shared-types';
 import {
   type Account,
   type AccountStatement,
@@ -89,6 +90,7 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
   private budgets: Budget[] = [];
   private savingsGoals: SavingsGoal[] = [];
   private confirmationSessions = new Map<string, ConfirmationSessionRecord>();
+  private operationKeys = new Map<string, string>();
   private idempotencyResults = new Map<string, TransferResult>();
   private inFlightKeys = new Set<string>();
   private pinFailedAttempts = 0;
@@ -116,6 +118,7 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
     this.ledger = new DoubleEntryLedger();
     this.confirmationSessions.clear();
     this.idempotencyResults.clear();
+    this.operationKeys.clear();
     this.inFlightKeys.clear();
     this.pinFailedAttempts = 0;
     this.pinLockedUntilMs = 0;
@@ -252,7 +255,7 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
   }
 
   public async getBanks(): Promise<BankInfo[]> {
-    return [...NIGERIAN_BANKS];
+    return NIGERIAN_BANKS.filter((bank) => bank.code !== '999001');
   }
 
   public async getAccounts(): Promise<Account[]> {
@@ -337,11 +340,11 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
       });
     }
 
-    if (bank.code === '999001' && cleanAcc === this.account.accountNumber) {
+    if (bank.code === '999001') {
       throw new FinSightError({
         code: 'INVALID_INPUT',
-        message: 'Cannot transfer to own FinSight account',
-        userMessage: 'You cannot send a transfer to your own FinSight simulated account number.',
+        message: 'Sign in to a registered account to send money to another FinSight user.',
+        userMessage: 'Explore demo cannot credit registered users. Sign in to use FinSight transfers.',
       });
     }
 
@@ -360,7 +363,7 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
     }
 
     const dirMatch = SIMULATED_DIRECTORY[cleanAcc];
-    const resolvedName = dirMatch?.accountName ?? `Verified Demo Recipient (${cleanAcc.slice(-4)})`;
+    const resolvedName = dirMatch?.bankCode === bank.code ? dirMatch.accountName : `Simulated recipient (${cleanAcc.slice(-4)})`;
     return {
       accountNumber: cleanAcc,
       bankCode: bank.code,
@@ -447,7 +450,7 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
     this.confirmationSessions.set(confirmationSessionId, {
       id: confirmationSessionId,
       snapshotHash,
-      preview,
+      preview: { ...preview },
       expiresAtMs,
       status: 'active',
     });
@@ -462,8 +465,16 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
     }
   }
 
+  private checkOperation(key: string, operation: string) {
+    const prior = this.operationKeys.get(key);
+    if (!key.trim() || (prior && prior !== operation)) {
+      throw new FinSightError({ code: 'INVALID_INPUT', message: 'Request key does not match this operation' });
+    }
+  }
+
   public async executeTransfer(request: ConfirmedTransferRequest): Promise<TransferResult> {
-    // 1. Idempotency check (Requirement Section 34)
+    const operation = JSON.stringify(['transfer', request.confirmationSessionId, request.snapshotHash]);
+    this.checkOperation(request.idempotencyKey, operation);
     const cached = this.idempotencyResults.get(request.idempotencyKey);
     if (cached) {
       return { ...cached, wasIdempotentReplay: true };
@@ -529,7 +540,7 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
           });
         }
       } else if (
-        request.authorization.method === 'biometric_plus_session' &&
+        request.authorization.method !== 'biometric_plus_session' ||
         !request.authorization.sessionChallengeToken
       ) {
         throw new FinSightError({
@@ -539,6 +550,11 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
         });
       }
 
+      // Recheck after the asynchronous PIN step, including parallel submissions with different keys.
+      if (session.status !== 'active' || this.confirmationSessions.get(request.confirmationSessionId) !== session ||
+          this.nowFn() >= session.expiresAtMs) {
+        throw new FinSightError({ code: 'CONFIRMATION_INVALIDATED', message: 'Review this transfer again' });
+      }
       // 4. Simulated failure flag (no ledger debit)
       if (this.simulateNextFailure) {
         this.simulateNextFailure = false;
@@ -648,6 +664,7 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
         receiptSummaryText,
         wasIdempotentReplay: false,
       };
+      this.operationKeys.set(request.idempotencyKey, operation);
       this.idempotencyResults.set(request.idempotencyKey, result);
       return result;
     } finally {
@@ -708,19 +725,17 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
   }
 
   public async payBill(request: BillPaymentRequest): Promise<TransferResult> {
+    if (request.accountId !== this.account.id || request.authorization.method !== 'pin') {
+      throw new FinSightError({ code: 'UNAUTHORIZED', message: 'Payment requires your account and PIN.' });
+    }
+    const operation = JSON.stringify(['bill',request.accountId,request.serviceType,request.providerName,
+      request.customerIdentifier,request.amountKobo,request.planName]);
+    if (!(await this.verifyTransactionPin(request.authorization.pin ?? ''))) {
+      throw new FinSightError({ code: 'PIN_INVALID', message: 'Incorrect PIN. No payment was made.' });
+    }
+    this.checkOperation(request.idempotencyKey,operation);
     const cached = this.idempotencyResults.get(request.idempotencyKey);
     if (cached) return { ...cached, wasIdempotentReplay: true };
-
-    if (request.authorization.method === 'pin') {
-      const ok = await this.verifyTransactionPin(request.authorization.pin ?? '');
-      if (!ok) {
-        throw new FinSightError({
-          code: 'PIN_INVALID',
-          message: 'Incorrect transaction PIN',
-          userMessage: 'Incorrect PIN. No payment was made.',
-        });
-      }
-    }
 
     const amountKobo = parseBigIntKobo(request.amountKobo);
     if (amountKobo <= 0) {
@@ -774,24 +789,16 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
       receiptSummaryText: `${request.providerName} ${request.serviceType} payment of ${formatNaira(amountKobo)} for ${request.customerIdentifier} succeeded.`,
       wasIdempotentReplay: false,
     };
+    this.operationKeys.set(request.idempotencyKey, operation);
     this.idempotencyResults.set(request.idempotencyKey, result);
     return result;
   }
 
   public async getSpendingSummary(period: 'daily' | 'weekly' | 'monthly' = 'monthly'): Promise<SpendingSummary> {
     const now = this.nowFn();
-    const windowMs =
-      period === 'daily' ? 24 * 60 * 60 * 1000 : period === 'weekly' ? 7 * 24 * 60 * 60 * 1000 : 31 * 24 * 60 * 60 * 1000;
-
-    // For deterministic demo data dated Nov 2026, use latest tx timestamp if wall clock differs
-    const latestTxMs = this.transactions.reduce((max, t) => Math.max(max, Date.parse(t.createdAtIso) || 0), 0);
-    const anchorMs = Math.max(now, latestTxMs);
-
-    const scoped = this.transactions.filter((t) => {
-      if (t.state !== 'successful') return false;
-      const ts = Date.parse(t.createdAtIso);
-      return Number.isFinite(ts) ? anchorMs - ts <= windowMs : true;
-    });
+    const start = lagosPeriodStart(period, now);
+    const scoped = this.transactions.filter(t => t.state === 'successful' &&
+      Date.parse(t.createdAtIso) >= start && Date.parse(t.createdAtIso) <= now);
 
     let totalSpentKobo = 0;
     let totalIncomeKobo = 0;
@@ -801,9 +808,9 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
       if (tx.direction === 'credit') {
         totalIncomeKobo += tx.amountKobo;
       } else {
-        totalSpentKobo += tx.amountKobo;
+        totalSpentKobo += tx.totalDebitKobo;
         const cur = byCategory.get(tx.category) ?? { amount: 0, count: 0 };
-        cur.amount += tx.amountKobo;
+        cur.amount += tx.totalDebitKobo;
         cur.count += 1;
         byCategory.set(tx.category, cur);
       }
@@ -873,42 +880,16 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
     if (!goal) {
       throw new FinSightError({ code: 'NOT_FOUND', message: `Savings goal ${goalId} not found` });
     }
-    if (this.idempotencyResults.has(idempotencyKey)) {
-      return { ...goal };
-    }
     const cleanAmount = parseBigIntKobo(amountKobo);
-    this.txSeq += 1;
-    const txId = `tx_${this.txSeq}`;
-    const nowIso = new Date(this.nowFn()).toISOString();
-    this.ledger.postDebitWithFee({
-      transactionId: txId,
-      accountId: this.account.id,
-      principalKobo: cleanAmount,
-      feeKobo: 0,
-      createdAtIso: nowIso,
-    });
-    const newBal = this.ledger.getBalance(this.account.id);
-    this.account.availableBalanceKobo = newBal;
-    this.account.ledgerBalanceKobo = newBal;
+    const operation = JSON.stringify(['goal',goalId,cleanAmount]);
+    this.checkOperation(idempotencyKey,operation);
+    if (this.operationKeys.has(idempotencyKey)) return { ...goal };
+    if (cleanAmount <= 0 || !Number.isSafeInteger(goal.savedKobo + cleanAmount)) {
+      throw new FinSightError({ code: 'INVALID_INPUT', message: 'Enter a positive savings amount.' });
+    }
+    // Same as cloud tracking. Recording progress is not an authorised transfer.
     goal.savedKobo += cleanAmount;
-    const tx: Transaction = {
-      id: txId,
-      accountId: this.account.id,
-      reference: `FS-SAVE-${this.txSeq}`,
-      idempotencyKey,
-      direction: 'debit',
-      kind: 'transfer_out',
-      state: 'successful',
-      amountKobo: cleanAmount,
-      feeKobo: 0,
-      totalDebitKobo: cleanAmount,
-      counterpartyName: `Goal: ${goal.title}`,
-      narration: 'Simulated savings contribution',
-      category: 'Other',
-      createdAtIso: nowIso,
-      completedAtIso: nowIso,
-    };
-    this.transactions.unshift(tx);
+    this.operationKeys.set(idempotencyKey, operation);
     return { ...goal };
   }
 
@@ -925,7 +906,9 @@ export class FinSightBankingSimulator implements BankingAdapter, AuthAdapter {
     });
     const totalCreditsKobo = txs.filter((t) => t.direction === 'credit' && t.state === 'successful').reduce((s, t) => s + t.amountKobo, 0);
     const totalDebitsKobo = txs.filter((t) => t.direction === 'debit' && t.state === 'successful').reduce((s, t) => s + t.totalDebitKobo, 0);
-    const closing = this.ledger.getBalance(accountId);
+    const later = this.transactions.filter(t => t.state === 'successful' && Date.parse(t.createdAtIso) > toMs);
+    const closing = this.ledger.getBalance(accountId) - later.reduce((v,t) =>
+      v + (t.direction === 'credit' ? t.amountKobo : -t.totalDebitKobo),0);
     const opening = closing - totalCreditsKobo + totalDebitsKobo;
 
     return {

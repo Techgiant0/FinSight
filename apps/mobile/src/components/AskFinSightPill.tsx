@@ -15,12 +15,11 @@ export interface AskFinSightPillProps {
  */
 export function AskFinSightPill({ label = 'Ask FinSight' }: AskFinSightPillProps) {
   const router = useRouter();
-  const { sdk, palette, preferences } = useFinSight();
+  const { palette, preferences } = useFinSight();
 
   return (
     <Pressable
       onPress={() => {
-        void sdk.coordinator.triggerHaptic('listening_start');
         router.push('/assistant');
       }}
       accessible
@@ -49,7 +48,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    minHeight: TOUCH_TARGETS.minControlHeight - 4,
+    minHeight: TOUCH_TARGETS.minControlHeight,
     paddingHorizontal: 12,
     borderRadius: 999,
   },

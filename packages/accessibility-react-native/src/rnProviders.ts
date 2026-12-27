@@ -1,3 +1,4 @@
+import { getPublicFinanceTopic, isPublicExplanation } from '@finsight/voice-engine';
 import { Platform } from 'react-native';
 import * as Speech from 'expo-speech';
 import * as Haptics from 'expo-haptics';
@@ -332,7 +333,8 @@ export class ExpoTTSProvider implements TTSProvider {
   }
 
   public async waitForIdle(timeoutMs = 15_000): Promise<void> {
-    if (!(await this.isSpeaking())) return;
+    const generation = this.speechGeneration;
+    if (!(await this.isSpeaking()) || generation !== this.speechGeneration) return;
     await new Promise<void>((resolve) => {
       let finished = false;
       const done = () => {
@@ -344,9 +346,12 @@ export class ExpoTTSProvider implements TTSProvider {
       };
       const unsub = this.onPlaybackComplete(done);
       const timer = setTimeout(() => {
-        this.speakingFlag = false;
-        done();
+        if (generation === this.speechGeneration) void this.stop().finally(done);
+        else done();
       }, timeoutMs);
+      void this.isSpeaking().then(active => {
+        if (!active || generation !== this.speechGeneration) done();
+      });
       if (typeof (timer as { unref?: () => void }).unref === 'function') {
         (timer as { unref: () => void }).unref();
       }
@@ -429,12 +434,13 @@ export class ExpoTTSProvider implements TTSProvider {
   }
 
   public async stop(): Promise<void> {
-    this.speechGeneration += 1;
-    this.notifyPlaybackDone(this.speechGeneration);
+    const generation = ++this.speechGeneration;
     try {
       await Speech.stop();
     } catch {
-      // Ignore if speech module unavailable
+      // Speech may be unavailable in the web preview.
+    } finally {
+      this.notifyPlaybackDone(generation);
     }
   }
 
@@ -590,7 +596,7 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
     const resetPostSpeechTimer = (ms = 6500) => {
       if (this.postSpeechStallTimer) clearTimeout(this.postSpeechStallTimer);
       this.postSpeechStallTimer = setTimeout(() => {
-        if (this.settled) return;
+        if (this.currentCallbacks !== callbacks || this.settled) return;
         const partial = this.lastPartial.trim();
         this.settled = true;
         this.clearListeners();
@@ -617,7 +623,7 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
     const armNoSpeechTimer = () => {
       if (this.noSpeechTimer) clearTimeout(this.noSpeechTimer);
       this.noSpeechTimer = setTimeout(() => {
-        if (this.settled || speechDetected) return;
+        if (this.currentCallbacks !== callbacks || this.settled || speechDetected) return;
         this.settled = true;
         this.clearListeners();
         try {
@@ -633,7 +639,7 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
     };
 
     const confirmReady = () => {
-      if (this.settled || readyFired) return;
+      if (this.currentCallbacks !== callbacks || this.settled || readyFired) return;
       readyFired = true;
       armNoSpeechTimer();
       callbacks.onListeningStart?.();
@@ -654,7 +660,7 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
 
       this.subs.push(
         mod.addListener('speechstart', () => {
-          if (this.settled) return;
+          if (this.currentCallbacks !== callbacks || this.settled) return;
           confirmReady();
           speechDetected = true;
           if (this.noSpeechTimer) {
@@ -668,7 +674,7 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
 
       this.subs.push(
         mod.addListener('volumechange', (event: unknown) => {
-          if (this.settled) return;
+          if (this.currentCallbacks !== callbacks || this.settled) return;
           const val = (event as { value?: number })?.value;
           if (typeof val === 'number') {
             const norm = Math.max(0, Math.min(1, (val + 2) / 12));
@@ -679,7 +685,7 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
 
       this.subs.push(
         mod.addListener('result', (event: unknown) => {
-          if (this.settled) return;
+          if (this.currentCallbacks !== callbacks || this.settled) return;
           const e = event as { isFinal?: boolean; results?: Array<{ transcript?: string }> };
           const transcript = e.results?.[0]?.transcript?.trim() ?? '';
           if (!transcript) return;
@@ -705,7 +711,7 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
 
       this.subs.push(
         mod.addListener('error', (event: unknown) => {
-          if (this.settled) return;
+          if (this.currentCallbacks !== callbacks || this.settled) return;
           const e = event as { error?: string; message?: string; code?: number };
           if ((e.error === 'no-speech' || e.error === 'speech-timeout') && this.lastPartial.trim()) {
             this.settled = true;
@@ -739,7 +745,7 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
 
       this.subs.push(
         mod.addListener('end', () => {
-          if (this.settled) return;
+          if (this.currentCallbacks !== callbacks || this.settled) return;
           this.settled = true;
           const fallbackPartial = this.lastPartial.trim();
           this.clearListeners();
@@ -845,6 +851,7 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
   private peakSpeechDb = -60;
   private meterSampleCount = 0;
   private activeMeterSamples = 0;
+  private pendingRequest?: AbortController;
   private opChain: Promise<unknown> = Promise.resolve();
 
   constructor(config: ExpoAudioSTTConfig) {
@@ -896,33 +903,19 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
         },
       });
 
-      await recorder.prepareToRecordAsync();
-      if (expectedSession !== this.activeSession) {
-        try {
-          await recorder.stop();
-          recorder.release?.();
-        } catch {
-          // Ignore cleanup
+      try {
+        await recorder.prepareToRecordAsync();
+        if (expectedSession !== this.activeSession) throw new Error('Recording cancelled before start.');
+        recorder.record();
+        for (let attempt = 0; attempt < 4 && expectedSession === this.activeSession; attempt++) {
+          if (recorder.getStatus().isRecording === true) return recorder;
+          await new Promise((r) => setTimeout(r, 90));
         }
-        throw new Error('Recording cancelled before start.');
+        throw new Error('Audio recorder did not start capturing sound.');
+      } catch (error) {
+        await discardRecording(recorder);
+        throw error;
       }
-
-      recorder.record();
-      let recStatus = recorder.getStatus();
-      if (!recStatus.isRecording && recStatus.canRecord === false) {
-        await new Promise((r) => setTimeout(r, 90));
-        recStatus = recorder.getStatus();
-        if (!recStatus.isRecording && recStatus.canRecord === false) {
-          try {
-            await recorder.stop();
-            recorder.release?.();
-          } catch {
-            // Ignore cleanup
-          }
-          throw new Error('Android audio recorder could not access the microphone hardware.');
-        }
-      }
-      return recorder;
     };
 
     try {
@@ -938,7 +931,7 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
   }
 
   public async isAvailable(): Promise<boolean> {
-    return Boolean(loadOptionalExpoAudio());
+    return Boolean(this.config.transcribeEndpointUrl && loadOptionalExpoAudio());
   }
 
   public async getPermissionStatus(): Promise<'granted' | 'denied' | 'undetermined'> {
@@ -987,6 +980,7 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
       return;
     }
 
+    this.pendingRequest?.abort();
     const session = ++this.activeSession;
     this.activeCallbacks = callbacks;
     this.activeLanguage = language;
@@ -1016,7 +1010,7 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
       });
 
       if (session !== this.activeSession) {
-        await this.cleanupRecorder();
+        await discardRecording(recorder);
         return;
       }
 
@@ -1130,10 +1124,13 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
   }
 
   public async stopListening(): Promise<void> {
-    if (this.stopping) return;
+    if (this.stopping || !this.recorder) return;
     this.stopping = true;
+    this.activeCallbacks?.onTranscribing?.();
+    const stoppingSession = this.activeSession;
 
     const captured = await this.enqueueHardwareOp(async () => {
+      if (stoppingSession !== this.activeSession) return null;
       this.clearMeterTimer();
       const session = this.activeSession;
       const cb = this.activeCallbacks;
@@ -1151,6 +1148,7 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
       } catch {
         // Ignore recorder stop exceptions cleanly
       }
+      const uri = recorder.uri;
       try {
         recorder.release?.();
       } catch {
@@ -1167,14 +1165,15 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
           // Ignore audio mode reset failures
         }
       }
-      return { session, cb, uri: recorder.uri, durationMs };
+      return { session, cb, uri, durationMs };
     });
 
-    this.stopping = false;
+    if (!captured) return;
     const { session, cb, uri, durationMs } = captured;
-    if (!cb || session !== this.activeSession) return;
-
+    if (session === this.activeSession) this.stopping = false;
+    let reqTimer: ReturnType<typeof setTimeout> | undefined;
     try {
+      if (!cb || session !== this.activeSession) return;
       if (!uri || durationMs < 250) {
         cb.onError('I didn\'t hear anything. Would you like to try again?', 'NO_SPEECH');
         return;
@@ -1186,12 +1185,14 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
       }
 
       const token = await this.config.getAccessToken();
+      if (session !== this.activeSession) return;
       let onboardingToken: string | null = null;
       let requestPurpose: 'standard' | 'onboarding' = this.activePurpose;
 
       if (!token) {
         this.activeDiagnosticCb?.({ onboardingTokenStatus: 'requesting' });
         onboardingToken = (await this.config.getOnboardingToken?.()) ?? null;
+        if (session !== this.activeSession) return;
         if (!onboardingToken) {
           this.activeDiagnosticCb?.({ onboardingTokenStatus: 'failed (missing or HTTP error)' });
           cb.onError(
@@ -1207,9 +1208,9 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
       }
 
       if (session !== this.activeSession) return;
-      cb.onTranscribing?.();
       this.activeDiagnosticCb?.({ transcriptionRequestStatus: 'reading_audio' });
       const audioPayload = await readAudioUriAsBase64WithSize(uri);
+      if (session !== this.activeSession) return;
       if (!audioPayload || !audioPayload.base64) {
         this.activeDiagnosticCb?.({
           transcriptionRequestStatus: 'failed (unreadable file)',
@@ -1230,7 +1231,8 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
       });
 
       const controller = new AbortController();
-      const reqTimer = setTimeout(() => controller.abort(), 16_000);
+      this.pendingRequest = controller;
+      reqTimer = setTimeout(() => controller.abort(), 16_000);
       const mimeType = uri.endsWith('.webm') ? 'audio/webm' : uri.endsWith('.3gp') ? 'audio/3gpp' : 'audio/m4a';
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -1254,7 +1256,7 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
           purpose: requestPurpose,
         }),
       });
-      clearTimeout(reqTimer);
+
 
       if (session !== this.activeSession) return;
 
@@ -1273,7 +1275,8 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
       }
 
       const payload = (await resp.json()) as { transcript?: string };
-      const transcript = (payload.transcript ?? '').trim();
+      if (session !== this.activeSession) return;
+      const transcript = typeof payload.transcript === 'string' ? payload.transcript.trim() : '';
       if (!transcript || transcript === 'NO_AUDIBLE_SPEECH') {
         this.activeDiagnosticCb?.({ transcriptionRequestStatus: 'completed (no audible speech)' });
         cb.onError('I did not hear anything clearly. Tap to try again.', 'NO_SPEECH');
@@ -1282,11 +1285,11 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
 
       this.activeDiagnosticCb?.({
         transcriptionRequestStatus: 'succeeded (HTTP 200)',
-        transcriptionResultSnippet: transcript,
+        transcriptionResultSnippet: 'Speech received',
       });
       cb.onFinalResult(transcript);
     } catch (err) {
-      if (session !== this.activeSession) return;
+      if (!cb || session !== this.activeSession) return;
       const isAbort = err instanceof Error && err.name === 'AbortError';
       cb.onError(
         isAbort
@@ -1294,11 +1297,17 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
           : 'Your internet connection appears to be unavailable. You can still use supported offline features.',
         'NETWORK_ERROR',
       );
+    } finally {
+      if (reqTimer) clearTimeout(reqTimer);
+      if (session === this.activeSession) this.pendingRequest = undefined;
+      deleteCapture(uri);
     }
   }
 
   public async abort(): Promise<void> {
     this.activeSession += 1;
+    this.pendingRequest?.abort();
+    this.pendingRequest = undefined;
     this.stopping = false;
     this.activeCallbacks = null;
     releaseListeningCuePlayer();
@@ -1317,16 +1326,7 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
     const rec = this.recorder;
     this.recorder = null;
     if (rec) {
-      try {
-        await rec.stop();
-      } catch {
-        // Ignore stop error on aborted recorder
-      }
-      try {
-        rec.release?.();
-      } catch {
-        // Ignore release error
-      }
+      await discardRecording(rec);
       try {
         const audio = loadOptionalExpoAudio();
         if (audio?.setAudioModeAsync) {
@@ -1340,6 +1340,25 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
       }
     }
   }
+}
+
+function deleteCapture(uri?: string | null): void {
+  if (!uri) return;
+  try {
+    if (uri.startsWith('blob:')) URL.revokeObjectURL(uri);
+    if (uri.startsWith('file:')) {
+      const { File } = require('expo-file-system') as { File: new (path: string) => { delete: () => void } };
+      new File(uri).delete();
+    }
+  } catch {
+    // Best effort if the OS already removed the recording from cache.
+  }
+}
+
+async function discardRecording(recorder: ExpoAudioRecorderLike): Promise<void> {
+  try { await recorder.stop(); } catch { /* may not have started */ }
+  try { deleteCapture(recorder.uri); } catch { /* unavailable after failed prepare */ }
+  try { recorder.release?.(); } catch { /* already released */ }
 }
 
 async function readAudioUriAsBase64WithSize(uri: string): Promise<{ base64: string; byteLength: number } | null> {
@@ -1382,6 +1401,8 @@ export class AdaptiveSpeechRecognitionProvider implements STTProvider {
   private nativeProvider: NativeSpeechRecognitionProvider;
   private audioFallbackProvider: ExpoAudioRecordingSTTProvider | null;
   private activeProvider: STTProvider | null = null;
+  private captureGeneration = 0;
+  private capturing = false;
   private forcedMode: 'auto' | 'native_streaming' | 'audio_recording' = 'auto';
   private startupFallbackTimer: ReturnType<typeof setTimeout> | undefined;
   private startupTimeoutMs: number;
@@ -1401,7 +1422,7 @@ export class AdaptiveSpeechRecognitionProvider implements STTProvider {
 
   public setForcedMode(mode: 'auto' | 'native_streaming' | 'audio_recording'): void {
     this.forcedMode = mode;
-    this.activeProvider = null;
+    if (!this.capturing) this.activeProvider = null;
   }
 
   public getForcedMode(): 'auto' | 'native_streaming' | 'audio_recording' {
@@ -1409,31 +1430,20 @@ export class AdaptiveSpeechRecognitionProvider implements STTProvider {
   }
 
   private async resolveProvider(): Promise<STTProvider | null> {
-    if (this.forcedMode === 'audio_recording' && this.audioFallbackProvider && (await this.audioFallbackProvider.isAvailable())) {
-      this.activeProvider = this.audioFallbackProvider;
-      this.id = this.audioFallbackProvider.id;
-      this.mode = 'audio_recording';
-      return this.activeProvider;
+    // Capability polling during an active fallback must not redirect Stop to the native recognizer.
+    if (this.capturing) return this.activeProvider;
+    const generation = this.captureGeneration;
+    let provider: STTProvider | null = null;
+    if (this.forcedMode !== 'audio_recording' && await this.nativeProvider.isAvailable()) {
+      provider = this.nativeProvider;
+    } else if (this.forcedMode !== 'native_streaming' && await this.audioFallbackProvider?.isAvailable()) {
+      provider = this.audioFallbackProvider;
     }
-
-    if (this.forcedMode !== 'audio_recording' && (await this.nativeProvider.isAvailable())) {
-      this.activeProvider = this.nativeProvider;
-      this.id = this.nativeProvider.id;
-      this.mode = 'native_streaming';
-      return this.activeProvider;
-    }
-
-    if (this.forcedMode !== 'native_streaming' && this.audioFallbackProvider && (await this.audioFallbackProvider.isAvailable())) {
-      this.activeProvider = this.audioFallbackProvider;
-      this.id = this.audioFallbackProvider.id;
-      this.mode = 'audio_recording';
-      return this.activeProvider;
-    }
-
-    this.activeProvider = null;
-    this.id = 'unavailable';
-    this.mode = 'unavailable';
-    return null;
+    if (generation !== this.captureGeneration || this.capturing) return this.activeProvider;
+    this.activeProvider = provider;
+    this.id = provider?.id ?? 'unavailable';
+    this.mode = provider === this.nativeProvider ? 'native_streaming' : provider ? 'audio_recording' : 'unavailable';
+    return provider;
   }
 
   public async getDiagnosticInfo(): Promise<STTDiagnosticInfo> {
@@ -1491,8 +1501,15 @@ export class AdaptiveSpeechRecognitionProvider implements STTProvider {
     callbacks: STTCallbacks,
     options?: STTListenOptions,
   ): Promise<void> {
+    const generation = ++this.captureGeneration;
     this.clearStartupTimer();
+    if (this.capturing) {
+      this.capturing = false;
+      await Promise.all([this.nativeProvider.abort(), this.audioFallbackProvider?.abort()]);
+      if (generation !== this.captureGeneration) return;
+    }
     const p = await this.resolveProvider();
+    if (generation !== this.captureGeneration) return;
     if (!p) {
       callbacks.onError(
         'Voice recognition is currently unavailable. You can type your request or try again.',
@@ -1501,6 +1518,7 @@ export class AdaptiveSpeechRecognitionProvider implements STTProvider {
       return;
     }
 
+    this.capturing = true;
     if (p !== this.nativeProvider || !this.audioFallbackProvider || this.forcedMode === 'native_streaming') {
       options?.onDiagnostic?.({ selectedSpeechProvider: p.id, providerFallbackReason: null });
       await p.startListening(language, callbacks, options);
@@ -1512,25 +1530,34 @@ export class AdaptiveSpeechRecognitionProvider implements STTProvider {
     let captureConfirmed = false;
     let speechTextReceived = false;
     let handedOffToFallback = false;
+    let startupFallback: Promise<void> | undefined;
 
     const triggerFallback = async (reason: string, forceAfterCapture = false) => {
-      if (handedOffToFallback || (captureConfirmed && !forceAfterCapture) || speechTextReceived) return;
-      if (!this.audioFallbackProvider || !(await this.audioFallbackProvider.isAvailable())) {
+      if (generation !== this.captureGeneration || handedOffToFallback || (captureConfirmed && !forceAfterCapture) || speechTextReceived) return;
+      handedOffToFallback = true;
+      this.clearStartupTimer();
+      options?.onDiagnostic?.({ recordingStartResult: 'pending', actualRecordingActive: false });
+      await this.nativeProvider.abort();
+      if (generation !== this.captureGeneration) return;
+      const available = await this.audioFallbackProvider?.isAvailable().catch(() => false);
+      if (generation !== this.captureGeneration) return;
+      if (!this.audioFallbackProvider || !available) {
         callbacks.onError(reason, 'STARTUP_FAILED');
         return;
       }
-      handedOffToFallback = true;
-      this.clearStartupTimer();
-      await this.nativeProvider.abort();
       this.activeProvider = this.audioFallbackProvider;
       this.id = this.audioFallbackProvider.id;
       this.mode = 'audio_recording';
       options?.onDiagnostic?.({
         selectedSpeechProvider: this.audioFallbackProvider.id,
         providerFallbackReason: reason,
-        recordingStartResult: 'fallback_started',
+        recordingStartResult: 'pending',
       });
-      await this.audioFallbackProvider.startListening(language, callbacks, options);
+      try {
+        await this.audioFallbackProvider.startListening(language, callbacks, options);
+      } catch {
+        if (generation === this.captureGeneration) callbacks.onError('Audio fallback failed to start.', 'STARTUP_FAILED');
+      }
     };
 
     this.startupFallbackTimer = setTimeout(() => {
@@ -1548,39 +1575,39 @@ export class AdaptiveSpeechRecognitionProvider implements STTProvider {
       language,
       {
         onListeningStart: () => {
-          if (handedOffToFallback) return;
+          if (generation !== this.captureGeneration || handedOffToFallback) return;
           captureConfirmed = true;
           this.clearStartupTimer();
           callbacks.onListeningStart?.();
         },
         onSpeechDetected: () => {
-          if (handedOffToFallback) return;
+          if (generation !== this.captureGeneration || handedOffToFallback) return;
           captureConfirmed = true;
           this.clearStartupTimer();
           callbacks.onSpeechDetected?.();
         },
         onVolumeChange: (level) => {
-          if (!handedOffToFallback) callbacks.onVolumeChange?.(level);
+          if (generation === this.captureGeneration && !handedOffToFallback) callbacks.onVolumeChange?.(level);
         },
         onTranscribing: () => {
-          if (!handedOffToFallback) callbacks.onTranscribing?.();
+          if (generation === this.captureGeneration && !handedOffToFallback) callbacks.onTranscribing?.();
         },
         onPartialResult: (text) => {
-          if (handedOffToFallback) return;
+          if (generation !== this.captureGeneration || handedOffToFallback) return;
           captureConfirmed = true;
           speechTextReceived = true;
           this.clearStartupTimer();
           callbacks.onPartialResult?.(text);
         },
         onFinalResult: (text) => {
-          if (handedOffToFallback) return;
+          if (generation !== this.captureGeneration || handedOffToFallback) return;
           captureConfirmed = true;
           speechTextReceived = true;
           this.clearStartupTimer();
           callbacks.onFinalResult(text);
         },
         onError: (msg, code) => {
-          if (handedOffToFallback) return;
+          if (generation !== this.captureGeneration || handedOffToFallback) return;
           this.clearStartupTimer();
           const canRecoverViaAudioFallback =
             !speechTextReceived &&
@@ -1588,7 +1615,7 @@ export class AdaptiveSpeechRecognitionProvider implements STTProvider {
             Boolean(this.audioFallbackProvider) &&
             (!captureConfirmed || code === 'STARTUP_FAILED' || code === 'NETWORK_ERROR' || code === 'UNAVAILABLE');
           if (canRecoverViaAudioFallback) {
-            void triggerFallback(`Native STT failed (${code ?? 'error'}: ${msg}); switched to audio recording.`, true);
+            startupFallback = triggerFallback(`Native STT failed (${code ?? 'error'}: ${msg}); switched to audio recording.`, true);
             return;
           }
           callbacks.onError(msg, code);
@@ -1596,6 +1623,8 @@ export class AdaptiveSpeechRecognitionProvider implements STTProvider {
       },
       options,
     );
+    // A synchronous native startup error owns this attempt until fallback has actually started.
+    await startupFallback;
   }
 
   public async stopListening(): Promise<void> {
@@ -1604,19 +1633,14 @@ export class AdaptiveSpeechRecognitionProvider implements STTProvider {
   }
 
   public async abort(): Promise<void> {
+    this.captureGeneration++;
+    this.capturing = false;
     this.clearStartupTimer();
-    await this.nativeProvider.abort();
-    await this.audioFallbackProvider?.abort();
+    await Promise.all([this.nativeProvider.abort(), this.audioFallbackProvider?.abort()]);
   }
 }
 
-export function getPublicFinanceTopic(utterance: string): string | undefined {
-  const match =
-    /^(?:(?:abeg,? )?(?:what (?:is|does)|wetin be|explain|define) )?(nuban|compound interest|inflation|deposit insurance)(?: mean)?[?.!]*$/i.exec(
-      utterance.trim(),
-    );
-  return match?.[1]?.toLowerCase();
-}
+export { getPublicFinanceTopic };
 
 export class EdgeFunctionLLMProvider implements LLMProvider {
   public readonly id = 'supabase-gemini-edge';
@@ -1681,13 +1705,22 @@ export class EdgeFunctionLLMProvider implements LLMProvider {
           language: context.language,
         }),
       });
-      clearTimeout(timer);
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status}`);
       }
-      return (await resp.json()) as LLMResponse;
+      const data: unknown = await resp.json();
+      if (!data || typeof data !== 'object' || !('toolCalls' in data) ||
+          !Array.isArray(data.toolCalls) || data.toolCalls.length !== 0 ||
+          !('replyText' in data) || !isPublicExplanation(data.replyText) ||
+          !('isFallback' in data) || typeof data.isFallback !== 'boolean') {
+        throw new Error('Unexpected public finance response');
+      }
+      return {
+        replyText: data.replyText.trim(), toolCalls: [], isFallback: data.isFallback,
+        providerLabel: data.isFallback ? 'Local fallback' : 'Financial education',
+        latencyMs: Date.now() - started,
+      };
     } catch {
-      clearTimeout(timer);
       return {
         replyText: 'AI service could not be reached. Local commands remain available.',
         toolCalls: [],
@@ -1695,6 +1728,8 @@ export class EdgeFunctionLLMProvider implements LLMProvider {
         providerLabel: 'Scripted Fallback (Network Error)',
         latencyMs: Date.now() - started,
       };
+    } finally {
+      clearTimeout(timer);
     }
   }
 }

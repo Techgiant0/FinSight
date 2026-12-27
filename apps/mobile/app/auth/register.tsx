@@ -1,3 +1,4 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -9,16 +10,13 @@ import {
   EyeSlash,
   Keyboard as KeyboardIcon,
   Microphone,
-  MicrophoneSlash,
   ShieldCheck,
   SpeakerHigh,
   WarningCircle,
 } from 'phosphor-react-native';
 import {
   AccessibleButton,
-  VoiceOrbVisualizer,
   useFinSight,
-  useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { ACTIVE_LISTENING_STATES, type VoiceState } from '@finsight/voice-engine';
 import { TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
@@ -77,11 +75,11 @@ function statusLabelForVoice(state: VoiceState, paused: boolean): { title: strin
   }
   switch (state) {
     case 'requesting_permission':
+    case 'awaiting_follow_up':
     case 'connecting':
     case 'initializing':
       return { title: 'Starting microphone…', hint: 'Preparing your microphone quietly.' };
     case 'listening':
-    case 'awaiting_follow_up':
       return { title: 'Listening…', hint: 'Speak your answer naturally — I will wait until you finish.' };
     case 'speech_detected':
       return { title: 'Hearing your voice…', hint: 'Keep speaking or tap Done when finished.' };
@@ -110,7 +108,6 @@ export default function GuidedRegisterScreen() {
     palette,
     preferences,
     voiceState,
-    voiceAmplitude,
   } = useFinSight();
   const sizes = getScaledFontSizes(preferences);
   const signInUser = useAppStore((s) => s.signInUser);
@@ -124,6 +121,7 @@ export default function GuidedRegisterScreen() {
   const [stepInput, setStepInput] = useState('');
   const [partialSpeech, setPartialSpeech] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [passwordError, setPasswordError] = useState('');
   const [voiceNote, setVoiceNote] = useState('');
@@ -216,6 +214,22 @@ export default function GuidedRegisterScreen() {
     [engine, router, sdk],
   );
 
+  useScreenContext({
+    screenId: 'register',
+    title: 'Create Account',
+    summary: guidanceMode === 'choose'
+      ? 'Choose voice-guided registration or manual typing to create your FinSight account.'
+      : onboarding.lastPrompt,
+    availableActions: isSensitiveStep
+      ? ['Enter password securely', 'Create account']
+      : guidanceMode === 'choose'
+        ? ['Guide me by voice', 'Continue manually', 'Sign in']
+        : ['Speak answer', 'Pause or resume voice', 'Type answer', 'Continue'],
+    nextStepHint: onboarding.lastPrompt,
+    validationError: onboarding.errorMessage || passwordError || voiceNote,
+    requiresAuth: isSensitiveStep,
+  });
+
   useFocusEffect(
     useCallback(() => {
       activeScreenRef.current = true;
@@ -237,40 +251,34 @@ export default function GuidedRegisterScreen() {
     }
   }, [isSensitiveStep, stopVoiceSession]);
 
-  useScreenContext({
-    screenId: 'register',
-    title: 'Create Account',
-    summary: guidanceMode === 'choose'
-      ? 'Choose voice-guided registration or manual typing to create your FinSight account.'
-      : onboarding.lastPrompt,
-    availableActions: isSensitiveStep
-      ? ['Enter password securely', 'Create account']
-      : guidanceMode === 'choose'
-        ? ['Guide me by voice', 'Continue manually', 'Sign in']
-        : ['Speak answer', 'Pause or resume voice', 'Type answer', 'Continue'],
-    nextStepHint: onboarding.lastPrompt,
-    validationError: onboarding.errorMessage ?? passwordError ?? voiceNote,
-    requiresAuth: isSensitiveStep,
-  });
-
   const handleManualStepSubmit = async (value: string) => {
     Keyboard.dismiss();
+    if (guidanceMode === 'voice') await stopVoiceSession();
+    if (isSensitiveStep) {
+      setPassword('');
+      setConfirmPassword('');
+      setShowPassword(false);
+      setPasswordError('');
+    }
     const next = engine.submitSpokenOrTypedStep(value);
     setOnboarding(next);
-    setStepInput('');
+    if (!next.errorMessage) {
+      setStepInput(next.step === 'collect_email' ? next.email : next.step === 'collect_name' ? next.fullName : '');
+    }
     setVoiceNote('');
     if (next.wantsSignIn) {
       await stopVoiceSession();
       router.replace('/auth/login');
       return;
     }
-    if (guidanceMode === 'voice') {
-      void sdk.coordinator.announce({ text: next.lastPrompt, priority: 'interrupt' });
+    if (guidanceMode === 'voice' && NON_SENSITIVE_VOICE_STEPS.has(next.step)) {
+      await startUnifiedVoiceSession(true);
     }
   };
 
   const handleSwitchToTyping = async () => {
     await sdk.endConversation();
+    if (engine.getState().step === 'welcome_intro') setOnboarding(engine.submitSpokenOrTypedStep('create'));
     setGuidanceMode('manual');
     setVoiceNote('');
     setPartialSpeech('');
@@ -298,9 +306,16 @@ export default function GuidedRegisterScreen() {
       void sdk.coordinator.announce({ text: msg, priority: 'interrupt' });
       return;
     }
+    if (password !== confirmPassword) {
+      setPasswordError('Passwords do not match. Enter the same password in both fields.');
+      return;
+    }
     setPasswordError('');
-    const fullName = onboarding.fullName || 'Simon Samuel';
-    const email = (onboarding.email || 'user@finsight.demo').trim().toLowerCase();
+    const { fullName, email } = onboarding;
+    if (!fullName || !email || !isSensitiveStep) {
+      setPasswordError('Review your name and email before creating an account.');
+      return;
+    }
 
     if (isSupabaseConfigured() && supabase) {
       setSubmitting(true);
@@ -315,8 +330,10 @@ export default function GuidedRegisterScreen() {
           void sdk.coordinator.announce({ text: error.message, priority: 'interrupt' });
           return;
         }
+        setPassword('');
+        setConfirmPassword('');
         if (data.session?.user) {
-          signInUser(fullName, email, true);
+          signInUser(fullName, email, true, data.session.user.id);
           void sdk.coordinator.announce({
             text: 'Account created securely. Next, set your 4-digit transaction PIN.',
             priority: 'interrupt',
@@ -328,7 +345,7 @@ export default function GuidedRegisterScreen() {
           text: 'Check your email inbox for verification. Opening verification screen.',
           priority: 'interrupt',
         });
-        router.push({ pathname: '/auth/verify', params: { email } });
+        router.replace({ pathname: '/auth/verify', params: { email } });
         return;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to create account right now.';
@@ -340,8 +357,7 @@ export default function GuidedRegisterScreen() {
       }
     }
 
-    signInUser(fullName, email, false);
-    router.push('/auth/verify');
+    setPasswordError('Registration is unavailable in this offline build. Go back and choose Explore demo.');
   };
 
   const stepNum = stepIndexFor(onboarding.step);
@@ -360,7 +376,7 @@ export default function GuidedRegisterScreen() {
       >
         <Microphone size={16} color={palette.brand} weight="fill" />
         <Text style={{ color: palette.brand, fontSize: 13, fontFamily: TYPOGRAPHY.uiSemiBold }}>
-          Voice guide
+          Guide me by voice
         </Text>
       </Pressable>
     ) : null;
@@ -376,7 +392,11 @@ export default function GuidedRegisterScreen() {
       }
       rightSlot={headerRight}
     >
-      {/* Initial onboarding choice screen: clean voice vs manual selection */}
+      {(!isSupabaseConfigured() || !supabase) ? (
+        <Text accessibilityRole="alert" style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiRegular }}>
+          Offline preview. Use fictional details only. To try banking, go back and choose Explore demo.
+        </Text>
+      ) : null}
       {guidanceMode === 'choose' ? (
         <View style={styles.choiceStack}>
           <AccessibleButton
@@ -454,32 +474,6 @@ export default function GuidedRegisterScreen() {
                   </Text>
                 </View>
 
-                <View style={styles.orbSlot}>
-                  <VoiceOrbVisualizer
-                    state={voiceState}
-                    amplitude={voiceAmplitude}
-                    onPress={() => {
-                      if (voiceState === 'speaking') {
-                        void sdk.interruptConversation();
-                      } else {
-                        void handleToggleVoicePause();
-                      }
-                    }}
-                    accessibilityLabel={
-                      isListening
-                        ? 'Pause voice microphone'
-                        : voiceState === 'speaking'
-                          ? 'Interrupt and speak'
-                          : 'Resume voice guidance'
-                    }
-                  >
-                    {isListening ? (
-                      <Microphone size={20} color={palette.onBrand} weight="fill" />
-                    ) : (
-                      <MicrophoneSlash size={20} color={palette.brand} weight="bold" />
-                    )}
-                  </VoiceOrbVisualizer>
-                </View>
               </View>
 
               <View style={styles.voiceControlsRow}>
@@ -487,11 +481,11 @@ export default function GuidedRegisterScreen() {
                   onPress={() => void handleToggleVoicePause()}
                   accessible
                   accessibilityRole="button"
-                  accessibilityLabel={isListening ? 'Pause voice guidance' : 'Resume voice guidance'}
+                  accessibilityLabel={isVoicePaused ? 'Resume voice guidance' : 'Pause voice guidance'}
                   style={[styles.voicePillBtn, { backgroundColor: palette.brand }]}
                 >
                   <Text style={{ color: palette.onBrand, fontSize: 13, fontFamily: TYPOGRAPHY.uiSemiBold }}>
-                    {isListening ? 'Pause' : 'Resume'}
+                    {isVoicePaused ? 'Resume' : 'Pause'}
                   </Text>
                 </Pressable>
 
@@ -500,7 +494,7 @@ export default function GuidedRegisterScreen() {
                     onPress={() => void sdk.stopVoiceListening()}
                     accessible
                     accessibilityRole="button"
-                    accessibilityLabel="Finish speaking now"
+                    accessibilityLabel="Done speaking"
                     style={[styles.voicePillBtn, { backgroundColor: palette.paper, borderWidth: 1, borderColor: palette.line }]}
                   >
                     <Text style={{ color: palette.ink, fontSize: 13, fontFamily: TYPOGRAPHY.uiSemiBold }}>
@@ -509,7 +503,10 @@ export default function GuidedRegisterScreen() {
                   </Pressable>
                 ) : (
                   <Pressable
-                    onPress={() => void sdk.coordinator.announce({ text: onboarding.lastPrompt, priority: 'interrupt' })}
+                    onPress={async () => {
+                      await sdk.muteConversation();
+                      await sdk.coordinator.announce({ text: onboarding.lastPrompt, priority: 'interrupt' });
+                    }}
                     accessible
                     accessibilityRole="button"
                     accessibilityLabel="Repeat question aloud"
@@ -542,7 +539,7 @@ export default function GuidedRegisterScreen() {
             <View accessibilityLiveRegion="assertive" style={[styles.alertStrip, { backgroundColor: palette.soft }]}>
               <WarningCircle size={18} color={palette.errorText} weight="fill" />
               <Text style={{ color: palette.errorText, flex: 1, fontSize: 13, lineHeight: 19, fontFamily: TYPOGRAPHY.uiSemiBold }}>
-                {onboarding.errorMessage ?? passwordError ?? voiceNote}
+                {onboarding.errorMessage || passwordError || voiceNote}
               </Text>
               {permissionBlocked ? (
                 <Pressable onPress={() => void Linking.openSettings()} accessibilityRole="button" accessibilityLabel="Open settings">
@@ -560,8 +557,10 @@ export default function GuidedRegisterScreen() {
                 : onboarding.step === 'collect_email'
                   ? 'We use this email to verify your account and sign you in.'
                   : onboarding.step === 'welcome_intro'
-                    ? 'Say "Create an account", or tell me your full name to begin.'
-                    : onboarding.lastPrompt}
+                    ? 'Say “Create an account” or “Sign in”. You can also type your name.'
+                    : onboarding.step === 'review_profile' && guidanceMode === 'manual'
+                      ? 'Check your name and email before you continue.'
+                      : onboarding.lastPrompt}
             </Text>
           ) : null}
 
@@ -570,6 +569,9 @@ export default function GuidedRegisterScreen() {
             <View style={styles.stepBody}>
               <TextInput
                 value={stepInput}
+                onFocus={() => {
+                  if (guidanceMode === 'voice') void handleSwitchToTyping();
+                }}
                 onChangeText={setStepInput}
                 autoCapitalize={onboarding.step === 'collect_email' ? 'none' : 'words'}
                 keyboardType={onboarding.step === 'collect_email' ? 'email-address' : 'default'}
@@ -648,10 +650,10 @@ export default function GuidedRegisterScreen() {
                 rightIcon={<ArrowRight size={20} color={palette.onBrand} weight="bold" />}
               />
               <View style={styles.editLinksRow}>
-                <Pressable onPress={() => void handleManualStepSubmit('change name')} accessibilityRole="button" accessibilityLabel="Change name">
+                <Pressable style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => void handleManualStepSubmit('change name')} accessibilityRole="button" accessibilityLabel="Change name">
                   <Text style={{ color: palette.brand, fontSize: 14, fontFamily: TYPOGRAPHY.uiSemiBold }}>Change name</Text>
                 </Pressable>
-                <Pressable onPress={() => void handleManualStepSubmit('change email')} accessibilityRole="button" accessibilityLabel="Change email">
+                <Pressable style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => void handleManualStepSubmit('change email')} accessibilityRole="button" accessibilityLabel="Change email">
                   <Text style={{ color: palette.brand, fontSize: 14, fontFamily: TYPOGRAPHY.uiSemiBold }}>Change email</Text>
                 </Pressable>
               </View>
@@ -673,6 +675,8 @@ export default function GuidedRegisterScreen() {
                   onChangeText={setPassword}
                   secureTextEntry={!showPassword}
                   autoComplete="new-password"
+                  autoCapitalize="none"
+                  autoCorrect={false}
                   textContentType="newPassword"
                   placeholder="At least 8 characters"
                   placeholderTextColor={palette.muted}
@@ -704,6 +708,17 @@ export default function GuidedRegisterScreen() {
                 </Pressable>
               </View>
 
+              <TextInput
+                value={confirmPassword}
+                onChangeText={setConfirmPassword}
+                secureTextEntry
+                autoComplete="new-password"
+                autoCapitalize="none"
+                accessibilityLabel="Confirm password"
+                placeholder="Re-enter password"
+                placeholderTextColor={palette.muted}
+                style={[styles.input, { color: palette.ink, borderColor: palette.line, fontSize: sizes.body }]}
+              />
               <AccessibleButton
                 label={submitting ? 'Creating account…' : 'Create account'}
                 disabled={submitting}
@@ -784,10 +799,6 @@ const styles = StyleSheet.create({
   voiceTextCol: {
     flex: 1,
     gap: 4,
-  },
-  orbSlot: {
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   voiceControlsRow: {
     flexDirection: 'row',

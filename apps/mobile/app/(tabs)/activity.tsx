@@ -1,3 +1,4 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -7,7 +8,6 @@ import { MagnifyingGlass } from 'phosphor-react-native';
 import {
   AccessibleButton,
   useFinSight,
-  useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { SPACING, TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
 import { bankingSimulator } from '../../src/lib/bankingClient.ts';
@@ -27,7 +27,7 @@ export default function ActivityScreen() {
   const [direction, setDirection] = useState<FilterKind>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const { data: transactions = [] } = useQuery({
+  const { data: transactions = [], isError, isPending, refetch } = useQuery({
     queryKey: ['transactions', 'list', demoPreset, direction, searchQuery],
     queryFn: () => bankingSimulator.getTransactions({ direction, searchQuery }),
   });
@@ -115,7 +115,8 @@ export default function ActivityScreen() {
               }}
             />
           ))}
-          {transactions.length === 0 ? (
+          {isError ? <AccessibleButton label="Activity unavailable. Retry" onPress={() => void refetch()} />
+            : isPending ? <Text style={{ color: palette.ink }}>Loading activity…</Text> : transactions.length === 0 ? (
             <Text style={{ color: palette.muted, paddingVertical: 20, fontFamily: TYPOGRAPHY.uiRegular }}>
               No matching transactions found.
             </Text>

@@ -1,7 +1,8 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
+import { AccessibleButton, useFinSight } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
 import { isSupabaseConfigured, supabase } from '../../src/lib/supabase.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
@@ -14,18 +15,18 @@ export default function VerifyEmailScreen() {
   const signInUser = useAppStore((s) => s.signInUser);
   const cloudConfigured = isSupabaseConfigured();
 
-  const [code, setCode] = useState(cloudConfigured ? '' : '482910');
+  const [code, setCode] = useState('');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [action, setAction] = useState<'verify' | 'resend' | null>(null);
 
   const email = typeof emailParam === 'string' ? emailParam : '';
-  const canVerify = cloudConfigured ? Boolean(email) && code.length >= 6 : code === '482910';
+  const canVerify = cloudConfigured && Boolean(email) && code.length >= 6;
   const instructions = cloudConfigured
     ? email
       ? `Enter the numeric verification code sent to ${email}. If your email has a confirmation link instead of a numeric code, tap the link first and then tap Sign in below.`
       : 'Return to sign in to continue verifying your email address.'
-    : 'Use the prefilled demo verification code.';
+    : 'Email verification requires an online account. Return to the welcome screen to explore the demo.';
 
   useScreenContext({
     screenId: 'verify_email',
@@ -42,24 +43,16 @@ export default function VerifyEmailScreen() {
     setError('');
     setNotice('');
     if (!supabase) {
-      router.push('/auth/pin-setup');
+      setError('Verification requires an online account.');
       return;
     }
     setAction('verify');
     try {
-      let result = await supabase.auth.verifyOtp({
+      const result = await supabase.auth.verifyOtp({
         email,
         token: code,
-        type: 'signup',
+        type: 'email',
       });
-      if (result.error) {
-        // Fallback if token was issued as a generic email OTP
-        result = await supabase.auth.verifyOtp({
-          email,
-          token: code,
-          type: 'email',
-        });
-      }
       const { data, error: verifyErr } = result;
       if (verifyErr || !data.session) {
         const msg = verifyErr?.message ?? 'Invalid or expired verification code.';
@@ -69,7 +62,8 @@ export default function VerifyEmailScreen() {
       }
       const user = data.session.user;
       const fullName = String(user.user_metadata?.full_name ?? user.email?.split('@')[0] ?? 'FinSight User');
-      signInUser(fullName, user.email ?? email, true);
+      setCode('');
+      signInUser(fullName, user.email ?? email, true, user.id);
       router.replace('/auth/pin-setup');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Verification failed.');
@@ -79,12 +73,11 @@ export default function VerifyEmailScreen() {
   };
 
   const handleResend = async () => {
-    if (action || (cloudConfigured && !email)) return;
+    if (action || !cloudConfigured || !email) return;
     setError('');
     setNotice('');
     if (!supabase) {
-      setCode('482910');
-      setNotice('The demo code has been filled in.');
+      setError('Email verification requires an online account.');
       return;
     }
     setAction('resend');
@@ -93,7 +86,7 @@ export default function VerifyEmailScreen() {
       if (resendErr) {
         setError(
           resendErr.message.toLowerCase().includes('rate limit')
-            ? 'Email rate limit reached (Supabase free built-in SMTP allows 2 emails/hour). Configure Custom SMTP or disable Confirm Email in Supabase Dashboard.'
+            ? 'Please wait before requesting another code. Check your inbox and spam folder.'
             : resendErr.message,
         );
       } else {
@@ -138,7 +131,7 @@ export default function VerifyEmailScreen() {
       <AccessibleButton
         label={action === 'resend' ? 'Resending…' : 'Resend verification code'}
         variant="secondary"
-        disabled={action !== null || (cloudConfigured && !email)}
+        disabled={action !== null || !cloudConfigured || !email}
         onPress={handleResend}
       />
       {cloudConfigured ? (

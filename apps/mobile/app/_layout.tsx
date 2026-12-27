@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AppState } from 'react-native';
+import { refreshAccount, watchAccount } from '../src/lib/accountSync.ts';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { AccessibilityPreferences } from '@finsight/shared-types';
 import { Stack, useRouter } from 'expo-router';
@@ -39,14 +41,17 @@ const queryClient = new QueryClient({
 });
 
 function ThemedStack() {
-  const { palette } = useFinSight();
+  const { palette, preferences } = useFinSight();
   const authenticated = useAppStore((state) => state.isAuthenticated);
   return (
     <>
       <StatusBar style={palette.mode === 'dark' ? 'light' : 'dark'} />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.paper } }}>
+      <Stack screenOptions={{ headerShown: false, animation: preferences.reducedMotion ? 'none' : 'default', contentStyle: { backgroundColor: palette.paper } }}>
         <Stack.Protected guard={authenticated}>
           <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="assistant" />
+          <Stack.Screen name="auth/onboarding" />
+          <Stack.Screen name="settings/index" />
           <Stack.Screen name="auth/pin-setup" />
           <Stack.Screen name="notifications" />
           <Stack.Screen name="receive" />
@@ -77,7 +82,19 @@ const PREFS_STORAGE_KEY = 'finsight_accessibility_prefs_v1';
 export default function RootLayout() {
   const router = useRouter();
   const sessionRevision = useAppStore((state) => state.sessionRevision);
+  const cloud = useAppStore(s => s.isAuthenticated && !s.isDemoSession);
+  useEffect(() => {
+    if (!cloud) return;
+    const watcher = watchAccount(() => refreshAccount(queryClient), AppState.currentState === 'active');
+    const subscription = AppState.addEventListener('change', state => watcher.setActive(state === 'active'));
+    return () => {
+      watcher.stop();
+      subscription.remove();
+    };
+  }, [cloud, sessionRevision]);
+
   const [savedPrefs, setSavedPrefs] = useState<Partial<AccessibilityPreferences> | undefined>(undefined);
+  const [authReady, setAuthReady] = useState(!supabase);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [fontsLoaded, fontError] = useFonts({
     DMSans_400Regular,
@@ -92,7 +109,8 @@ export default function RootLayout() {
     AsyncStorage.getItem(PREFS_STORAGE_KEY)
       .then((raw) => {
         if (raw) {
-          setSavedPrefs(JSON.parse(raw) as Partial<AccessibilityPreferences>);
+          // Spoken financial details require fresh consent on a shared phone.
+          setSavedPrefs({ ...JSON.parse(raw), speakSensitiveInfo: false });
         }
       })
       .catch(() => {})
@@ -100,7 +118,7 @@ export default function RootLayout() {
   }, []);
 
   const persistPreferences = useCallback((prefs: AccessibilityPreferences) => {
-    void AsyncStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs)).catch(() => {});
+    void AsyncStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify({ ...prefs, speakSensitiveInfo: false })).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -110,14 +128,15 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    if ((fontsLoaded || fontError) && prefsLoaded) {
+    if ((fontsLoaded || fontError) && prefsLoaded && authReady) {
       SplashScreen.hideAsync().catch(() => {});
     }
-  }, [fontsLoaded, fontError, prefsLoaded]);
+  }, [fontsLoaded, fontError, prefsLoaded, authReady]);
 
   useEffect(() => {
     if (!supabase) return;
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'INITIAL_SESSION') setAuthReady(true);
       const state = useAppStore.getState();
       if (event === 'PASSWORD_RECOVERY') {
         state.clearSession();
@@ -129,12 +148,18 @@ export default function RootLayout() {
           String(session.user.user_metadata?.full_name ?? session.user.email?.split('@')[0] ?? 'FinSight User'),
           session.user.email ?? '',
           true,
+          session.user.id,
         );
       } else if (event === 'SIGNED_OUT') {
         state.clearSession();
       }
     });
-    return () => sub.subscription.unsubscribe();
+    // Avoid hanging the splash if secure storage or session refresh stalls.
+    const timeout = setTimeout(() => setAuthReady(true), 8_000);
+    return () => {
+      clearTimeout(timeout);
+      sub.subscription.unsubscribe();
+    };
   }, []);
 
   const sdkConfig = useMemo(
@@ -177,7 +202,7 @@ export default function RootLayout() {
     [router, savedPrefs],
   );
 
-  if ((!fontsLoaded && !fontError) || !prefsLoaded) {
+  if ((!fontsLoaded && !fontError) || !prefsLoaded || !authReady) {
     return null;
   }
 

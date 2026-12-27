@@ -12,10 +12,10 @@
     "test": "npm run test --workspaces --if-present",
     "test:acceptance": "node --experimental-strip-types tests/acceptance.test.ts",
     "test:integration": "node --experimental-strip-types tests/integration-flows.test.ts",
-    "test:security": "node --experimental-strip-types --test tests/security-ledger.test.ts tests/transaction-pin.test.ts",
+    "test:security": "node --experimental-strip-types --test tests/security-ledger.test.ts tests/transaction-pin.test.ts tests/edge-handlers.test.mjs",
     "mobile": "npm --workspace=@finsight/mobile run start",
     "mobile:android": "npm --workspace=@finsight/mobile run android",
-    "partner-demo": "npm --workspace=@finsight/partner-demo run start"
+    "partner-demo": "npm --workspace=@finsight/mobile run start -- --web"
   },
   "engines": {
     "node": ">=22.13.0",
@@ -27,10 +27,11 @@
     "typescript": "^7.0.2"
   },
   "overrides": {
+    "react-native": "0.88.2",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native-reanimated": "4.7.1",
     "react-native-svg": "15.16.0",
-    "react-native-worklets": "0.13.0"
+    "react-native-worklets": "0.13.3"
   }
 }

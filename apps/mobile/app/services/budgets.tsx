@@ -1,7 +1,8 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
+import { AccessibleButton, useFinSight } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
 import { formatNaira, nairaToKobo } from '@finsight/shared-types';
 import { bankingSimulator } from '../../src/lib/bankingClient.ts';
@@ -12,7 +13,8 @@ export default function BudgetsScreen() {
   const { sdk, palette } = useFinSight();
   const [limitNaira, setLimitNaira] = useState('25000');
 
-  const { data: budgets = [] } = useQuery({
+  const [notice, setNotice] = useState('');
+  const { data: budgets = [], isError, refetch } = useQuery({
     queryKey: ['budgets'],
     queryFn: () => bankingSimulator.getBudgets(),
   });
@@ -20,18 +22,27 @@ export default function BudgetsScreen() {
   useScreenContext({
     screenId: 'budgets',
     title: 'Monthly Budgets',
-    summary: `Tracking ${budgets.length} category budgets for November 2026.`,
+    summary: `Tracking ${budgets.length} category budgets this month.`,
     availableActions: ['Read budget progress aloud', 'Update Food budget'],
     nextStepHint: 'Review each category budget bar or update your monthly Food limit below.',
   });
 
   const handleCreateOrUpdate = async () => {
-    await bankingSimulator.createBudget('Food', nairaToKobo(limitNaira || '25000'));
-    await queryClient.invalidateQueries({ queryKey: ['budgets'] });
+    try {
+      const limit = nairaToKobo(limitNaira);
+      if (limit <= 0) throw new Error();
+      await bankingSimulator.createBudget('Food', limit);
+      await queryClient.invalidateQueries({ queryKey: ['budgets'] });
+      setNotice('Food budget updated.');
+    } catch {
+      setNotice('Could not save the budget. Enter a positive amount and check your connection.');
+    }
   };
 
   return (
     <ScreenShell title="Monthly budgets" subtitle="Simulated category spending limits and threshold alerts.">
+      {isError ? <AccessibleButton label="Budgets unavailable. Retry" onPress={() => void refetch()} /> : null}
+      {notice ? <Text accessibilityLiveRegion="polite" style={{ color: palette.ink }}>{notice}</Text> : null}
       {budgets.map((b) => {
         const pct = Math.round((b.spentKobo / b.limitKobo) * 100);
         const overThreshold = pct >= b.alertThresholdPercent;

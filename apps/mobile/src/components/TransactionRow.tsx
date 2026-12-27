@@ -1,10 +1,10 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ArrowDownLeft, ArrowUpRight } from 'phosphor-react-native';
 import type { Transaction } from '@finsight/banking-contracts';
 import { useFinSight, AccessibleAmountText } from '@finsight/accessibility-react-native';
 import { TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
-import { formatNaira } from '@finsight/shared-types';
+import { formatNaira, koboToSpokenNaira } from '@finsight/shared-types';
 
 interface TransactionRowProps {
   transaction: Transaction;
@@ -16,14 +16,14 @@ export function TransactionRow({ transaction, onPress }: TransactionRowProps) {
   const sizes = getScaledFontSizes(preferences);
   const isIncoming = transaction.direction === 'credit';
   const statusLabel = transaction.state === 'successful' ? 'Successful' : transaction.state;
-  const directionVerb = isIncoming ? 'Received' : 'Sent';
+  const directionVerb = transaction.state !== 'successful' ? 'Attempted' : isIncoming ? 'Received' : 'Sent';
 
   return (
     <Pressable
       onPress={() => onPress(transaction)}
       accessible
       accessibilityRole="button"
-      accessibilityLabel={`${directionVerb} ${formatNaira(transaction.amountKobo)} ${isIncoming ? 'from' : 'to'} ${transaction.counterpartyName}. ${statusLabel}.`}
+      accessibilityLabel={Platform.OS === 'web' ? undefined : `${directionVerb} ${koboToSpokenNaira(transaction.amountKobo)} ${isIncoming ? 'from' : 'to'} ${transaction.counterpartyName}. ${statusLabel}.`}
       accessibilityHint="Opens transaction details and receipt"
       style={({ pressed }) => [
         styles.row,

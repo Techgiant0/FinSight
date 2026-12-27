@@ -1,8 +1,9 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Microphone, SpeakerHigh } from 'phosphor-react-native';
-import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
+import { AccessibleButton, useFinSight } from '@finsight/accessibility-react-native';
 import { TOUCH_TARGETS, TYPOGRAPHY } from '@finsight/design-system';
 import type { TTSVoiceInfo, TTSVoiceSummary } from '@finsight/voice-engine';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
@@ -74,7 +75,8 @@ export default function VoiceSettingsScreen() {
               onPress={() => updatePreferences({ preferredLanguage: code })}
               accessible
               accessibilityRole="radio"
-              accessibilityState={{ selected: active }}
+              aria-checked={active}
+              accessibilityState={{ checked: active }}
               accessibilityLabel={label}
               style={[
                 styles.langBtn,
@@ -126,7 +128,8 @@ export default function VoiceSettingsScreen() {
               onPress={() => updatePreferences({ speechRate: Number(rate) })}
               accessible
               accessibilityRole="radio"
-              accessibilityState={{ selected: active }}
+              aria-checked={active}
+              accessibilityState={{ checked: active }}
               accessibilityLabel={`Speech speed ${String(label)}`}
               style={[
                 styles.langBtn,
@@ -195,7 +198,7 @@ export default function VoiceSettingsScreen() {
       <View style={[styles.switchRow, { borderBottomColor: palette.line }]}>
         <View style={{ flex: 1 }}>
           <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiBold }}>Speak private financial info aloud</Text>
-          <Text style={{ color: palette.muted, fontSize: 13 }}>Allow reading balances and receipts aloud even outside manual requests</Text>
+          <Text style={{ color: palette.muted, fontSize: 13 }}>Allow financial details aloud for this session only</Text>
         </View>
         <Switch
           value={preferences.speakSensitiveInfo}
@@ -207,12 +210,12 @@ export default function VoiceSettingsScreen() {
       <View style={[styles.switchRow, { borderBottomColor: palette.line }]}>
         <View style={{ flex: 1 }}>
           <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiBold }}>Headphone-preferred privacy reminder</Text>
-          <Text style={{ color: palette.muted, fontSize: 13 }}>Remind to use headphones when listening in public places</Text>
+          <Text style={{ color: palette.muted, fontSize: 13 }}>Show a reminder in Ask FinSight. Your phone controls audio routing.</Text>
         </View>
         <Switch
           value={preferences.headphoneOnlyAudio}
           onValueChange={(v) => updatePreferences({ headphoneOnlyAudio: v })}
-          accessibilityLabel="Headphone-preferred audio"
+          accessibilityLabel="Headphone-preferred privacy reminder"
         />
       </View>
 
@@ -229,7 +232,8 @@ export default function VoiceSettingsScreen() {
                 onPress={() => updatePreferences({ preferredVoiceId: v.identifier })}
                 accessible
                 accessibilityRole="radio"
-                accessibilityState={{ selected }}
+                aria-checked={selected}
+                accessibilityState={{ checked: selected }}
                 accessibilityLabel={`${v.name}, locale ${v.language}`}
                 style={[
                   styles.voiceItem,

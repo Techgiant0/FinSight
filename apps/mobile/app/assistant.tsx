@@ -1,5 +1,6 @@
+import { useScreenContext } from '../src/lib/useFocusedScreen.ts';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Keyboard, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import type { AssistantTurnResult } from '@finsight/accessibility-core';
 import {
@@ -16,13 +17,13 @@ import {
   AccessibleButton,
   VoiceOrbVisualizer,
   useFinSight,
-  useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SPACING, TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
 import { formatNaira, koboToNairaString } from '@finsight/shared-types';
 import { ACTIVE_LISTENING_STATES, type VoiceDiagnosticEntry, type VoiceState } from '@finsight/voice-engine';
-import { bankingSimulator, ttsProvider } from '../src/lib/bankingClient.ts';
+import { NIGERIAN_BANKS } from '@finsight/banking-simulator';
+import { bankingSimulator } from '../src/lib/bankingClient.ts';
 import { useAppStore } from '../src/store/useAppStore.ts';
 
 interface ConversationMessage {
@@ -55,12 +56,12 @@ function statusCopyForState(
     };
   }
   switch (state) {
+    case 'awaiting_follow_up':
     case 'connecting':
     case 'initializing':
     case 'requesting_permission':
       return { heading: 'Connecting…', subtitle: 'Getting your microphone ready.' };
     case 'listening':
-    case 'awaiting_follow_up':
       return {
         heading: 'Listening…',
         subtitle: 'Speak naturally — pause anytime, I will wait until you finish.',
@@ -71,9 +72,9 @@ function statusCopyForState(
     case 'processing':
       return { heading: 'Thinking…', subtitle: 'Understanding your request safely.' };
     case 'speaking':
-      return { heading: 'Speaking…', subtitle: 'Tap the orb anytime to interrupt and speak.' };
+      return { heading: 'Speaking…', subtitle: 'Tap the speaker to interrupt and speak.' };
     case 'interrupted':
-      return { heading: 'Go ahead…', subtitle: 'Listening for what you want instead.' };
+      return { heading: 'Getting ready…', subtitle: 'Wait for the microphone to start.' };
     case 'recovering':
       return { heading: 'Reconnecting…', subtitle: 'Adjusting microphone quietly for you.' };
     case 'awaiting_clarification':
@@ -84,15 +85,15 @@ function statusCopyForState(
       return { heading: 'Conversation ended.', subtitle: 'Tap Start conversation whenever you need me.' };
     case 'error':
     case 'unavailable':
-      return { heading: 'Couldn’t hear clearly.', subtitle: 'Tap Retry microphone or switch to text below.' };
+      return { heading: 'Couldn’t hear clearly.', subtitle: 'Retry the microphone or type your question.' };
     default:
       return {
         heading: 'Your money.\nYour words.',
         subtitle:
           mode === 'audio_recording'
-            ? 'Hands-free conversation ready — tap Start conversation once and speak naturally.'
+            ? 'Cloud transcription uses your microphone and an internet connection.'
             : mode === 'native_streaming'
-              ? 'Native Android continuous voice ready.'
+              ? 'Tap Start voice conversation, then wait for Listening.'
               : 'Text conversation ready — microphone unavailable on this device.',
       };
   }
@@ -113,6 +114,7 @@ export default function AssistantScreen() {
     clearPendingReview,
     isSpeechCaptureAvailable,
     speechCapability,
+    isScreenReaderActive,
     isConversationActive,
     isMuted,
     updatePreferences,
@@ -146,7 +148,8 @@ export default function AssistantScreen() {
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
 
   const isListening = ACTIVE_LISTENING_STATES.has(voiceState);
-  const isBusy = voiceState === 'transcribing' || voiceState === 'processing' || voiceState === 'recovering';
+  const isStarting = ['initializing', 'connecting', 'requesting_permission', 'awaiting_follow_up'].includes(voiceState);
+  const isBusy = isStarting || voiceState === 'transcribing' || voiceState === 'processing' || voiceState === 'recovering';
   const isSpeaking = voiceState === 'speaking';
 
   const appendTurnToHistory = useCallback(
@@ -204,11 +207,13 @@ export default function AssistantScreen() {
       ? isMuted
         ? 'Microphone is muted. Tap Unmute microphone or Switch to text.'
         : 'Speak naturally — I will listen, reply, and stay ready for your next question.'
-      : 'Tap Start conversation or swipe to the voice orb and double tap.',
+      : 'Select Start voice conversation or type your question.',
   });
 
   const syncPreviewToStore = (preview: NonNullable<typeof lastTurn>['preview']) => {
     if (!preview) return;
+    const bank = NIGERIAN_BANKS.find(b => b.code === preview.recipientBankCode);
+    if (bank) useAppStore.getState().setSelectedBank(bank);
     setAccountNumber(preview.recipientAccountNumber);
     setAmountInput(koboToNairaString(preview.amountKobo));
     setResolvedRecipient({
@@ -222,7 +227,7 @@ export default function AssistantScreen() {
   };
 
   // Typed requests NEVER unexpectedly activate the microphone
-  const handleRunTypedCommand = async (cmd: string) => {
+  const handleRunTypedCommand = async (cmd: string, speak = false) => {
     Keyboard?.dismiss?.();
     const sessionRevision = useAppStore.getState().sessionRevision;
     if (isConversationActive && !isMuted) {
@@ -230,14 +235,11 @@ export default function AssistantScreen() {
     } else {
       await sdk.stopSpeaking();
     }
-    if (!preferences.speakSensitiveInfo) {
-      updatePreferences({ speakSensitiveInfo: true });
-    }
     setVoiceTurn(null);
     setMicWarning('');
     setPermissionDenied(false);
-    const result = await sendUtterance(cmd, true);
-    if (!activeRef.current) return;
+    const result = await sendUtterance(cmd, speak);
+    if (!activeRef.current || useAppStore.getState().sessionRevision !== sessionRevision) return;
     appendTurnToHistory(cmd, result);
     if (result.preview && useAppStore.getState().sessionRevision === sessionRevision) {
       syncPreviewToStore(result.preview);
@@ -251,14 +253,6 @@ export default function AssistantScreen() {
     setPermissionDenied(false);
     setPartialTranscript('');
     setTextMode(false);
-
-    // Ensure user-opened voice conversation actually speaks balances & replies aloud
-    if (!preferences.speakSensitiveInfo || !preferences.autoContinueListening) {
-      updatePreferences({
-        speakSensitiveInfo: true,
-        autoContinueListening: true,
-      });
-    }
 
     if (!isSpeechCaptureAvailable) {
       setMicWarning('Voice capture is unavailable on this device. Type your request or tap a sample phrase below.');
@@ -324,9 +318,9 @@ export default function AssistantScreen() {
           ? 'Live Native Voice'
           : 'Live Cloud Voice'
         : speechCapability.mode === 'native_streaming'
-          ? 'Native Android Voice'
+          ? Platform.OS === 'android' ? 'Android voice' : 'Device voice'
           : speechCapability.mode === 'audio_recording'
-            ? 'Expo Go Cloud Voice'
+            ? 'Cloud transcription'
             : 'Text Mode';
 
   return (
@@ -375,7 +369,9 @@ export default function AssistantScreen() {
         style={{ flex: 1 }}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
-        onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
+        onContentSizeChange={() => {
+          if (history.length && !isScreenReaderActive) scrollRef.current?.scrollToEnd({ animated: !preferences.reducedMotion });
+        }}
       >
         <View style={styles.headerBlock}>
           <Text
@@ -390,9 +386,14 @@ export default function AssistantScreen() {
           >
             {subtitle}
           </Text>
+          {preferences.headphoneOnlyAudio ? (
+            <Text style={{ color: palette.muted, fontFamily: TYPOGRAPHY.uiRegular }}>
+              For privacy, connect headphones before listening to financial details.
+            </Text>
+          ) : null}
         </View>
 
-        <VoiceOrbVisualizer
+        {isSpeaking || isListening ? <VoiceOrbVisualizer
           state={isMuted ? 'paused' : voiceState}
           amplitude={voiceAmplitude}
           onPress={handleOrbPress}
@@ -423,7 +424,7 @@ export default function AssistantScreen() {
           ) : (
             <Microphone size={36} color={palette.onBrand} weight="fill" />
           )}
-        </VoiceOrbVisualizer>
+        </VoiceOrbVisualizer> : null}
 
         {partialTranscript ? (
           <View
@@ -513,7 +514,7 @@ export default function AssistantScreen() {
         ) : (
           <View style={[styles.bubble, styles.assistantBubble, { backgroundColor: palette.soft, borderColor: palette.line }]}>
             <Text style={{ color: palette.muted, fontSize: sizes.body, lineHeight: sizes.body + 7, fontFamily: TYPOGRAPHY.uiRegular }}>
-              Say things naturally like “How much I get for my account?”, “Send David 5k”, or “Abeg wetin be my last transaction?”.
+              Ask about your balance, check recent activity or prepare a simulated transfer.
             </Text>
           </View>
         )}
@@ -566,27 +567,6 @@ export default function AssistantScreen() {
           </View>
         ) : null}
 
-        {/* Sample phrases when conversation is empty & idle */}
-        {!currentPreview && history.length === 0 && !isConversationActive ? (
-          <View style={styles.suggestions}>
-            <Text style={{ color: palette.muted, fontSize: 12, fontFamily: TYPOGRAPHY.uiSemiBold }}>
-              Or tap a phrase to try without speaking:
-            </Text>
-            {SAMPLE_PHRASES.map((sample) => (
-              <Pressable
-                key={sample}
-                onPress={() => void handleRunTypedCommand(sample)}
-                accessible
-                accessibilityRole="button"
-                accessibilityLabel={`Try phrase: ${sample}`}
-                style={[styles.suggestionRow, { borderBottomColor: palette.line }]}
-              >
-                <Text style={{ color: palette.ink, fontSize: 15, fontFamily: TYPOGRAPHY.uiMedium }}>“{sample}”</Text>
-              </Pressable>
-            ))}
-          </View>
-        ) : null}
-
         {/* Accessible text composer (never triggers microphone unexpectedly) */}
         {textMode ? (
           <View style={styles.textComposer}>
@@ -618,6 +598,15 @@ export default function AssistantScreen() {
               }}
             />
           </View>
+        ) : null}
+
+        {isSpeechCaptureAvailable && !textMode ? (
+          <AccessibleButton
+            variant="ghost"
+            label={preferences.speakSensitiveInfo ? 'Stop speaking financial details' : 'Allow spoken financial details'}
+            accessibilityHint="Controls whether the assistant says amounts, balances and recipient details aloud. Use headphones for privacy."
+            onPress={() => updatePreferences({ speakSensitiveInfo: !preferences.speakSensitiveInfo })}
+          />
         ) : null}
 
         {/* Conversational dock */}
@@ -653,7 +642,7 @@ export default function AssistantScreen() {
                 />
               </View>
             </View>
-          ) : (
+          ) : isSpeechCaptureAvailable ? (
             <AccessibleButton
               label={
                 isBusy
@@ -665,21 +654,12 @@ export default function AssistantScreen() {
               leftIcon={<Microphone size={20} color={palette.onBrand} weight="fill" />}
               disabled={isBusy || !isSpeechCaptureAvailable}
               onPress={() => void handleStartVoiceSession()}
-              accessibilityHint="Starts hands-free continuous conversation across multiple turns"
-            />
-          )}
-
-          {isListening ? (
-            <AccessibleButton
-              label="Send what I said now"
-              variant="ghost"
-              onPress={() => void sdk.stopVoiceListening()}
-              accessibilityHint="Optional shortcut — otherwise FinSight waits briefly after you stop speaking"
+              accessibilityHint="Starts a voice conversation. You can change automatic listening in Voice settings."
             />
           ) : null}
 
           <View style={styles.rowBtns}>
-            <View style={styles.half}>
+            {isSpeechCaptureAvailable ? <View style={styles.half}>
               <AccessibleButton
                 label={textMode ? 'Hide text input' : 'Switch to text'}
                 variant="secondary"
@@ -692,20 +672,42 @@ export default function AssistantScreen() {
                   }
                 }}
               />
-            </View>
+            </View> : null}
             <View style={styles.half}>
               <AccessibleButton
+                disabled={!lastTurn}
                 label="Repeat last"
                 variant="secondary"
                 leftIcon={<SpeakerHigh size={18} color={palette.ink} />}
-                onPress={() => void handleRunTypedCommand('Repeat what you just said')}
+                onPress={() => void handleRunTypedCommand('Repeat what you just said', true)}
               />
             </View>
           </View>
 
           <Text style={[styles.hint, { color: palette.muted, fontFamily: TYPOGRAPHY.uiRegular }]}>
-            Never speak PINs, OTPs, or passwords. Transfers always require your PIN or fingerprint review.
+            Keep PINs, verification codes and passwords off the microphone.
           </Text>
+
+        {/* Sample phrases when conversation is empty & idle */}
+        {!currentPreview && history.length === 0 && !isConversationActive ? (
+          <View style={styles.suggestions}>
+            <Text style={{ color: palette.muted, fontSize: 12, fontFamily: TYPOGRAPHY.uiSemiBold }}>
+              Or tap a phrase to try without speaking:
+            </Text>
+            {SAMPLE_PHRASES.slice(0, 3).map((sample) => (
+              <Pressable
+                key={sample}
+                onPress={() => void handleRunTypedCommand(sample)}
+                accessible
+                accessibilityRole="button"
+                accessibilityLabel={`Try phrase: ${sample}`}
+                style={[styles.suggestionRow, { borderBottomColor: palette.line }]}
+              >
+                <Text style={{ color: palette.ink, fontSize: 15, fontFamily: TYPOGRAPHY.uiMedium }}>“{sample}”</Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
 
           {__DEV__ ? (
             <DevVoiceDiagnosticsDrawer
@@ -833,7 +835,7 @@ const styles = StyleSheet.create({
     minHeight: 52,
     fontSize: 16,
   },
-  bottomActions: { marginTop: 'auto', gap: 10 },
+  bottomActions: { gap: 10 },
   rowBtns: { flexDirection: 'row', gap: 10 },
   half: { flex: 1 },
   hint: { fontSize: 12, textAlign: 'center' },

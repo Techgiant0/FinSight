@@ -12,6 +12,7 @@ import { useRouter } from 'expo-router';
 import { ArrowLeft } from 'phosphor-react-native';
 import { useFinSight } from '@finsight/accessibility-react-native';
 import { SPACING, TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
+import { useAppStore } from '../store/useAppStore.ts';
 import { AskFinSightPill } from './AskFinSightPill.tsx';
 
 interface ScreenShellProps {
@@ -40,6 +41,7 @@ export function ScreenShell({
   contentStyle,
 }: ScreenShellProps) {
   const router = useRouter();
+  const signedIn = useAppStore((s) => s.isAuthenticated);
   const { palette, preferences } = useFinSight();
   const sizes = getScaledFontSizes(preferences);
 
@@ -49,7 +51,7 @@ export function ScreenShell({
     } else if (router.canGoBack()) {
       router.back();
     } else {
-      router.replace('/(tabs)');
+      router.replace(signedIn ? '/(tabs)' : '/welcome');
     }
   };
 
@@ -91,7 +93,7 @@ export function ScreenShell({
   );
 
   return (
-    <SafeAreaView style={[styles.root, { backgroundColor: palette.paper }]} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={[styles.root, { backgroundColor: palette.paper }]} edges={['top', 'left', 'right', 'bottom']}>
       <View style={styles.toolbar}>
         {showBack ? (
           <Pressable
@@ -113,7 +115,7 @@ export function ScreenShell({
 
         <View style={styles.toolbarRight}>
           {rightSlot}
-          {showAssistantBar ? <AskFinSightPill /> : null}
+          {showAssistantBar && signedIn ? <AskFinSightPill /> : null}
           <View style={[styles.demoPill, { backgroundColor: palette.demoBadgeBg }]}>
             <Text style={[styles.demoText, { color: palette.demoBadgeText, fontFamily: TYPOGRAPHY.uiSemiBold }]}>
               Demo
@@ -151,6 +153,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   toolbar: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -160,6 +163,7 @@ const styles = StyleSheet.create({
     minHeight: TOUCH_TARGETS.minControlHeight,
   },
   toolbarRight: {
+    flexShrink: 1, flexWrap: 'wrap',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,

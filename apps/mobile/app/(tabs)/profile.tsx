@@ -1,3 +1,4 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useState } from 'react';
 import { Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -23,7 +24,6 @@ import {
 import {
   AccessibleButton,
   useFinSight,
-  useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { SPACING, TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
 import { bankingSimulator } from '../../src/lib/bankingClient.ts';
@@ -41,6 +41,8 @@ export default function ProfileScreen() {
   const demoPreset = useAppStore((s) => s.demoPreset);
   const resetDemoData = useAppStore((s) => s.resetDemoData);
   const signOutUser = useAppStore((s) => s.signOutUser);
+  const [resetStep, setResetStep] = useState<'idle' | 'confirm' | 'saving'>('idle');
+  const [resetMessage, setResetMessage] = useState('');
   const [accountNotice, setAccountNotice] = useState('');
 
   const { data: accounts } = useQuery({
@@ -184,15 +186,36 @@ export default function ProfileScreen() {
         </View>
 
         <View style={styles.actions}>
+          {resetStep === 'confirm' ? (
+            <>
+              <Text accessibilityLiveRegion="polite" style={{ color: palette.ink }}>
+                Restore the simulated balance to ₦128,450 and discard the current transfer draft?
+              </Text>
+              <AccessibleButton label="Keep current balance" onPress={() => setResetStep('idle')} />
+            </>
+          ) : null}
           <AccessibleButton
-            label="Reset demo account (₦128,450.00)"
+            label={resetStep === 'idle' ? 'Reset demo account (₦128,450.00)' : resetStep === 'confirm' ? 'Confirm reset' : 'Resetting…'}
             variant="secondary"
+            disabled={resetStep === 'saving'}
             leftIcon={<ArrowCounterClockwise size={18} color={palette.ink} />}
             onPress={async () => {
-              await resetDemoData('demo');
-              await queryClient.invalidateQueries();
+              setResetMessage('');
+              if (resetStep === 'idle') return setResetStep('confirm');
+              if (resetStep !== 'confirm') return;
+              setResetStep('saving');
+              try {
+                await resetDemoData('demo');
+                await queryClient.invalidateQueries();
+                setResetMessage('Demo data reset. Review the updated balance on Home.');
+              } catch {
+                setResetMessage('Could not confirm the reset. Check your balance before trying again.');
+              } finally {
+                setResetStep('idle');
+              }
             }}
           />
+          {resetMessage ? <Text accessibilityLiveRegion="polite" style={{ color: palette.ink }}>{resetMessage}</Text> : null}
           <AccessibleButton
             label="Log out"
             variant="ghost"

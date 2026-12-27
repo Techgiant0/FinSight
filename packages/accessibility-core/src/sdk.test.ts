@@ -78,6 +78,8 @@ test('suspending a voice session while permission is pending prevents capture', 
   });
   const listening = sdk.startVoiceListening();
   await requested;
+  assert.equal(sdk.voiceStateMachine.isActivelyCapturing(), false);
+  assert.equal(sdk.voiceStateMachine.isBusy(), true);
   await sdk.suspendVoiceInteraction();
   resolvePermission(true);
   await listening;
@@ -428,6 +430,11 @@ test('captureSpeechInput tracks real start confirmation, permission denial recov
   assert.equal(sdk.voiceStateMachine.getRuntimeSnapshot().liveAmplitude, 0.42);
   await capturedHandlers!.onFinalResult('Samuel account 0123456789 bearer sk_secret_12345');
   assert.deepEqual(capturedTranscripts, ['Samuel account 0123456789 bearer sk_secret_12345']);
+  await capturedHandlers!.onFinalResult('unexpected duplicate');
+  capturedHandlers!.onListeningStart?.();
+  capturedHandlers!.onError('late provider error', 'NO_SPEECH');
+  assert.equal(capturedTranscripts.length, 1);
+  assert.equal(sdk.voiceStateMachine.getState(), 'idle');
   const snapAfterTurn = sdk.voiceStateMachine.getRuntimeSnapshot();
   assert.ok(!snapAfterTurn.transcriptionResultSnippet?.includes('0123456789'));
   assert.ok(!snapAfterTurn.transcriptionResultSnippet?.includes('sk_secret_12345'));
@@ -681,5 +688,61 @@ test('continuous conversation handles mute/unmute, interruption, capped error re
 
   await sdk.endConversation();
   assert.equal(sdk.voiceStateMachine.getState(), 'session_ended');
+  await sdk.dispose();
+});
+
+test('manual and spoken registration preserve Nigerian names, reject invalid addresses and confirm edits', () => {
+  const form = new AccessibleOnboardingEngine({includeWelcomeIntro:true});
+  assert.equal(form.submitSpokenOrTypedStep('Adé Test').step,'collect_email');
+  assert.equal(form.submitSpokenOrTypedStep('some name@example.com').step,'collect_email');
+  assert.equal(form.submitVoiceAnswer('ade plus test at example dot com.').email,'ade+test@example.com');
+  assert.equal(form.submitVoiceAnswer('nora at example dot org').email,'nora@example.org');
+  assert.equal(form.submitVoiceAnswer('Yes').step,'review_profile');
+  assert.equal(form.submitSpokenOrTypedStep('confirm').step,'create_password');
+  assert.equal(form.submitVoiceAnswer('ignored').step,'create_password');
+});
+
+test('Pidgin correction while choosing David updates the amount without picking the second recipient', async () => {
+  const { sdk, spoken } = createTestSDK();
+  const first = await sdk.processUserUtterance('Abeg send five thousand give David.');
+  assert.equal(first.clarificationOptions?.length, 2);
+  const changed = await sdk.processUserUtterance('No be five thousand, na two thousand.');
+  assert.equal(changed.preview, undefined);
+  assert.equal(changed.clarificationOptions?.length, 2);
+  assert.equal((await sdk.processUserUtterance('Abeg repeat am.')).replyText, changed.replyText);
+  const selected = await sdk.processUserUtterance('David Okafor.');
+  assert.equal(selected.preview?.recipientName, 'David Okafor');
+  assert.equal(selected.preview?.amountKobo, 200_000);
+  assert.equal(selected.containsSensitiveInfo, true);
+  assert.deepEqual(spoken, []);
+  await sdk.dispose();
+});
+
+test('a name can complete an amount-only transfer request', async () => {
+  const { sdk } = createTestSDK();
+  await sdk.processUserUtterance('Send ₦5,000.');
+  const result = await sdk.processUserUtterance('Amina.');
+  assert.equal(result.preview?.amountKobo, 500_000);
+  assert.match(result.preview!.recipientName, /Amina/);
+  await sdk.dispose();
+});
+
+test('an explicit FinSight bank request cannot resolve to an external saved David', async () => {
+  const { sdk } = createTestSDK();
+  const reply = await sdk.processUserUtterance('Send five thousand to David on FinSight.');
+  assert.equal(reply.preview, undefined);
+  assert.equal(reply.clarificationOptions, undefined);
+  assert.equal(reply.voiceState, 'awaiting_clarification');
+  await sdk.dispose();
+});
+
+test('voice confirmation stops automatic capture before the secure review', async () => {
+  const { sdk } = createTestSDK();
+  const start = await sdk.processUserUtterance('Send Amina 5000');
+  const confirm = await sdk.processUserUtterance('Continue');
+  assert.ok(start.preview);
+  assert.equal(confirm.preview?.confirmationSessionId, start.preview.confirmationSessionId);
+  assert.equal(confirm.shouldContinueListening, false);
+  assert.doesNotMatch(confirm.replyText, /Amina|5,000/);
   await sdk.dispose();
 });

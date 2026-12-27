@@ -1,3 +1,4 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useMemo, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -7,10 +8,10 @@ import { ArrowRight, Fingerprint, WarningCircle } from 'phosphor-react-native';
 import {
   AccessibleButton,
   useFinSight,
-  useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
 import { FinSightError, formatNaira, koboToSpokenNaira } from '@finsight/shared-types';
+import { refreshAccount } from '../../src/lib/accountSync.ts';
 import { bankingSimulator, isCloudBackendActive } from '../../src/lib/bankingClient.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
@@ -78,8 +79,7 @@ export default function PinAuthoriseScreen() {
 
       if (useAppStore.getState().sessionRevision !== sessionRevision) return;
       void Promise.allSettled([
-        queryClient.invalidateQueries({ queryKey: ['accounts'] }),
-        queryClient.invalidateQueries({ queryKey: ['transactions'] }),
+        refreshAccount(queryClient),
         queryClient.invalidateQueries({ queryKey: ['beneficiaries'] }),
         sdk.coordinator.triggerHaptic('completed'),
         sdk.coordinator.announce({
@@ -88,8 +88,9 @@ export default function PinAuthoriseScreen() {
           containsSensitiveInfo: true,
         }),
       ]);
-      pushNotification({
+      if (!cloud) pushNotification({
         category: 'outgoing',
+        transactionId: result.transaction.id,
         title: `Sent ${formatNaira(result.transaction.amountKobo)}`,
         body: `Transfer to ${result.transaction.counterpartyName} succeeded (${result.transaction.reference}).`,
       });
@@ -116,9 +117,13 @@ export default function PinAuthoriseScreen() {
         setPin('');
         return;
       }
+      if (!cloud && err instanceof FinSightError && err.code === 'INTERNAL_ERROR' && err.details?.transaction) {
+        useAppStore.getState().setSimulateNextFailure(false);
+        void refreshAccount(queryClient);
+      }
       const msg = err instanceof FinSightError ? err.userMessage : err instanceof Error ? err.message : 'Transfer could not be completed.';
       setLastFailureReason(msg);
-      pushNotification({
+      if (!cloud) pushNotification({
         category: 'failed',
         title: 'Transfer not completed',
         body: msg,
@@ -190,6 +195,9 @@ export default function PinAuthoriseScreen() {
     >
       <View
         accessible
+        accessibilityRole="progressbar"
+        accessibilityValue={{ min: 0, max: 4, now: pin.length }}
+        accessibilityLiveRegion="polite"
         accessibilityLabel={`${pin.length} of 4 PIN digits entered`}
         style={styles.pinRow}
       >

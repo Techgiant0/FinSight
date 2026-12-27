@@ -1,9 +1,12 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
-import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
+import { AccessibleButton, useFinSight } from '@finsight/accessibility-react-native';
 import { TOUCH_TARGETS, TYPOGRAPHY } from '@finsight/design-system';
 import { formatNaira, nairaToKobo } from '@finsight/shared-types';
+import { refreshAccount } from '../../src/lib/accountSync.ts';
+import { useBillAttempt } from '../../src/lib/useBillAttempt.ts';
 import { bankingSimulator, isCloudBackendActive } from '../../src/lib/bankingClient.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
@@ -21,8 +24,8 @@ export default function AirtimeAndDataScreen() {
   const pushNotification = useAppStore((s) => s.pushNotification);
 
   const [network, setNetwork] = useState('MTN');
-  const [phone, setPhone] = useState('08031234567');
-  const [amount, setAmount] = useState('1000');
+  const [phone, setPhone] = useState('');
+  const [amount, setAmount] = useState('');
   const [selectedPlan, setSelectedPlan] = useState(0);
   const [pin, setPin] = useState('');
   const [status, setStatus] = useState('');
@@ -38,7 +41,14 @@ export default function AirtimeAndDataScreen() {
     requiresAuth: true,
   });
 
+  const attempt = useBillAttempt();
   const handlePay = async () => {
+    if (!/^0[789][01]\d{8}$/.test(phone) || pin.length !== 4) {
+      setError('Enter an 11-digit Nigerian mobile number and your 4-digit transaction PIN.');
+      return;
+    }
+    const key = attempt.begin(JSON.stringify([network, phone, amount, selectedPlan]));
+    if (!key) return;
     setError('');
     setStatus('');
     try {
@@ -54,21 +64,26 @@ export default function AirtimeAndDataScreen() {
         customerIdentifier: phone,
         amountKobo,
         planName: isData ? plan?.label : `${network} Airtime`,
-        idempotencyKey: `bill_air_${Date.now()}`,
+        idempotencyKey: key,
         authorization: { method: 'pin', pin },
       });
-      await queryClient.invalidateQueries({ queryKey: ['accounts'] });
-      await queryClient.invalidateQueries({ queryKey: ['transactions'] });
-      pushNotification({
+      if (!attempt.current()) return;
+      attempt.complete();
+      void refreshAccount(queryClient);
+      if (!isCloudBackendActive()) pushNotification({
         category: 'outgoing',
+        transactionId: res.transaction.id,
         title: `${network} ${isData ? 'data' : 'airtime'} succeeded`,
         body: `${formatNaira(amountKobo)} for ${phone}.`,
       });
       setPin('');
       setStatus(res.receiptSummaryText);
-      await sdk.coordinator.announce({ text: res.receiptSummaryText, priority: 'interrupt', containsSensitiveInfo: true });
+      void sdk.coordinator.announce({ text: res.receiptSummaryText, priority: 'interrupt', containsSensitiveInfo: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to complete purchase');
+    } finally {
+      setPin('');
+      attempt.finish();
     }
   };
 
@@ -80,6 +95,9 @@ export default function AirtimeAndDataScreen() {
           return (
             <Pressable
               key={net}
+              accessibilityRole="radio"
+              aria-checked={active}
+              accessibilityState={{ checked: active }}
               onPress={() => setNetwork(net)}
               style={[
                 styles.chip,
@@ -96,6 +114,9 @@ export default function AirtimeAndDataScreen() {
         {DATA_PLANS.map((p, idx) => (
           <Pressable
             key={p.label}
+            accessibilityRole="radio"
+            aria-checked={selectedPlan === idx}
+            accessibilityState={{ checked: selectedPlan === idx }}
             onPress={() => setSelectedPlan(idx)}
             style={[
               styles.planChip,
@@ -109,7 +130,7 @@ export default function AirtimeAndDataScreen() {
 
       <TextInput
         value={phone}
-        onChangeText={setPhone}
+        onChangeText={value => setPhone(value.replace(/\s/g, ''))}
         keyboardType="phone-pad"
         placeholder="0803 123 4567"
         accessibilityLabel="Nigerian phone number"
@@ -137,18 +158,19 @@ export default function AirtimeAndDataScreen() {
         style={[styles.input, { color: palette.ink, borderColor: palette.line }]}
       />
 
-      {error ? <Text style={{ color: palette.errorText }}>{error}</Text> : null}
-      {status ? <Text style={{ color: palette.brand, fontFamily: TYPOGRAPHY.uiSemiBold }}>{status}</Text> : null}
+      {error ? <Text accessibilityLiveRegion="assertive" style={{ color: palette.errorText }}>{error}</Text> : null}
+      {status ? <Text accessibilityLiveRegion="polite" style={{ color: palette.brand, fontFamily: TYPOGRAPHY.uiSemiBold }}>{status}</Text> : null}
 
-      <AccessibleButton label="Authorise purchase" onPress={handlePay} />
+      <AccessibleButton label="Authorise purchase" disabled={attempt.busy} onPress={handlePay} />
     </ScreenShell>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', gap: 8 },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
     flex: 1,
+    minWidth: 65,
     minHeight: TOUCH_TARGETS.minControlHeight,
     borderWidth: 1,
     borderRadius: 8,

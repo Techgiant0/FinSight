@@ -1,6 +1,7 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React from 'react';
 import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
-import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
+import { AccessibleButton, useFinSight } from '@finsight/accessibility-react-native';
 import { TOUCH_TARGETS, TYPOGRAPHY } from '@finsight/design-system';
 import type { InteractionMode } from '@finsight/shared-types';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
@@ -43,7 +44,8 @@ export default function AccessibilitySettingsScreen() {
               onPress={() => updatePreferences({ interactionMode: mode })}
               accessible
               accessibilityRole="radio"
-              accessibilityState={{ selected: active }}
+              aria-checked={active}
+              accessibilityState={{ checked: active }}
               style={[
                 styles.modeBtn,
                 {
@@ -75,7 +77,7 @@ export default function AccessibilitySettingsScreen() {
       {toggleRow('Dark mode (Ocean Rhythm)', 'Switch between Ocean Rhythm and Human Rhythm', preferences.themeMode === 'dark', () =>
         toggleTheme(),
       )}
-      {toggleRow('Speak sensitive info', 'Allow assistant to read sensitive details unprompted', preferences.speakSensitiveInfo, (v) =>
+      {toggleRow('Speak sensitive info', 'Allow financial details aloud for this session only', preferences.speakSensitiveInfo, (v) =>
         updatePreferences({ speakSensitiveInfo: v }),
       )}
       {toggleRow('Assistant speech enabled', 'Disable if you rely solely on Android TalkBack', preferences.assistantSpeechEnabled, (v) =>

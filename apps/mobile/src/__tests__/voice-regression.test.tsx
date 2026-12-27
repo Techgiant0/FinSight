@@ -89,6 +89,7 @@ jest.mock('../lib/bankingClient.ts', () => {
   const { FinSightBankingSimulator: Sim } = require('@finsight/banking-simulator');
   return {
     bankingSimulator: new Sim({ preset: 'demo' }),
+    isCloudBackendActive: () => false,
     sttProvider: {
       id: 'mock-adaptive',
       mode: 'audio_recording',
@@ -141,6 +142,11 @@ import GuidedRegisterScreen from '../../app/auth/register.tsx';
 import LoginScreen from '../../app/auth/login.tsx';
 import AssistantScreen from '../../app/assistant.tsx';
 import VoiceDiagnosticsScreen from '../../app/voice-diagnostics.tsx';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import SecuritySettingsScreen from '../../app/settings/security.tsx';
+import NotificationsScreen from '../../app/notifications.tsx';
+import { useAppStore } from '../store/useAppStore.ts';
+import { badgeForeground } from '../components/BankBadge.tsx';
 import WelcomeScreen from '../../app/welcome.tsx';
 
 function makeSilentTts() {
@@ -260,6 +266,50 @@ describe('FinSight Android Voice Blocker Regression Tests', () => {
     expect(diagUpdates.some((d) => d.selectedSpeechProvider === 'expo-audio-recording-stt')).toBe(true);
   });
 
+  it('keeps Stop on the actual fallback recorder through capability refreshes', async () => {
+    const native = new NativeSpeechRecognitionProvider(() => ({
+      isRecognitionAvailable: () => true,
+      requestPermissionsAsync: async () => ({ granted: true }),
+      start: () => { throw new Error('unavailable'); },
+      stop: jest.fn(), abort: jest.fn(),
+      addListener: () => ({ remove: jest.fn() }),
+    }));
+    const fallback = new ExpoAudioRecordingSTTProvider({
+      transcribeEndpointUrl: 'https://example.invalid/stt', getAccessToken: async () => null,
+    });
+    const stop = jest.spyOn(fallback, 'stopListening').mockResolvedValue();
+    jest.spyOn(fallback, 'startListening').mockResolvedValue();
+    const adaptive = new AdaptiveSpeechRecognitionProvider({ nativeProvider: native, audioFallbackProvider: fallback });
+    await adaptive.startListening('en-NG', { onFinalResult: jest.fn(), onError: jest.fn() });
+    expect(await adaptive.isAvailable()).toBe(true);
+    expect((await adaptive.getDiagnosticInfo()).mode).toBe('audio_recording');
+    await adaptive.stopListening();
+    expect(stop).toHaveBeenCalledTimes(1);
+    await adaptive.abort();
+  });
+
+  it('never announces readiness when a recorder can record but has not started', async () => {
+    const ctor = require('expo-audio').AudioModule.AudioRecorder as jest.Mock;
+    const previous = ctor.getMockImplementation();
+    const onListeningStart = jest.fn(), onError = jest.fn(), release = jest.fn();
+    ctor.mockImplementation(() => ({
+      prepareToRecordAsync: async () => {}, stop: async () => {}, record: jest.fn(), release,
+      getStatus: () => ({ canRecord: true, isRecording: false }),
+    }));
+    const fallback = new ExpoAudioRecordingSTTProvider({
+      transcribeEndpointUrl: 'https://example.invalid/stt', getAccessToken: async () => null,
+    });
+    try {
+      await fallback.startListening('en-NG', { onFinalResult: jest.fn(), onListeningStart, onError });
+      expect(onListeningStart).not.toHaveBeenCalled();
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(release).toHaveBeenCalledTimes(2);
+    } finally {
+      if (previous) ctor.mockImplementation(previous);
+      await fallback.abort();
+    }
+  });
+
   it('keeps capture alive when AppState becomes inactive for the Android mic permission dialog and dismisses keyboard', async () => {
     let appStateHandler: ((nextState: string) => void) | undefined;
     const addListenerSpy = jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, handler) => {
@@ -331,6 +381,28 @@ describe('FinSight Android Voice Blocker Regression Tests', () => {
     dismissSpy.mockRestore();
   });
 
+  it('can register manually without voice and catches a mismatched password before signup', async () => {
+    mockSearchParams = {};
+    const { getByLabelText, getByText } = await render(
+      <FinSightProvider config={{ bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }), ttsProvider: makeSilentTts() }}>
+        <GuidedRegisterScreen />
+      </FinSightProvider>,
+    );
+    expect(getByText(/Offline preview/)).toBeTruthy();
+    await fireEvent.press(getByLabelText('Continue manually'));
+    await fireEvent.changeText(getByLabelText('Full name input'), 'Ada Okoro');
+    await fireEvent.press(getByLabelText('Continue'));
+    await fireEvent.changeText(getByLabelText('Email address input'), 'ada@example.invalid');
+    await fireEvent.press(getByLabelText('Continue'));
+    expect(getByLabelText('Step 3 of 4: Review profile')).toBeTruthy();
+    expect(getByText('Check your name and email before you continue.')).toBeTruthy();
+    await fireEvent.press(getByLabelText('Confirm & set password'));
+    await fireEvent.changeText(getByLabelText('Create password, minimum 8 characters'), 'ExampleOnly1');
+    await fireEvent.changeText(getByLabelText('Confirm password'), 'ExampleOnly2');
+    await fireEvent.press(getByLabelText('Create account'));
+    expect(getByText(/Passwords do not match/)).toBeTruthy();
+  });
+
   it('auto-triggers unified voice onboarding on ?voice=1, supports multi-turn conversation, and locks password step', async () => {
     mockSearchParams = { voice: '1' };
     let capturedHandlers: STTCallbacks | null = null;
@@ -365,22 +437,12 @@ describe('FinSight Android Voice Blocker Regression Tests', () => {
 
     await waitFor(() => expect(listenCalls).toBeGreaterThanOrEqual(1));
 
-    // Advance voice onboarding cleanly until review_profile -> Create password step
-    await act(async () => {
-      await capturedHandlers!.onFinalResult('Create an account');
-    });
-    await act(async () => {
-      await capturedHandlers!.onFinalResult('Chinedu Okafor');
-    });
-    await act(async () => {
-      await capturedHandlers!.onFinalResult('Yes');
-    });
-    await act(async () => {
-      await capturedHandlers!.onFinalResult('chinedu at example dot com');
-    });
-    await act(async () => {
-      await capturedHandlers!.onFinalResult('Yes');
-    });
+    // Each reply must come from a newly opened microphone, never a stale callback.
+    const answers = ['Create an account', 'Chinedu Okafor', 'Yes', 'chinedu at example dot com', 'Yes'];
+    for (const [index, answer] of answers.entries()) {
+      await waitFor(() => expect(listenCalls).toBe(index + 1));
+      await act(async () => { await capturedHandlers!.onFinalResult(answer); });
+    }
 
     // Advance manually to password creation step where voice MUST shut down completely
     await fireEvent.press(getByLabelText('Confirm & set password'));
@@ -648,12 +710,14 @@ describe('FinSight Android Voice Blocker Regression Tests', () => {
           bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }),
           ttsProvider: makeSilentTts(),
           sttProvider: stt,
+          initialPreferences: { headphoneOnlyAudio: true },
         }}
       >
         <AssistantScreen />
       </FinSightProvider>,
     );
 
+    expect(getByText(/For privacy, connect headphones/)).toBeTruthy();
     await waitFor(() => expect(getByText('Start voice conversation')).toBeTruthy());
 
     // Start continuous conversation -> shows Mute microphone & End conversation
@@ -765,4 +829,48 @@ describe('FinSight Android Voice Blocker Regression Tests', () => {
       jest.useRealTimers();
     }
   });
+});
+
+test('incoming demo notification opens its own credit receipt, keeping the read state', async () => {
+  const client = new QueryClient();
+  const { getByLabelText } = await render(
+    <QueryClientProvider client={client}>
+      <FinSightProvider config={{ bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }), ttsProvider: makeSilentTts() }}>
+        <NotificationsScreen />
+      </FinSightProvider>
+    </QueryClientProvider>,
+  );
+  await fireEvent.press(getByLabelText(/Unread Incoming transfer received/));
+  await waitFor(() => expect(useAppStore.getState().selectedTransaction?.id).toBe('tx_demo_2'));
+  expect(useAppStore.getState().selectedTransaction?.direction).toBe('credit');
+  expect(useAppStore.getState().notifications.filter(n => !n.isRead)).toHaveLength(1);
+  expect(mockRouter.push).toHaveBeenCalledWith('/transaction-detail');
+  expect(getByLabelText(/Read Incoming transfer received/)).toBeTruthy();
+  client.clear();
+});
+
+test('badge foreground stays legible on orange and deep teal', () => {
+  expect(badgeForeground('#DD4F05')).toBe('#000000');
+  expect(badgeForeground('#EF7D00')).toBe('#000000');
+  expect(badgeForeground('#073B3A')).toBe('#FFFFFF');
+});
+
+test('failure simulation and biometric approval are labelled and available only in offline practice', async () => {
+  const initial = useAppStore.getState().isDemoSession;
+  const view = await render(
+    <FinSightProvider config={{ bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }), ttsProvider: makeSilentTts() }}>
+      <SecuritySettingsScreen />
+    </FinSightProvider>,
+  );
+  try {
+    await act(async () => { useAppStore.setState({ isDemoSession: true }); });
+    expect(view.getByLabelText('Simulate next transfer failing')).toBeTruthy();
+    expect(view.getByLabelText('Biometric quick authorisation')).toBeTruthy();
+    await act(async () => { useAppStore.setState({ isDemoSession: false }); });
+    expect(view.queryByLabelText('Simulate next transfer failing')).toBeNull();
+    expect(view.queryByLabelText('Biometric quick authorisation')).toBeNull();
+    expect(view.getByText(/Registered transfers require your transaction PIN/)).toBeTruthy();
+  } finally {
+    await act(async () => { useAppStore.setState({ isDemoSession: initial }); });
+  }
 });

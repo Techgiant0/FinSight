@@ -39,3 +39,11 @@ test('koboToSpokenNaira formats accessible Nigerian speech strings', () => {
   );
 });
 
+
+import { lagosPeriodStart } from './period.ts';
+test('Lagos midnight and Monday boundaries exclude prior calendar periods', () => {
+  const now = Date.parse('2026-11-30T23:01:00Z');
+  assert.equal(lagosPeriodStart('monthly',now),Date.parse('2026-11-30T23:00:00Z'));
+  assert.equal(lagosPeriodStart('daily',now),Date.parse('2026-11-30T23:00:00Z'));
+  assert.equal(lagosPeriodStart('weekly',now),Date.parse('2026-11-29T23:00:00Z'));
+});

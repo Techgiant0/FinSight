@@ -30,6 +30,8 @@ import {
   detectNigerianPidgin,
   extractAccountNumber,
   extractNigerianBank,
+  getPublicFinanceTopic,
+  isPublicExplanation,
   parseDeterministicCommand,
   parseSpokenNairaAmount,
 } from '@finsight/voice-engine';
@@ -316,8 +318,8 @@ export class FinSightSDK {
     await this.coordinator.triggerHaptic('completed');
     const msg = `Your simulated transfer of ${koboToSpokenNaira(result.transaction.amountKobo)} to ${result.transaction.counterpartyName} was successful. Would you like to hear your remaining balance or review your receipt?`;
     this.lastReply = msg;
-    this.lastReplyIsSensitive = false;
-    await this.coordinator.announce({ text: msg, priority: 'interrupt' });
+    this.lastReplyIsSensitive = true;
+    await this.coordinator.announce({ text: msg, priority: 'interrupt', containsSensitiveInfo: true });
   }
 
   private assertCapability(capability: BankingCapability, friendlyAction: string): void {
@@ -412,7 +414,6 @@ export class FinSightSDK {
       providerId: this.stt?.id ?? 'none',
       event: `mic_pressed:${source}`,
     });
-    void this.coordinator.triggerHaptic('listening_start');
 
     if (!this.stt || !(await this.stt.isAvailable())) {
       if (generation !== this.listeningGeneration) return;
@@ -432,7 +433,9 @@ export class FinSightSDK {
       throw err;
     }
 
+    if (generation !== this.listeningGeneration) return;
     const diag = await this.stt.getDiagnosticInfo?.().catch(() => null);
+    if (generation !== this.listeningGeneration) return;
     if (diag) {
       this.voiceStateMachine.updateRuntimeSnapshot({
         nativeRecognitionAvailable: diag.nativeAvailable,
@@ -443,10 +446,12 @@ export class FinSightSDK {
     }
 
     await this.stt?.abort();
+    if (generation !== this.listeningGeneration) return;
     await this.stopSpeaking();
     if (generation !== this.listeningGeneration) return;
 
     const currentPermStatus = (await this.stt.getPermissionStatus?.().catch(() => 'undetermined')) ?? 'undetermined';
+    if (generation !== this.listeningGeneration) return;
     let granted = currentPermStatus === 'granted';
     if (!granted) {
       this.voiceStateMachine.transition('requesting_permission', { providerId: this.stt.id });
@@ -506,11 +511,14 @@ export class FinSightSDK {
       );
     });
 
+    let settled = false;
+    let transcribing = false;
     let captureAnnounced = false;
     let captureStartedAtMs = 0;
     const ensureListeningState = () => {
-      if (captureAnnounced || generation !== this.listeningGeneration) return;
+      if (settled || transcribing || captureAnnounced || generation !== this.listeningGeneration) return;
       captureAnnounced = true;
+      void this.coordinator.triggerHaptic('listening_start');
       captureStartedAtMs = Date.now();
       this.voiceStateMachine.updateRuntimeSnapshot({
         recordingStartResult: this.stt?.mode === 'audio_recording' ? 'fallback_started' : 'started',
@@ -531,14 +539,15 @@ export class FinSightSDK {
           ensureListeningState();
         },
         onSpeechDetected: () => {
-          if (generation !== this.listeningGeneration) return;
+          if (settled || generation !== this.listeningGeneration) return;
+          if (transcribing) return;
           ensureListeningState();
           if (this.voiceStateMachine.getState() !== 'speech_detected') {
             this.voiceStateMachine.transition('speech_detected', { providerId: this.stt?.id });
           }
         },
         onVolumeChange: (level) => {
-          if (generation === this.listeningGeneration) {
+          if (!settled && generation === this.listeningGeneration) {
             this.emit({ type: 'voice_amplitude_changed', amplitude: level });
             this.voiceStateMachine.updateRuntimeSnapshot({
               liveAmplitude: Number(level.toFixed(3)),
@@ -547,7 +556,8 @@ export class FinSightSDK {
           }
         },
         onTranscribing: () => {
-          if (generation !== this.listeningGeneration) return;
+          if (settled || generation !== this.listeningGeneration) return;
+          transcribing = true;
           this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
           this.voiceStateMachine.updateRuntimeSnapshot({
             actualRecordingActive: false,
@@ -556,26 +566,38 @@ export class FinSightSDK {
           this.voiceStateMachine.transition('transcribing', { providerId: this.stt?.id });
         },
         onPartialResult: (text) => {
-          if (generation !== this.listeningGeneration) return;
+          if (settled || generation !== this.listeningGeneration) return;
           ensureListeningState();
           params.onPartial?.(text);
         },
         onFinalResult: async (transcript) => {
-          if (generation !== this.listeningGeneration) return;
+          if (settled || generation !== this.listeningGeneration) return;
+          settled = true;
           this.voiceStateMachine.clearTimeoutWatchdog();
           this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
           this.voiceStateMachine.updateRuntimeSnapshot({
             actualRecordingActive: false,
             liveAmplitude: 0,
             recordingDurationMs: captureStartedAtMs ? Date.now() - captureStartedAtMs : 0,
-            transcriptionResultSnippet: transcript,
+            transcriptionResultSnippet: 'Speech received',
           });
-          await this.stt?.abort();
-          if (generation !== this.listeningGeneration) return;
-          await params.onTranscript(transcript);
+          this.voiceStateMachine.transition('idle');
+          try {
+            await this.stt?.abort();
+            if (generation !== this.listeningGeneration) return;
+            await params.onTranscript(transcript);
+          } catch {
+            if (generation !== this.listeningGeneration) return;
+            this.voiceStateMachine.transition('error');
+            params.onError?.(new FinSightError({
+              code: 'SPEECH_RECOGNITION_FAILED', message: 'Could not process voice input',
+              userMessage: 'Please try again or type your request.',
+            }));
+          }
         },
         onError: (msg, code) => {
-          if (generation !== this.listeningGeneration) return;
+          if (settled || generation !== this.listeningGeneration) return;
+          settled = true;
           this.voiceStateMachine.clearTimeoutWatchdog();
           this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
           const nextState = code === 'UNAVAILABLE' ? 'unavailable' : 'error';
@@ -596,7 +618,12 @@ export class FinSightSDK {
         playCue: this.preferences.listeningSoundsEnabled,
         purpose: params.purpose ?? 'standard',
         onDiagnostic: (patch) => {
-          if (generation === this.listeningGeneration) {
+          if (!settled && generation === this.listeningGeneration) {
+            if (patch.recordingStartResult === 'pending') {
+              captureAnnounced = false;
+              transcribing = false;
+              this.voiceStateMachine.transition('connecting');
+            }
             this.voiceStateMachine.updateRuntimeSnapshot(patch);
           }
         },
@@ -713,7 +740,8 @@ export class FinSightSDK {
     if (this.conversationActive && !this.conversationMuted && this.conversationTurnInFlight) {
       return;
     }
-    this.activeConversationParams = params ?? this.activeConversationParams;
+    if (this.screenContext.requiresAuth) return;
+    this.activeConversationParams = params ?? {};
     this.conversationActive = true;
     this.conversationMuted = false;
     this.conversationTurnInFlight = false;
@@ -751,6 +779,7 @@ export class FinSightSDK {
 
   public async muteConversation(): Promise<void> {
     if (this.disposed) return;
+    const generation = ++this.conversationGeneration;
     this.conversationMuted = true;
     this.conversationTurnInFlight = false;
     this.listeningGeneration++;
@@ -761,7 +790,9 @@ export class FinSightSDK {
     this.voiceStateMachine.clearTimeoutWatchdog();
     this.emit({ type: 'voice_amplitude_changed', amplitude: 0 });
     await this.stt?.abort();
+    if (generation !== this.conversationGeneration) return;
     await this.stopSpeaking();
+    if (generation !== this.conversationGeneration) return;
     this.voiceStateMachine.updateRuntimeSnapshot({
       isMuted: true,
       actualRecordingActive: false,
@@ -865,7 +896,6 @@ export class FinSightSDK {
         await new Promise((r) => setTimeout(r, 140));
       }
       if (convGen !== this.conversationGeneration || !this.conversationActive || this.conversationMuted || this.disposed) {
-        this.conversationTurnInFlight = false;
         return;
       }
 
@@ -934,7 +964,6 @@ export class FinSightSDK {
         },
         onTranscript: async (transcript) => {
           if (convGen !== this.conversationGeneration || captureGen !== this.listeningGeneration) {
-            this.conversationTurnInFlight = false;
             return;
           }
           this.consecutiveRecoveryErrors = 0;
@@ -947,7 +976,6 @@ export class FinSightSDK {
           if (params?.onCustomTranscript) {
             const customOutcome = await params.onCustomTranscript(transcript);
             if (convGen !== this.conversationGeneration || this.disposed) {
-              this.conversationTurnInFlight = false;
               return;
             }
             if (customOutcome?.replyText) {
@@ -966,7 +994,6 @@ export class FinSightSDK {
               }
             }
             if (convGen !== this.conversationGeneration || this.disposed) {
-              this.conversationTurnInFlight = false;
               return;
             }
             this.voiceStateMachine.updateRuntimeSnapshot({ ttsStatus: 'completed' });
@@ -993,7 +1020,6 @@ export class FinSightSDK {
 
           const result = await this.processUserUtterance(transcript, { speakReply: false });
           if (convGen !== this.conversationGeneration || this.disposed) {
-            this.conversationTurnInFlight = false;
             return;
           }
 
@@ -1002,17 +1028,19 @@ export class FinSightSDK {
             ttsStatus: 'speaking',
             ttsLocale: this.preferences.preferredLanguage,
           });
+          const privateReply = result.containsSensitiveInfo && !this.preferences.speakSensitiveInfo;
           await this.coordinator.announce({
-            text: result.replyText,
+            text: privateReply
+              ? 'Your answer is on screen. To hear it, allow spoken financial details and ask me to repeat.'
+              : result.replyText,
             priority: 'interrupt',
-            containsSensitiveInfo: result.containsSensitiveInfo,
+            containsSensitiveInfo: !privateReply && result.containsSensitiveInfo,
           });
           if (this.tts?.waitForIdle) {
             this.voiceStateMachine.updateRuntimeSnapshot({ ttsStatus: 'waiting_idle' });
             await this.tts.waitForIdle(15_000);
           }
           if (convGen !== this.conversationGeneration || this.disposed) {
-            this.conversationTurnInFlight = false;
             return;
           }
           this.voiceStateMachine.updateRuntimeSnapshot({ ttsStatus: 'completed' });
@@ -1042,13 +1070,19 @@ export class FinSightSDK {
             this.voiceStateMachine.transition('awaiting_follow_up');
             this.scheduleNextConversationTurn(convGen, 220);
           } else {
+            this.conversationMuted = true;
+            this.voiceStateMachine.updateRuntimeSnapshot({ isMuted: true });
             this.voiceStateMachine.transition(result.voiceState);
           }
         },
       });
     } catch (err) {
+      if (convGen !== this.conversationGeneration || !this.conversationTurnInFlight) return;
       this.conversationTurnInFlight = false;
-      if (convGen !== this.conversationGeneration) return;
+      this.voiceStateMachine.clearTimeoutWatchdog();
+      this.voiceStateMachine.transition('error');
+      this.conversationMuted = true;
+      this.voiceStateMachine.updateRuntimeSnapshot({ isMuted: true, actualRecordingActive: false });
       const fErr =
         err instanceof FinSightError
           ? err
@@ -1111,6 +1145,10 @@ export class FinSightSDK {
     this.voiceStateMachine.transition('processing');
 
     try {
+      const intent = parseDeterministicCommand(trimmed, this.preferences.preferredLanguage);
+      if (intent.type !== 'unknown' && ['cancel_or_stop', 'start_again', 'repeat_last', 'update_draft_amount', 'update_draft_recipient'].includes(intent.type)) {
+        return await this.handleDeterministicIntent(intent, trimmed, startMs, options?.speakReply ?? true);
+      }
       // 1. Handle active ambiguity pick (e.g. "David Adeyemi" or "1")
       if (this.draft?.candidateMatches && this.draft.candidateMatches.length > 1) {
         const picked = this.matchClarificationChoice(trimmed, this.draft.candidateMatches);
@@ -1148,7 +1186,10 @@ export class FinSightSDK {
       }
 
       // 4. Deterministic Nigerian English & Pidgin NLU (0ms network latency)
-      const intent = parseDeterministicCommand(trimmed, this.preferences.preferredLanguage);
+      if (intent.type === 'unknown' && this.draft && !this.draft.beneficiary &&
+          !this.draft.candidateMatches && !this.draft.awaitingNewAccountDetails && /^[\p{L} '-]{2,50}[.!?]?$/u.test(trimmed)) {
+        return await this.resolveRecipientIntoDraft(trimmed.replace(/[.!?]$/, ''), startMs, options?.speakReply ?? true);
+      }
       if (
         this.preferences.autoDetectLanguage &&
         intent.type !== 'switch_language' &&
@@ -1826,6 +1867,18 @@ export class FinSightSDK {
         }
         this.draft.preview = undefined;
         this.draft.amountKobo = intent.amountKobo;
+        const matches = this.draft.candidateMatches;
+        if (matches && matches.length > 1) {
+          const choices = matches.map((m, i) => [i + 1, m.name, m.bankName].join(' ')).join(', ');
+          const amount = koboToSpokenNaira(intent.amountKobo);
+          return this.finishTurn({
+            utterance, replyText: this.preferences.preferredLanguage === 'pcm-NG'
+              ? 'Okay, na ' + amount + '. Which person? ' + choices
+              : 'Amount updated to ' + amount + '. Which recipient? ' + choices,
+            nextState: 'awaiting_clarification', clarificationOptions: matches,
+            containsSensitiveInfo: true, isFallback: false, providerLabel: 'Deterministic Core', startMs, speakReply,
+          });
+        }
         return await this.advanceTransferDraft(startMs, speakReply, intent.confusableWarning);
       }
       case 'update_draft_recipient': {
@@ -1858,7 +1911,8 @@ export class FinSightSDK {
           bankCode: intent.bankCode,
           bankName: intent.bankName,
         };
-        if (intent.accountNumber && intent.bankCode) {
+        if (intent.accountNumber || (intent.bankCode && !intent.recipientQuery)) {
+          this.draft.awaitingNewAccountDetails = true;
           return await this.advanceNewBeneficiaryDraft(startMs, speakReply, intent.confusableWarning);
         }
         if (!intent.recipientQuery) {
@@ -1885,7 +1939,8 @@ export class FinSightSDK {
           this.emit({ type: 'transfer_auth_requested', preview: this.draft.preview });
           return await this.finishTurn({
             utterance,
-            replyText: `Please authenticate using your fingerprint or secure transaction PIN to authorise ${formatNaira(this.draft.preview.totalDebitKobo)} to ${this.draft.preview.recipientName}.`,
+            replyText: 'Select Review transfer to check the details. Enter your PIN only on the secure keypad.',
+            pauseAfterReply: true,
             nextState: 'awaiting_confirmation',
             isFallback: false,
             providerLabel: 'Deterministic Core',
@@ -1915,10 +1970,11 @@ export class FinSightSDK {
   ): Promise<AssistantTurnResult> {
     const beneficiaries = await this.banking.getBeneficiaries();
     const q = query.trim().toLowerCase();
+    if (!q) return this.advanceTransferDraft(startMs, speakReply);
+    const requestedBank = this.draft?.bankCode;
     const matches = beneficiaries.filter(
-      (b) =>
-        b.name.toLowerCase().includes(q) ||
-        (b.alias?.toLowerCase().includes(q) ?? false),
+      (b) => (!requestedBank || b.bankCode === requestedBank) && (
+        b.name.toLowerCase().includes(q) || (b.alias?.toLowerCase().includes(q) ?? false)),
     );
 
     if (matches.length === 0) {
@@ -1963,6 +2019,7 @@ export class FinSightSDK {
         startMs,
         speakReply,
         clarificationOptions: matches,
+        containsSensitiveInfo: true,
       });
     }
 
@@ -2036,6 +2093,7 @@ export class FinSightSDK {
     if (!this.draft?.amountKobo) {
       return await this.finishTurn({
         utterance: '',
+        containsSensitiveInfo: true,
         replyText: `Verified ${ben.name} at ${ben.bankName}. How much would you like to send?`,
         nextState: 'awaiting_clarification',
         isFallback: false,
@@ -2086,19 +2144,20 @@ export class FinSightSDK {
       startMs,
       speakReply,
       preview,
+      containsSensitiveInfo: true,
     });
   }
 
   private matchClarificationChoice(utterance: string, candidates: Beneficiary[]): Beneficiary | undefined {
-    const low = utterance.toLowerCase();
-    if (/\b(first|1|one)\b/.test(low) && candidates[0]) return candidates[0];
-    if (/\b(second|2|two)\b/.test(low) && candidates[1]) return candidates[1];
-    return candidates.find(
-      (c) =>
-        low.includes(c.name.toLowerCase()) ||
-        low.includes(c.bankName.toLowerCase()) ||
-        (c.alias ? low.includes(c.alias.toLowerCase()) : false),
-    );
+    const low = utterance.toLowerCase().trim().replace(/[.!?,]+$/, '');
+    const choice = low.match(/^(?:(?:the|number|option) )?(first|one|second|two|[1-9]\d?)(?: one)?$/)?.[1];
+    if (choice) {
+      const index = ['first', 'one'].includes(choice) ? 0 : ['second', 'two'].includes(choice) ? 1 : Number(choice) - 1;
+      return candidates[index];
+    }
+    const full = candidates.filter(c => low === c.name.toLowerCase());
+    const matches = full.length ? full : candidates.filter(c => low === c.bankName.toLowerCase() || low === c.alias?.toLowerCase());
+    return matches.length === 1 ? matches[0] : undefined;
   }
 
   private async handleValidatedLLMTools(
@@ -2107,51 +2166,44 @@ export class FinSightSDK {
     startMs: number,
     speakReply: boolean,
   ): Promise<AssistantTurnResult> {
-    for (const tool of llmRes.toolCalls) {
-      if (tool.name === 'getAccountBalance') {
-        return await this.handleDeterministicIntent({ type: 'check_balance' }, utterance, startMs, speakReply);
+    const calls = llmRes?.toolCalls;
+    const topic = getPublicFinanceTopic(utterance);
+    if (topic && Array.isArray(calls) && calls.length === 0 && isPublicExplanation(llmRes.replyText)) {
+      return this.finishTurn({
+        utterance, replyText: llmRes.replyText.trim(), nextState: 'completed',
+        isFallback: llmRes.isFallback === true, providerLabel: 'Financial education', startMs, speakReply,
+      });
+    }
+    // Only a single, shaped proposal may enter a local flow. The model never selects a route or confirms.
+    const tool = !topic && Array.isArray(calls) && calls.length === 1 ? calls[0] : undefined;
+    const args = tool?.args;
+    if (tool && args && typeof args === 'object' && !Array.isArray(args)) {
+      const keys = Object.keys(args);
+      if (tool.name === 'getAccountBalance' && keys.length === 0 && /\b(balance|funds)\b/i.test(utterance)) {
+        return this.handleDeterministicIntent({ type: 'check_balance' }, utterance, startMs, speakReply);
       }
-      if (tool.name === 'getTransactionHistory') {
-        return await this.handleDeterministicIntent(
-          { type: 'transaction_history', limit: Number(tool.args.limit) || 5 },
-          utterance,
-          startMs,
-          speakReply,
-        );
-      }
-      if (tool.name === 'prepareTransfer') {
-        const rawAmount = tool.args.amountNaira;
-        const amount = typeof rawAmount === 'number' || typeof rawAmount === 'string' ? String(rawAmount) : '';
-        const amountKobo = /^\d+(?:\.\d{1,2})?$/.test(amount)
-          ? parseSpokenNairaAmount(amount).amountKobo
-          : undefined;
-        const recipientQuery = typeof tool.args.recipientName === 'string' ? tool.args.recipientName : undefined;
-        if (amountKobo && recipientQuery) {
-          return await this.handleDeterministicIntent(
-            {
-              type: 'initiate_transfer',
-              amountKobo,
-              recipientQuery,
-            },
-            utterance,
-            startMs,
-            speakReply,
-          );
+      if (tool.name === 'getTransactionHistory' && keys.every(key => key === 'limit') &&
+          /\b(transactions?|history|payments?)\b/i.test(utterance)) {
+        const limit = args.limit ?? 5;
+        if (typeof limit === 'number' && Number.isInteger(limit) && limit >= 1 && limit <= 20) {
+          return this.handleDeterministicIntent({ type: 'transaction_history', limit }, utterance, startMs, speakReply);
         }
       }
-      if (tool.name === 'navigateToScreen' && typeof tool.args.screen === 'string') {
-        this.navigation?.navigate(tool.args.screen);
+      if (tool.name === 'prepareTransfer' && keys.length === 2) {
+        const { amountNaira, recipientName } = args;
+        const amount = typeof amountNaira === 'number' || typeof amountNaira === 'string' ? String(amountNaira) : '';
+        const amountKobo = /^\d{1,9}(?:\.\d{1,2})?$/.test(amount) ? parseSpokenNairaAmount(amount).amountKobo : undefined;
+        if (amountKobo && parseSpokenNairaAmount(utterance).amountKobo === amountKobo &&
+            typeof recipientName === 'string' && /^[\p{L}][\p{L} '-]{1,59}$/u.test(recipientName) &&
+            utterance.toLowerCase().includes(recipientName.toLowerCase())) {
+          return this.handleDeterministicIntent({ type: 'initiate_transfer', amountKobo, recipientQuery: recipientName },
+            utterance, startMs, speakReply);
+        }
       }
     }
-
-    return await this.finishTurn({
-      utterance,
-      replyText: llmRes.replyText,
-      nextState: 'completed',
-      isFallback: llmRes.isFallback,
-      providerLabel: llmRes.providerLabel,
-      startMs,
-      speakReply,
+    return this.finishTurn({
+      utterance, replyText: 'I could not verify that request. You can check your balance, view activity or start a transfer.',
+      nextState: 'completed', isFallback: true, providerLabel: 'Local fallback', startMs, speakReply,
     });
   }
 
@@ -2164,6 +2216,7 @@ export class FinSightSDK {
     startMs: number;
     speakReply: boolean;
     containsSensitiveInfo?: boolean;
+    pauseAfterReply?: boolean;
     preview?: TransferPreview;
     clarificationOptions?: Beneficiary[];
     transactions?: Transaction[];
@@ -2197,6 +2250,7 @@ export class FinSightSDK {
     });
 
     const shouldContinueListening =
+      !params.pauseAfterReply &&
       this.preferences.autoContinueListening &&
       !this.screenContext.requiresAuth &&
       (params.nextState === 'completed' ||

@@ -1,7 +1,8 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
+import { AccessibleButton, useFinSight } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
 import { formatNaira, nairaToKobo } from '@finsight/shared-types';
 import { bankingSimulator } from '../../src/lib/bankingClient.ts';
@@ -12,7 +13,7 @@ export default function SavingsGoalsScreen() {
   const { sdk, palette } = useFinSight();
   const [notice, setNotice] = useState('');
 
-  const { data: goals = [] } = useQuery({
+  const { data: goals = [], isError, refetch } = useQuery({
     queryKey: ['savings-goals'],
     queryFn: () => bankingSimulator.getSavingsGoals(),
   });
@@ -26,17 +27,22 @@ export default function SavingsGoalsScreen() {
   });
 
   const handleTopUp = async (goalId: string, title: string) => {
-    await bankingSimulator.contributeSavingsGoal(goalId, nairaToKobo('2000'), `save_${goalId}_${Date.now()}`);
-    await queryClient.invalidateQueries({ queryKey: ['savings-goals'] });
-    await queryClient.invalidateQueries({ queryKey: ['accounts'] });
-    await queryClient.invalidateQueries({ queryKey: ['transactions'] });
-    const msg = `Added ₦2,000.00 to ${title}.`;
-    setNotice(msg);
-    await sdk.coordinator.announce({ text: msg, priority: 'interrupt' });
+    try {
+      await bankingSimulator.contributeSavingsGoal(goalId, nairaToKobo('2000'), `save_${goalId}_${Date.now()}`);
+      const msg = `Recorded ₦2,000.00 toward ${title}.`;
+      setNotice(msg);
+      void sdk.coordinator.announce({ text: msg, priority: 'interrupt', containsSensitiveInfo: true });
+    } catch {
+      setNotice('Could not confirm the update. Refresh your goals before trying again.');
+    } finally {
+      await queryClient.invalidateQueries({ queryKey: ['savings-goals'] });
+    }
+
   };
 
   return (
-    <ScreenShell title="Savings goals" subtitle="Simulated savings progress tracking (not a live deposit product).">
+    <ScreenShell title="Savings goals" subtitle="Track savings progress. Adding progress does not debit your account.">
+      {isError ? <AccessibleButton label="Savings unavailable. Retry" onPress={() => void refetch()} /> : null}
       {goals.map((g) => {
         const pct = Math.min(100, Math.round((g.savedKobo / g.targetKobo) * 100));
         return (
@@ -49,14 +55,14 @@ export default function SavingsGoalsScreen() {
               <View style={[styles.fill, { width: `${pct}%`, backgroundColor: palette.brand }]} />
             </View>
             <AccessibleButton
-              label="Add ₦2,000.00 simulated top-up"
+              label="Record ₦2,000.00 of progress"
               variant="secondary"
               onPress={() => handleTopUp(g.id, g.title)}
             />
           </View>
         );
       })}
-      {notice ? <Text style={{ color: palette.brand, fontFamily: TYPOGRAPHY.uiSemiBold }}>{notice}</Text> : null}
+      {notice ? <Text accessibilityLiveRegion="polite" style={{ color: palette.brand, fontFamily: TYPOGRAPHY.uiSemiBold }}>{notice}</Text> : null}
     </ScreenShell>
   );
 }

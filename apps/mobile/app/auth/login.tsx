@@ -1,12 +1,13 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
+import React, { useCallback, useRef, useState } from 'react';
 import { Keyboard, Linking, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { CheckCircle, Fingerprint, Microphone, Stop, WarningCircle } from 'phosphor-react-native';
-import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
+import { AccessibleButton, useFinSight } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
 import { ACTIVE_LISTENING_STATES } from '@finsight/voice-engine';
 import { isSupabaseConfigured, supabase } from '../../src/lib/supabase.ts';
@@ -21,15 +22,7 @@ const loginSchema = z.object({
 
 type LoginForm = z.infer<typeof loginSchema>;
 
-function normalizeSpokenEmail(raw: string): string {
-  return raw
-    .trim()
-    .replace(/^(?:my email is|email is|it is|sign in with)\s+/i, '')
-    .replace(/\s+at\s+/gi, '@')
-    .replace(/\s+dot\s+/gi, '.')
-    .replace(/\s+/g, '')
-    .toLowerCase();
-}
+import { normalizeEmail } from '@finsight/accessibility-core';
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -39,6 +32,8 @@ export default function LoginScreen() {
   const enterDemoAccount = useAppStore((s) => s.enterDemoAccount);
   const signInUser = useAppStore((s) => s.signInUser);
 
+  const passwordFocus = useRef(false);
+  const autoStarted = useRef(false);
   const [bioMsg, setBioMsg] = useState('');
   const [voiceNote, setVoiceNote] = useState('');
   const [permissionDenied, setPermissionDenied] = useState(false);
@@ -52,11 +47,12 @@ export default function LoginScreen() {
     formState: { errors },
   } = useForm<LoginForm>({
     resolver: zodResolver(loginSchema),
-    defaultValues: { email: 'simon@finsight.demo', password: '' },
+    defaultValues: { email: '', password: '' },
   });
 
   const isListening = ACTIVE_LISTENING_STATES.has(voiceState);
-  const isBusy = voiceState === 'transcribing' || voiceState === 'processing' || voiceState === 'initializing';
+  const isBusy = voiceState === 'transcribing' || voiceState === 'processing' || voiceState === 'initializing' ||
+    voiceState === 'connecting' || voiceState === 'requesting_permission';
 
   useScreenContext({
     screenId: 'login',
@@ -72,8 +68,8 @@ export default function LoginScreen() {
   });
 
   const handleVoiceSignInGuidance = useCallback(async () => {
+    if (passwordFocus.current) return;
     Keyboard.dismiss();
-    setIsPasswordFocused(false);
     sdk.registerScreenContext({
       screenId: 'login',
       title: 'Welcome back',
@@ -123,7 +119,7 @@ export default function LoginScreen() {
             router.replace('/(tabs)');
             return;
           }
-          const email = normalizeSpokenEmail(text);
+          const email = normalizeEmail(text, true);
           if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
             setValue('email', email, { shouldValidate: true });
             const msg = `Set email to ${email}. Now tap the masked password box and type your password securely — microphone is paused for passwords.`;
@@ -131,7 +127,7 @@ export default function LoginScreen() {
             await sdk.coordinator.announce({ text: msg, priority: 'interrupt' });
             return;
           }
-          const helpMsg = `I heard "${text}". Say your email address, or say "Create account", "Forgot password", or "Explore demo".`;
+          const helpMsg = `Say your email address, or say "Create account", "Forgot password", or "Explore demo".`;
           setVoiceNote(helpMsg);
           await sdk.coordinator.announce({ text: helpMsg, priority: 'interrupt' });
         },
@@ -141,18 +137,26 @@ export default function LoginScreen() {
     }
   }, [enterDemoAccount, isListening, isSpeechCaptureAvailable, router, sdk, setValue]);
 
-  useEffect(() => {
-    if (params.voice === '1') {
+  const startGuide = useRef(handleVoiceSignInGuidance);
+  startGuide.current = handleVoiceSignInGuidance;
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    if (params.voice === '1' && !autoStarted.current && !passwordFocus.current && isSpeechCaptureAvailable) {
+      autoStarted.current = true;
       void (async () => {
         await sdk.coordinator.announce({
-          text: 'Welcome back to sign in. Say your email address, or enter your email and password below.',
-          priority: 'polite',
+          text: 'Say your email address. You will type your password privately.',
+          priority: 'interrupt',
         });
-        if (ttsProvider.waitForIdle) await ttsProvider.waitForIdle(10_000);
-        await handleVoiceSignInGuidance();
+        await ttsProvider.waitForIdle?.(10_000);
+        if (active && !passwordFocus.current) await startGuide.current();
       })();
     }
-  }, [handleVoiceSignInGuidance, params.voice, sdk]);
+    return () => {
+      active = false;
+      void sdk.suspendVoiceInteraction();
+    };
+  }, [isSpeechCaptureAvailable, params.voice, sdk]));
 
   const handleBiometricLogin = async () => {
     try {
@@ -178,7 +182,7 @@ export default function LoginScreen() {
   };
 
   return (
-    <ScreenShell showAssistantBar={false} title="Welcome back" subtitle="Sign in without visual CAPTCHA barriers.">
+    <ScreenShell showAssistantBar={false} title="Welcome back" subtitle="Use your registered email and password.">
       {/* Voice-assisted Sign-in Guidance (allows email & navigation; never captures passwords) */}
       <View
         style={[
@@ -263,7 +267,7 @@ export default function LoginScreen() {
             <TextInput
               value={value}
               onChangeText={onChange}
-              onFocus={() => setIsPasswordFocused(false)}
+              onFocus={() => { autoStarted.current = true; void sdk.suspendVoiceInteraction(); }}
               keyboardType="email-address"
               autoCapitalize="none"
               accessibilityLabel="Email address"
@@ -271,7 +275,7 @@ export default function LoginScreen() {
             />
           )}
         />
-        {errors.email ? <Text style={{ color: palette.errorText }}>{errors.email.message}</Text> : null}
+        {errors.email ? <Text accessibilityLiveRegion="assertive" style={{ color: palette.errorText }}>{errors.email.message}</Text> : null}
       </View>
 
       <View style={styles.field}>
@@ -284,10 +288,12 @@ export default function LoginScreen() {
               value={value}
               onChangeText={onChange}
               onFocus={() => {
+                passwordFocus.current = true;
+                autoStarted.current = true;
                 setIsPasswordFocused(true);
                 void sdk.suspendVoiceInteraction();
               }}
-              onBlur={() => setIsPasswordFocused(false)}
+              onBlur={() => { passwordFocus.current = false; setIsPasswordFocused(false); }}
               secureTextEntry
               placeholder="Enter password"
               placeholderTextColor={palette.muted}
@@ -296,7 +302,7 @@ export default function LoginScreen() {
             />
           )}
         />
-        {errors.password ? <Text style={{ color: palette.errorText }}>{errors.password.message}</Text> : null}
+        {errors.password ? <Text accessibilityLiveRegion="assertive" style={{ color: palette.errorText }}>{errors.password.message}</Text> : null}
       </View>
 
       {bioMsg ? <Text accessibilityLiveRegion="polite" style={{ color: palette.errorText }}>{bioMsg}</Text> : null}
@@ -305,6 +311,7 @@ export default function LoginScreen() {
         label={signingIn ? 'Signing in…' : 'Sign in'}
         disabled={signingIn}
         onPress={handleSubmit(async (d) => {
+          await sdk.suspendVoiceInteraction();
           setBioMsg('');
           if (isSupabaseConfigured() && supabase) {
             setSigningIn(true);
@@ -322,7 +329,7 @@ export default function LoginScreen() {
                 return;
               }
               const name = String(data.user.user_metadata?.full_name ?? data.user.email?.split('@')[0] ?? 'FinSight User');
-              signInUser(name, data.user.email ?? d.email, true);
+              signInUser(name, data.user.email ?? d.email, true, data.user.id);
               router.replace('/(tabs)');
               return;
             } catch (err) {
@@ -332,12 +339,11 @@ export default function LoginScreen() {
               setSigningIn(false);
             }
           }
-          signInUser('Simon Samuel', d.email, false);
-          router.replace('/(tabs)');
+          setBioMsg('Sign-in is unavailable in this offline build. Choose Explore demo.');
         })}
       />
       <AccessibleButton
-        label="Sign in with biometrics"
+        label="Unlock offline demo with biometrics"
         variant="secondary"
         leftIcon={<Fingerprint size={20} color={palette.ink} />}
         onPress={handleBiometricLogin}

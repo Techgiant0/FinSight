@@ -80,6 +80,8 @@ export class NairaTrustMockAdapter implements BankingAdapter {
     },
   ];
   private previews = new Map<string, TransferPreview>();
+  private sequence = 0;
+  private operationIds = new Map<string, string>();
   private idempotency = new Map<string, TransferResult>();
 
   public async getBanks(): Promise<BankInfo[]> {
@@ -139,6 +141,10 @@ export class NairaTrustMockAdapter implements BankingAdapter {
   public async prepareTransfer(request: TransferRequest): Promise<TransferPreview> {
     const amountKobo = parseBigIntKobo(request.amountKobo);
     const totalDebitKobo = amountKobo + this.feeKobo;
+    if (request.senderAccountId !== 'nt_acc_1' || amountKobo <= 0 || !/^\d{10}$/.test(request.recipientAccountNumber) ||
+        request.recipientBankCode === '999001' || !NIGERIAN_BANKS.some(bank => bank.code === request.recipientBankCode)) {
+      throw new FinSightError({ code: 'INVALID_INPUT', message: 'Check the partner account, bank and amount.' });
+    }
     if (totalDebitKobo > this.balanceKobo) {
       throw new FinSightError({
         code: 'INSUFFICIENT_BALANCE',
@@ -162,7 +168,7 @@ export class NairaTrustMockAdapter implements BankingAdapter {
       totalDebitKobo,
       narration,
     });
-    const id = `nt_conf_${Date.now()}`;
+    const id = `nt_conf_${Date.now()}_${++this.sequence}`;
     const preview: TransferPreview = {
       confirmationSessionId: id,
       snapshotHash,
@@ -179,11 +185,23 @@ export class NairaTrustMockAdapter implements BankingAdapter {
       warnings: [],
       state: 'awaiting_confirmation',
     };
-    this.previews.set(id, preview);
+    this.previews.set(id, { ...preview });
     return preview;
   }
 
+  public async invalidateConfirmation(id: string) {
+    this.previews.delete(id);
+  }
+
   public async executeTransfer(request: ConfirmedTransferRequest): Promise<TransferResult> {
+    if (request.authorization.method !== 'pin' || request.authorization.pin !== '1234') {
+      throw new FinSightError({ code: 'PIN_INVALID', message: 'Use the fictional partner demo PIN.' });
+    }
+    const operation = JSON.stringify([request.confirmationSessionId,request.snapshotHash]);
+    if (!request.idempotencyKey.trim() || (this.operationIds.has(request.idempotencyKey) &&
+        this.operationIds.get(request.idempotencyKey) !== operation)) {
+      throw new FinSightError({ code: 'INVALID_INPUT', message: 'Request key mismatch.' });
+    }
     const replay = this.idempotency.get(request.idempotencyKey);
     if (replay) return { ...replay, wasIdempotentReplay: true };
 
@@ -194,6 +212,11 @@ export class NairaTrustMockAdapter implements BankingAdapter {
         message: 'Invalid or modified confirmation snapshot',
       });
     }
+    if (Date.now() >= Date.parse(preview.expiresAtIso) || preview.totalDebitKobo > this.balanceKobo) {
+      throw new FinSightError({ code: 'CONFIRMATION_INVALIDATED', message: 'Review this partner transfer again.' });
+    }
+    this.previews.delete(request.confirmationSessionId);
+    this.operationIds.set(request.idempotencyKey, operation);
     this.balanceKobo -= preview.totalDebitKobo;
     const tx: Transaction = {
       id: `nt_tx_${Date.now()}`,

@@ -10,6 +10,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@expo-google-fonts/atkinson-hyperlegible": "^0.4.0",
+    "@expo-google-fonts/dm-sans": "^0.4.0",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },

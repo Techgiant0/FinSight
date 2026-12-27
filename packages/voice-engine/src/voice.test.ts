@@ -199,3 +199,19 @@ test('supports conversational interruptions, flow control, and expanded Nigerian
   assert.deepEqual(parseDeterministicCommand('How much go remain?'), { type: 'follow_up_remaining_balance' });
 });
 
+
+test('punctuated requests preserve amount and intent, rejecting ambiguous figures and account numbers', () => {
+  assert.equal(parseSpokenNairaAmount('₦5,000.50.').amountKobo, 500050);
+  assert.equal(parseSpokenNairaAmount('No be five thousand, na two thousand.').amountKobo, 200000);
+  assert.equal(parseSpokenNairaAmount('to 012 345 6789').amountKobo, undefined);
+  assert.equal(parseSpokenNairaAmount('2.555').amountKobo, undefined);
+  assert.equal(parseSpokenNairaAmount('-5000').amountKobo, undefined);
+  assert.equal(parseSpokenNairaAmount('100 or 200').amountKobo, undefined);
+  assert.equal(parseSpokenNairaAmount('five thousand, na -200').amountKobo, undefined);
+  assert.equal(parseDeterministicCommand('How much I get for my account?').type, 'check_balance');
+  assert.equal(parseDeterministicCommand('Wetin I fit do here?').type, 'what_can_i_do');
+  assert.equal(parseDeterministicCommand('Wetin remain for my account?').type, 'check_balance');
+  const incoming = parseDeterministicCommand('Who send me money?');
+  assert.ok(incoming.type === 'transaction_history' && incoming.direction === 'credit');
+  assert.equal(parseDeterministicCommand('How much I don spend this week?').type, 'spending_summary');
+});

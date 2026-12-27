@@ -60,6 +60,17 @@ Deno.serve(async (req) => {
     return jsonResponse({ code: 'INVALID_INPUT', message: 'Valid 4-digit PIN and idempotency key required' }, 400);
   }
 
+  const validText = (value: unknown, max: number) =>
+    typeof value === 'string' && value.trim().length > 0 && value.length <= max;
+  if ((correlationId != null && !validText(correlationId, 128)) ||
+      (action === 'transfer' && (!validText(body.confirmationSessionId, 128) ||
+       !validText(body.snapshotHash, 256) || (body.saveBeneficiary != null && typeof body.saveBeneficiary !== 'boolean'))) ||
+      (action === 'bill' && (!validText(body.accountId, 128) || !['airtime', 'data', 'electricity'].includes(body.kind) ||
+       !validText(body.providerName, 100) || !validText(body.customerIdentifier, 64) ||
+       (body.narration != null && (typeof body.narration !== 'string' || body.narration.length > 240)) ||
+       !Number.isSafeInteger(body.amountKobo) || body.amountKobo <= 0))) {
+    return jsonResponse({ code: 'INVALID_INPUT', message: 'Review transaction details and try again.' }, 400);
+  }
   const userId = authData.user.id;
   const verification = await verifyTransactionPin(adminClient, userId, pin, pepper);
   if (!verification.ok) {
@@ -120,6 +131,7 @@ Deno.serve(async (req) => {
       .from('confirmation_sessions')
       .select('payload')
       .eq('id', confirmationSessionId)
+      .eq('user_id', userId)
       .single();
 
     if (sess?.payload) {

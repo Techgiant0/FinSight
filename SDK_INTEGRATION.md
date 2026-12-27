@@ -53,18 +53,18 @@ export function App() {
 }
 ```
 
-## 3. Drop-In Accessibility Discovery, Persistent Dock & Guided Onboarding
+## 3. Accessible onboarding and screen context
 
-1. **First-Launch Discovery (`<FirstLaunchAccessibilityCard />`):** Mount on your welcome screen before sign-in/sign-up so blind and low-vision users immediately detect screen-reader status, play spoken orientation, and pick `voice_first`, `low_vision`, or `standard`.
-2. **Guided Onboarding (`AccessibleOnboardingEngine`):** Use for step-by-step accessible registration (`collect_name`, `collect_email` with `"at"`/`"dot"` normalization, `review_profile`, masked `create_password`).
-3. **Screen Awareness (`useScreenContext`):** Register every host screen's `screenId`, `title`, `summary`, `availableActions`, optional `nextStepHint`, `validationError`, and `requiresAuth`.
-4. **Persistent Assistant Dock (`<PersistentAssistantBar />`):** Mount **after** main screen content (below scroll views/footers) so TalkBack visits your screen heading and controls first, then reaches `Ask FinSight`, `Help`, `Full`, and typed/chip controls.
-5. **Post-Transaction Feedback:** Call `sdk.notifyTransferOutcome(result)` after transfer execution to trigger accessible spoken receipts and haptics.
+1. Offer voice guidance and a manual path before sign-in. The optional `FirstLaunchAccessibilityCard` is used by the fictional host.
+2. Use `AccessibleOnboardingEngine` to collect and review a name and email. Stop capture before every password, verification code and PIN.
+3. Register only the focused screen with `useScreenContext`. Include its title, summary, available actions, validation state and secure-entry flag. Set `requiresAuth` on secure screens.
+4. Keep the assistant entry clear of forms and navigation. The sample host accepts typed commands. A persistent dock is optional and is absent from both sample journeys.
+5. The host owns review, authorisation and execution. Call `sdk.notifyTransferOutcome(result)` after a confirmed outcome.
 
-## 4. Reference Partner Integration
-See [partner-demo.tsx](apps/mobile/app/partner-demo.tsx) and [NairaTrustAdapter.ts](packages/banking-simulator/src/NairaTrustAdapter.ts) (`₦245,000.00`, `₦25.00` fee, subset capabilities) demonstrating full third-party host integration including `<FirstLaunchAccessibilityCard />`, `<PersistentAssistantBar />`, and `notifyTransferOutcome`.
+## 4. Reference partner integration
 
+Run `npm run partner-demo` to start the mobile web preview. Choose **Explore demo → Profile → Help & diagnostics → Partner SDK demo (NairaTrust)**. The fictional host lives at `/partner-demo` inside the mobile application.
 
-## Verification from the audit branch
+[The host](apps/mobile/app/partner-demo.tsx) uses the shared provider, command parser, screen context, onboarding component and outcome feedback. [The adapter](packages/banking-simulator/src/NairaTrustAdapter.ts) owns a distinct fixture and a subset of banking capabilities. It uses a demo PIN and never settles FinSight funds. Simulate an unsupported command as well as a supported transfer.
 
-NairaTrust is an embedded fictional host at `/partner-demo`. Use the FinSight mobile app's welcome or profile entry instead of the stale root `partner-demo` npm script. The core accessibility, React Native bindings, voice engine and banking contracts contain no direct Supabase, Gemini SDK or application imports. The React Native layer has a generic network provider interface; the FinSight app supplies its endpoint and access-token callback. For a separate host, provide a banking adapter with owned data and explicit capabilities, supply speech providers, register the focused screen, and keep review, authorization and execution in host-controlled code. Exercise unsupported capabilities and recoverable errors before claiming external integration readiness.
+The shared core, React Native bindings, voice engine and banking contracts avoid direct Supabase, Gemini SDK and app imports. The app supplies endpoint and authentication callbacks. Partner branding, the command form and review UI belong to the host. This example demonstrates reuse inside one repository. External packaging, production integration and physical accessibility remain unverified.

@@ -1,3 +1,4 @@
+import { useScreenContext } from '../../src/lib/useFocusedScreen.ts';
 import React, { useMemo, useState } from 'react';
 import { ImageBackground, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -13,7 +14,6 @@ import {
   Eye,
   EyeSlash,
   Lightning,
-  Microphone,
   Moon,
   PhoneCall,
   PiggyBank,
@@ -27,10 +27,10 @@ import {
   AccessibleAmountText,
   AccessibleButton,
   useFinSight,
-  useScreenContext,
 } from '@finsight/accessibility-react-native';
 import { SPACING, TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
 import { koboToSpokenNaira } from '@finsight/shared-types';
+import { supabase } from '../../src/lib/supabase.ts';
 import { bankingSimulator } from '../../src/lib/bankingClient.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 import { AskFinSightPill } from '../../src/components/AskFinSightPill.tsx';
@@ -54,22 +54,41 @@ function getLagosGreeting(): string {
 
 export default function HomeDashboardScreen() {
   const router = useRouter();
-  const { sdk, palette, preferences, toggleTheme, updatePreferences, sendUtterance } = useFinSight();
+  const { sdk, palette, preferences, toggleTheme, updatePreferences } = useFinSight();
   const sizes = getScaledFontSizes(preferences);
   const userFullName = useAppStore((s) => s.userFullName);
-  const unreadCount = useAppStore((s) => s.notifications.filter((n) => !n.isRead).length);
+  const isDemo = useAppStore(s => s.isDemoSession);
+  const revision = useAppStore(s => s.sessionRevision);
+  const pinConfigured = useAppStore(s => s.pinConfigured);
+  const { data: hasPin, isError: pinCheckFailed, refetch: checkPin } = useQuery({
+    queryKey: ['pin-status', revision],
+    enabled: !isDemo && !pinConfigured,
+    queryFn: async () => {
+      if (!supabase) throw new Error('Offline');
+      const { data, error } = await supabase.rpc('has_transaction_pin');
+      if (error || typeof data !== 'boolean') throw new Error('PIN check failed');
+      return data;
+    },
+  });
+  const alerts = useAppStore(s => s.notifications);
+  const { data: cloudAlerts } = useQuery({
+    queryKey: ['notifications', revision],
+    queryFn: () => bankingSimulator.getNotifications(),
+    enabled: !isDemo,
+  });
+  const unreadCount = (isDemo ? alerts : cloudAlerts ?? []).filter(n => !n.isRead).length;
   const setSelectedTransaction = useAppStore((s) => s.setSelectedTransaction);
   const resetTransferDraft = useAppStore((s) => s.resetTransferDraft);
   const demoPreset = useAppStore((s) => s.demoPreset);
   const [copyBanner, setCopyBanner] = useState('');
 
-  const { data: accounts } = useQuery({
+  const { data: accounts, isPending, isError, refetch } = useQuery({
     queryKey: ['accounts', demoPreset],
     queryFn: () => bankingSimulator.getAccounts(),
   });
   const primaryAccount = accounts?.[0];
 
-  const { data: transactions } = useQuery({
+  const { data: transactions, isError: historyError, refetch: refreshHistory } = useQuery({
     queryKey: ['transactions', 'recent', demoPreset],
     queryFn: () => bankingSimulator.getTransactions({ limit: 3 }),
   });
@@ -112,7 +131,7 @@ export default function HomeDashboardScreen() {
     try {
       await Share.share({
         title: 'FinSight Simulated Account Details',
-        message: `FinSight Simulated Account (Demo Only)\nName: ${primaryAccount.accountName}\nBank: FinSight Simulated Bank (999001)\nAccount Number: ${primaryAccount.accountNumber}\nNote: Simulated funds only, not connected to real banking networks.`,
+        message: `FinSight Simulated Account (Demo Only)\nName: ${primaryAccount.accountName}\nBank: FinSight Simulated Bank (999001)\nAccount Number: ${primaryAccount.accountNumber}\nNote: ${isDemo ? 'Practice number only. Cannot receive transfers.' : 'Simulated funds only.'}`,
       });
     } catch {
       // Ignore user cancel
@@ -142,7 +161,7 @@ export default function HomeDashboardScreen() {
               onPress={() => router.push('/notifications')}
               accessible
               accessibilityRole="button"
-              accessibilityLabel={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ''}`}
+              accessibilityLabel={`${isLowVision ? 'Alerts. ' : ''}Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ''}`}
               style={styles.iconBtn}
             >
               <Bell size={22} color={palette.ink} />
@@ -155,7 +174,7 @@ export default function HomeDashboardScreen() {
               onPress={toggleTheme}
               accessible
               accessibilityRole="button"
-              accessibilityLabel={palette.mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              accessibilityLabel={`${isLowVision ? 'Theme. ' : ''}Switch to ${palette.mode === 'dark' ? 'light' : 'dark'} mode`}
               style={styles.iconBtn}
             >
               {palette.mode === 'dark' ? (
@@ -185,28 +204,38 @@ export default function HomeDashboardScreen() {
               Voice-First Quick Actions
             </Text>
             <Text style={{ color: palette.muted, fontSize: sizes.label, fontFamily: TYPOGRAPHY.uiRegular }}>
-              Tap any guided action or open Ask FinSight at the top.
+              For a voice-guided transfer, open Ask FinSight at the top.
             </Text>
             <AccessibleButton
               label="Hear my available balance"
               leftIcon={<SpeakerHigh size={20} color={palette.onBrand} />}
+              disabled={!primaryAccount}
               onPress={handleSpeakBalance}
             />
             <AccessibleButton
-              label="Start voice-guided transfer"
-              variant="accent"
-              leftIcon={<Microphone size={20} color={palette.onAccent} weight="fill" />}
-              onPress={() => router.push('/assistant')}
-            />
-            <AccessibleButton
-              label="Hear my last transactions"
+              label="Hear my recent activity"
               variant="secondary"
-              onPress={() => void sendUtterance('Read my last five transactions', true)}
+              disabled={!transactions || historyError}
+              onPress={() => sdk.coordinator.announce({
+                priority: 'interrupt',
+                text: transactions?.map(tx => {
+                  const incoming = tx.direction === 'credit';
+                  return `${incoming ? 'Credit from' : 'Debit to'} ${tx.counterpartyName}. ${koboToSpokenNaira(tx.amountKobo)}. ${tx.state}.`;
+                }).join(' ') || 'No transactions yet.',
+              })}
             />
           </View>
         ) : null}
 
+        {!isDemo && !pinConfigured && hasPin === false ? (
+          <AccessibleButton label="Finish setup. Create your transaction PIN" onPress={() => router.push('/auth/pin-setup')} />
+        ) : !isDemo && !pinConfigured && pinCheckFailed ? (
+          <AccessibleButton label="Could not check PIN setup. Retry" onPress={() => void checkPin()} />
+        ) : null}
         {/* Balance Card (Ocean Wave — simplified high-contrast background in Low-Vision) */}
+        {isError && primaryAccount ? <Text accessibilityRole="alert" style={{ color: palette.errorText }}>Connection lost. Showing the last known balance.</Text> : null}
+        {!primaryAccount ? isPending ? <Text style={{ color: palette.ink }}>Loading your account…</Text>
+          : <AccessibleButton label="Account unavailable. Retry" onPress={() => void refetch()} /> :
         <ImageBackground
           source={isLowVision ? undefined : require('../../assets/images/finsight-wave.png')}
           style={[styles.balanceCard, { backgroundColor: palette.balanceCardBg }]}
@@ -239,7 +268,7 @@ export default function HomeDashboardScreen() {
 
           <AccessibleAmountText
             testID="home-balance-amount"
-            kobo={primaryAccount?.availableBalanceKobo ?? 0}
+            kobo={primaryAccount.availableBalanceKobo}
             hidden={hidden}
             style={[styles.balanceAmount, { color: palette.balanceCardText, fontSize: sizes.balanceAmount }]}
           />
@@ -249,11 +278,11 @@ export default function HomeDashboardScreen() {
               onPress={handleCopyAccount}
               accessible
               accessibilityRole="button"
-              accessibilityLabel={`Simulated FinSight account number ${primaryAccount?.accountNumber ?? '0123456789'}. Tap to copy`}
+              accessibilityLabel={`FinSight Simulated · ${primaryAccount.accountNumber}. Tap to copy`}
               style={styles.accountRow}
             >
               <Text style={[styles.balanceSub, { color: palette.balanceCardSubtext, fontFamily: TYPOGRAPHY.uiRegular }]}>
-                FinSight Simulated · {primaryAccount?.accountNumber ?? '0123456789'}
+                FinSight Simulated · {primaryAccount.accountNumber}
               </Text>
               <Copy size={14} color={palette.balanceCardSubtext} />
             </Pressable>
@@ -268,21 +297,21 @@ export default function HomeDashboardScreen() {
               >
                 <ShareNetwork size={15} color={palette.balanceCardText} />
               </Pressable>
-              <Pressable
+              {!isVoiceFirst ? <Pressable
                 onPress={handleSpeakBalance}
                 accessible
                 accessibilityRole="button"
-                accessibilityLabel="Read balance aloud"
+                accessibilityLabel="Speak balance aloud"
                 style={styles.speakBalBtn}
               >
                 <SpeakerHigh size={16} color={palette.balanceCardText} />
                 <Text style={[styles.speakBalText, { color: palette.balanceCardText, fontFamily: TYPOGRAPHY.uiSemiBold }]}>
                   Speak
                 </Text>
-              </Pressable>
+              </Pressable> : null}
             </View>
           </View>
-        </ImageBackground>
+        </ImageBackground>}
 
         {copyBanner ? (
           <Text accessibilityLiveRegion="polite" style={[styles.copyNotice, { color: palette.brand, fontFamily: TYPOGRAPHY.uiMedium }]}>
@@ -362,9 +391,8 @@ export default function HomeDashboardScreen() {
           </Pressable>
         </View>
 
-        <Text style={[styles.eyebrow, { color: palette.muted, fontFamily: TYPOGRAPHY.uiRegular }]}>
-          Today, 25 November 2026
-        </Text>
+        {historyError ? <AccessibleButton label="Activity unavailable. Retry" onPress={() => void refreshHistory()} />
+          : transactions?.length === 0 ? <Text style={{ color: palette.ink }}>No transactions yet.</Text> : null}
 
         <View>
           {(transactions ?? []).map((tx) => (
@@ -399,6 +427,8 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   brandbar: {
+    flexWrap: 'wrap',
+    rowGap: 4,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -408,6 +438,7 @@ const styles = StyleSheet.create({
     letterSpacing: -1.2,
   },
   brandRight: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
@@ -418,7 +449,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     borderWidth: 1,
     marginRight: 4,
-    minHeight: 36,
+    minHeight: 48,
     justifyContent: 'center',
   },
   demoText: { fontSize: 11 },
@@ -484,6 +515,8 @@ const styles = StyleSheet.create({
   },
   balanceBottom: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
     alignItems: 'center',
     justifyContent: 'space-between',
   },
@@ -491,10 +524,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    minHeight: 36,
+    minHeight: 48,
   },
   balanceSub: { fontSize: 12 },
   speakBalBtn: {
+    minWidth: 48,
+    justifyContent: 'center',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
@@ -502,7 +537,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 8,
     backgroundColor: 'rgba(255,255,255,0.14)',
-    minHeight: 36,
+    minHeight: 48,
   },
   speakBalText: { fontSize: 12 },
   copyNotice: { fontSize: 13 },
@@ -515,6 +550,7 @@ const styles = StyleSheet.create({
   },
   actionCol: { flex: 1 },
   quickStrip: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     gap: 8,
   },
@@ -522,7 +558,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   quickItem: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 62,
     minHeight: 56,
     borderRadius: 10,
     alignItems: 'center',

@@ -11,6 +11,7 @@ import { bankingSimulator, setCloudBackendActive } from '../lib/bankingClient.ts
 import { supabase } from '../lib/supabase.ts';
 
 export interface AppNotification {
+  transactionId?: string;
   id: string;
   category: 'incoming' | 'outgoing' | 'failed' | 'security' | 'budget' | 'savings' | 'insight';
   title: string;
@@ -35,6 +36,7 @@ interface AppState {
   isAuthenticated: boolean;
   isDemoSession: boolean;
   sessionRevision: number;
+  cloudUserId: string | null;
   userFullName: string;
   userEmail: string;
   pinConfigured: boolean;
@@ -46,7 +48,7 @@ interface AppState {
   notifications: AppNotification[];
 
   enterDemoAccount: (preset?: DemoPreset) => void;
-  signInUser: (fullName: string, email: string, cloudSession?: boolean) => void;
+  signInUser: (fullName: string, email: string, cloudSession?: boolean, userId?: string) => void;
   signOutUser: () => void;
   clearSession: () => void;
   setPinConfigured: (configured: boolean) => void;
@@ -73,10 +75,11 @@ interface AppState {
 const INITIAL_NOTIFICATIONS: AppNotification[] = [
   {
     id: 'not_1',
+    transactionId: 'tx_demo_2',
     category: 'incoming',
     title: 'Incoming transfer received',
     body: 'Chidi Okafor sent ₦20,000.00 for Project payment.',
-    createdAtLabel: 'Today, 09:20',
+    createdAtLabel: '25 Nov 2026',
     isRead: false,
   },
   {
@@ -84,7 +87,7 @@ const INITIAL_NOTIFICATIONS: AppNotification[] = [
     category: 'budget',
     title: 'Food budget at 84%',
     body: 'You have used ₦18,400.00 of your ₦22,000.00 Food budget for November 2026.',
-    createdAtLabel: 'Yesterday',
+    createdAtLabel: '24 Nov 2026',
     isRead: false,
   },
   {
@@ -97,12 +100,12 @@ const INITIAL_NOTIFICATIONS: AppNotification[] = [
   },
 ];
 
-const emptyDraft = (): TransferDraftState => ({
-  selectedBank: NIGERIAN_BANKS[0]!,
+const emptyDraft = (registered = false): TransferDraftState => ({
+  selectedBank: NIGERIAN_BANKS.find(bank => bank.code === (registered ? '999001' : '058'))!,
   accountNumber: '',
   resolvedRecipient: null,
-  amountInput: '5000',
-  narration: 'Food',
+  amountInput: '',
+  narration: '',
   saveBeneficiary: false,
   preview: null,
   lastResult: null,
@@ -113,6 +116,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   isAuthenticated: false,
   isDemoSession: true,
   sessionRevision: 0,
+  cloudUserId: null,
   userFullName: 'Simon Samuel',
   userEmail: 'simon@finsight.demo',
   pinConfigured: true,
@@ -129,6 +133,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       isAuthenticated: true,
       isDemoSession: true,
+      cloudUserId: null,
+      biometricEnabled: false,
       sessionRevision: get().sessionRevision + 1,
       userFullName: 'Simon Samuel',
       userEmail: 'simon@finsight.demo',
@@ -140,19 +146,21 @@ export const useAppStore = create<AppState>((set, get) => ({
       notifications: INITIAL_NOTIFICATIONS,
     });
   },
-  signInUser: (fullName, email, cloudSession = false) => {
+  signInUser: (fullName, email, cloudSession = false, userId) => {
     const state = get();
     const userEmail = email || 'simon@finsight.demo';
-    const sameSession = state.isAuthenticated && state.isDemoSession === !cloudSession && state.userEmail === userEmail;
+    const sameSession = state.isAuthenticated && state.isDemoSession === !cloudSession && state.userEmail === userEmail && state.cloudUserId === (userId ?? null);
     setCloudBackendActive(cloudSession);
     set({
       isAuthenticated: true,
       isDemoSession: !cloudSession,
+      cloudUserId: userId ?? null,
       userFullName: fullName || 'Simon Samuel',
       userEmail,
       ...(sameSession ? {} : {
         sessionRevision: state.sessionRevision + 1,
-        transferDraft: emptyDraft(),
+        biometricEnabled: false, pinConfigured: !cloudSession, simulateNextFailure: false,
+        transferDraft: emptyDraft(cloudSession),
         selectedTransaction: null,
         notifications: cloudSession ? [] : INITIAL_NOTIFICATIONS,
       }),
@@ -160,14 +168,17 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   signOutUser: () => {
     get().clearSession();
-    void supabase?.auth.signOut();
+    void supabase?.auth.signOut({ scope: 'local' });
   },
   clearSession: () => {
     if (!get().isAuthenticated) return;
     setCloudBackendActive(false);
     set({
       isAuthenticated: false,
+      userEmail: '', userFullName: '', pinConfigured: false,
       isDemoSession: true,
+      cloudUserId: null,
+      biometricEnabled: false,
       sessionRevision: get().sessionRevision + 1,
       transferDraft: emptyDraft(),
       selectedTransaction: null,
@@ -182,20 +193,26 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   resetDemoData: async (preset) => {
     const target = preset ?? 'demo';
+    const revision = get().sessionRevision;
     await bankingSimulator.reset(target);
+    if (get().sessionRevision !== revision) return;
     set({
       demoPreset: target,
       simulateNextFailure: false,
-      transferDraft: emptyDraft(),
-      notifications: INITIAL_NOTIFICATIONS,
+      selectedTransaction: null,
+      transferDraft: emptyDraft(!get().isDemoSession),
+      notifications: get().isDemoSession ? INITIAL_NOTIFICATIONS : [],
     });
   },
 
   setSelectedTransaction: (selectedTransaction) => set({ selectedTransaction }),
   setSelectedBank: (selectedBank) =>
-    set((s) => ({ transferDraft: { ...s.transferDraft, selectedBank, resolvedRecipient: null, preview: null } })),
+    set((s) => ({ transferDraft: {
+      ...s.transferDraft, selectedBank, resolvedRecipient: null, preview: null, saveBeneficiary: false,
+      accountNumber: selectedBank.code === s.transferDraft.selectedBank.code ? s.transferDraft.accountNumber : '',
+    } })),
   setAccountNumber: (accountNumber) =>
-    set((s) => ({ transferDraft: { ...s.transferDraft, accountNumber, preview: null } })),
+    set((s) => ({ transferDraft: { ...s.transferDraft, accountNumber, resolvedRecipient: null, preview: null } })),
   setResolvedRecipient: (resolvedRecipient) =>
     set((s) => ({ transferDraft: { ...s.transferDraft, resolvedRecipient } })),
   setAmountInput: (amountInput) =>
@@ -210,7 +227,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({ transferDraft: { ...s.transferDraft, lastResult } })),
   setLastFailureReason: (lastFailureReason) =>
     set((s) => ({ transferDraft: { ...s.transferDraft, lastFailureReason } })),
-  resetTransferDraft: () => set({ transferDraft: emptyDraft() }),
+  resetTransferDraft: () => set({ transferDraft: emptyDraft(!get().isDemoSession) }),
 
   pushNotification: (n) =>
     set((s) => ({

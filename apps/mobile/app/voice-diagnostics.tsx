@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import { useScreenContext } from '../src/lib/useFocusedScreen.ts';
+import { useFocusEffect } from 'expo-router';
+import React, { useCallback, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
+import { AccessibleButton, useFinSight } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
 import { ScreenShell } from '../src/components/ScreenShell.tsx';
 import { probeOnboardingTokenHealth, sttProvider } from '../src/lib/bankingClient.ts';
@@ -19,9 +21,15 @@ export default function VoiceDiagnosticsScreen() {
     availableActions: ['Probe speech services', 'Test microphone permission', 'Test voice capture', 'Copy diagnostics'],
   });
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
+    setTestingCapture(false);
+    setStatusMessage('');
     void sdk.probeSpeechDiagnostics();
-  }, [sdk]);
+    return () => {
+      void sdk.suspendVoiceInteraction();
+      sttProvider.setForcedMode?.('auto');
+    };
+  }, [sdk]));
 
   const handleProbe = async () => {
     setStatusMessage('Probing Android speech services and microphone permission…');
@@ -62,7 +70,7 @@ export default function VoiceDiagnosticsScreen() {
           setTestingCapture(false);
           sttProvider.setForcedMode('auto');
           setStatusMessage(`Captured & transcribed: "${transcript}"`);
-          await sdk.coordinator.announce({ text: `Heard: ${transcript}`, priority: 'polite' });
+          await sdk.coordinator.announce({ text: 'Test recording captured.', priority: 'polite' });
         },
         onError: (err) => {
           setTestingCapture(false);
