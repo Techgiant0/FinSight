@@ -71,8 +71,7 @@ export default function WelcomeScreen() {
 
         {screenReaderActive ? (
           <View
-            accessible
-            accessibilityRole="summary"
+            accessible={false}
             style={[
               styles.talkbackIntro,
               {
@@ -89,7 +88,7 @@ export default function WelcomeScreen() {
               </Text>
             </View>
             <Text style={{ color: palette.muted, fontSize: sizes.body - 1, lineHeight: 21, fontFamily: TYPOGRAPHY.uiRegular }}>
-              FinSight works naturally with TalkBack. You can set up your account step by step by voice or keypad.
+Choose voice guidance or use the keyboard. Passwords and PINs are always typed.
             </Text>
             <AccessibleButton
               label="Guide me by voice"
@@ -178,7 +177,7 @@ export default function WelcomeScreen() {
                   onPress={() => updatePreferences({ preferredLanguage: code })}
                   accessible
                   accessibilityRole="radio"
-                  accessibilityState={{ selected: active }}
+                  accessibilityState={{ checked: active }}
                   accessibilityLabel={`Prefer ${label}`}
                   style={[
                     styles.langChip,
@@ -218,9 +217,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   brandbar: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     minHeight: TOUCH_TARGETS.minControlHeight,
   },
   wordmark: {
@@ -280,7 +281,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   langChip: {
-    minHeight: 38,
+    minHeight: TOUCH_TARGETS.minControlHeight,
     paddingHorizontal: 14,
     borderRadius: 999,
     borderWidth: 1,

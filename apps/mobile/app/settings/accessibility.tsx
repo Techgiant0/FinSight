@@ -43,7 +43,7 @@ export default function AccessibilitySettingsScreen() {
               onPress={() => updatePreferences({ interactionMode: mode })}
               accessible
               accessibilityRole="radio"
-              accessibilityState={{ selected: active }}
+              accessibilityState={{ checked: active }}
               style={[
                 styles.modeBtn,
                 {

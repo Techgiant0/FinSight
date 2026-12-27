@@ -122,7 +122,7 @@ router.push('/transfer/recipient');
               onPress={() => setSelectedBank(b)}
               accessible
               accessibilityRole="radio"
-              accessibilityState={{ selected: isSelected }}
+              accessibilityState={{ checked: isSelected }}
               accessibilityLabel={`${b.shortName}, ${b.name}`}
               style={[
                 styles.bankRow,

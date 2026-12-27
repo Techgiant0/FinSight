@@ -331,6 +331,25 @@ describe('FinSight Android Voice Blocker Regression Tests', () => {
     dismissSpy.mockRestore();
   });
 
+  it('can register manually without voice and catches a mismatched password before signup', async () => {
+    mockSearchParams = {};
+    const { getByLabelText, getByText } = await render(
+      <FinSightProvider config={{ bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }), ttsProvider: makeSilentTts() }}>
+        <GuidedRegisterScreen />
+      </FinSightProvider>,
+    );
+    await fireEvent.press(getByLabelText('Continue manually'));
+    await fireEvent.changeText(getByLabelText('Full name input'), 'Ada Okoro');
+    await fireEvent.press(getByLabelText('Continue'));
+    await fireEvent.changeText(getByLabelText('Email address input'), 'ada@example.invalid');
+    await fireEvent.press(getByLabelText('Continue'));
+    await fireEvent.press(getByLabelText('Confirm & set password'));
+    await fireEvent.changeText(getByLabelText('Create password, minimum 8 characters'), 'ExampleOnly1');
+    await fireEvent.changeText(getByLabelText('Confirm password'), 'ExampleOnly2');
+    await fireEvent.press(getByLabelText('Create account'));
+    expect(getByText(/Passwords do not match/)).toBeTruthy();
+  });
+
   it('auto-triggers unified voice onboarding on ?voice=1, supports multi-turn conversation, and locks password step', async () => {
     mockSearchParams = { voice: '1' };
     let capturedHandlers: STTCallbacks | null = null;
@@ -365,22 +384,12 @@ describe('FinSight Android Voice Blocker Regression Tests', () => {
 
     await waitFor(() => expect(listenCalls).toBeGreaterThanOrEqual(1));
 
-    // Advance voice onboarding cleanly until review_profile -> Create password step
-    await act(async () => {
-      await capturedHandlers!.onFinalResult('Create an account');
-    });
-    await act(async () => {
-      await capturedHandlers!.onFinalResult('Chinedu Okafor');
-    });
-    await act(async () => {
-      await capturedHandlers!.onFinalResult('Yes');
-    });
-    await act(async () => {
-      await capturedHandlers!.onFinalResult('chinedu at example dot com');
-    });
-    await act(async () => {
-      await capturedHandlers!.onFinalResult('Yes');
-    });
+    // Each reply must come from a newly opened microphone, never a stale callback.
+    const answers = ['Create an account', 'Chinedu Okafor', 'Yes', 'chinedu at example dot com', 'Yes'];
+    for (const [index, answer] of answers.entries()) {
+      await waitFor(() => expect(listenCalls).toBe(index + 1));
+      await act(async () => { await capturedHandlers!.onFinalResult(answer); });
+    }
 
     // Advance manually to password creation step where voice MUST shut down completely
     await fireEvent.press(getByLabelText('Confirm & set password'));

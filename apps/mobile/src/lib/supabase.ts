@@ -76,6 +76,33 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured()
     })
   : null;
 
+// Recovery links must not inherit an unrelated signed-in user or grant banking
+// access. Only the PKCE verifier needs to survive the email app round trip.
+export function createRecoveryClient() {
+  const memory = new Map<string, string>();
+  return isSupabaseConfigured() ? createClient(supabaseUrl, supabaseAnonKey, {
+    auth: {
+      storageKey: 'finsight-recovery',
+      flowType: 'pkce',
+      detectSessionInUrl: false,
+      autoRefreshToken: false,
+      persistSession: true,
+      storage: {
+        getItem: async key => key.endsWith('-code-verifier')
+          ? ChunkedSecureStoreAdapter.getItem(key) : memory.get(key) ?? null,
+        setItem: async (key, value) => {
+          if (key.endsWith('-code-verifier')) return ChunkedSecureStoreAdapter.setItem(key, value);
+          memory.set(key, value);
+        },
+        removeItem: async key => {
+          if (key.endsWith('-code-verifier')) return ChunkedSecureStoreAdapter.removeItem(key);
+          memory.delete(key);
+        },
+      },
+    },
+  }) : null;
+}
+
 export function getEdgeFunctionUrl(fnName: string): string {
   if (!supabaseUrl) return '';
   return `${supabaseUrl.replace(/\/$/, '')}/functions/v1/${fnName}`;

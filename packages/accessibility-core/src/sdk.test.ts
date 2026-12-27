@@ -683,3 +683,14 @@ test('continuous conversation handles mute/unmute, interruption, capped error re
   assert.equal(sdk.voiceStateMachine.getState(), 'session_ended');
   await sdk.dispose();
 });
+
+test('manual and spoken registration preserve Nigerian names, reject invalid addresses and confirm edits', () => {
+  const form = new AccessibleOnboardingEngine({includeWelcomeIntro:true});
+  assert.equal(form.submitSpokenOrTypedStep('Adé Test').step,'collect_email');
+  assert.equal(form.submitSpokenOrTypedStep('some name@example.com').step,'collect_email');
+  assert.equal(form.submitVoiceAnswer('ade plus test at example dot com.').email,'ade+test@example.com');
+  assert.equal(form.submitVoiceAnswer('nora at example dot org').email,'nora@example.org');
+  assert.equal(form.submitVoiceAnswer('Yes').step,'review_profile');
+  assert.equal(form.submitSpokenOrTypedStep('confirm').step,'create_password');
+  assert.equal(form.submitVoiceAnswer('ignored').step,'create_password');
+});

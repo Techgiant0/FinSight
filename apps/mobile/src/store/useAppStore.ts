@@ -35,6 +35,7 @@ interface AppState {
   isAuthenticated: boolean;
   isDemoSession: boolean;
   sessionRevision: number;
+  cloudUserId: string | null;
   userFullName: string;
   userEmail: string;
   pinConfigured: boolean;
@@ -46,7 +47,7 @@ interface AppState {
   notifications: AppNotification[];
 
   enterDemoAccount: (preset?: DemoPreset) => void;
-  signInUser: (fullName: string, email: string, cloudSession?: boolean) => void;
+  signInUser: (fullName: string, email: string, cloudSession?: boolean, userId?: string) => void;
   signOutUser: () => void;
   clearSession: () => void;
   setPinConfigured: (configured: boolean) => void;
@@ -113,6 +114,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   isAuthenticated: false,
   isDemoSession: true,
   sessionRevision: 0,
+  cloudUserId: null,
   userFullName: 'Simon Samuel',
   userEmail: 'simon@finsight.demo',
   pinConfigured: true,
@@ -129,6 +131,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       isAuthenticated: true,
       isDemoSession: true,
+      cloudUserId: null,
+      biometricEnabled: false,
       sessionRevision: get().sessionRevision + 1,
       userFullName: 'Simon Samuel',
       userEmail: 'simon@finsight.demo',
@@ -140,18 +144,20 @@ export const useAppStore = create<AppState>((set, get) => ({
       notifications: INITIAL_NOTIFICATIONS,
     });
   },
-  signInUser: (fullName, email, cloudSession = false) => {
+  signInUser: (fullName, email, cloudSession = false, userId) => {
     const state = get();
     const userEmail = email || 'simon@finsight.demo';
-    const sameSession = state.isAuthenticated && state.isDemoSession === !cloudSession && state.userEmail === userEmail;
+    const sameSession = state.isAuthenticated && state.isDemoSession === !cloudSession && state.userEmail === userEmail && state.cloudUserId === (userId ?? null);
     setCloudBackendActive(cloudSession);
     set({
       isAuthenticated: true,
       isDemoSession: !cloudSession,
+      cloudUserId: userId ?? null,
       userFullName: fullName || 'Simon Samuel',
       userEmail,
       ...(sameSession ? {} : {
         sessionRevision: state.sessionRevision + 1,
+        biometricEnabled: false, pinConfigured: !cloudSession, simulateNextFailure: false,
         transferDraft: emptyDraft(),
         selectedTransaction: null,
         notifications: cloudSession ? [] : INITIAL_NOTIFICATIONS,
@@ -160,14 +166,17 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   signOutUser: () => {
     get().clearSession();
-    void supabase?.auth.signOut();
+    void supabase?.auth.signOut({ scope: 'local' });
   },
   clearSession: () => {
     if (!get().isAuthenticated) return;
     setCloudBackendActive(false);
     set({
       isAuthenticated: false,
+      userEmail: '', userFullName: '', pinConfigured: false,
       isDemoSession: true,
+      cloudUserId: null,
+      biometricEnabled: false,
       sessionRevision: get().sessionRevision + 1,
       transferDraft: emptyDraft(),
       selectedTransaction: null,

@@ -3,7 +3,7 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { AccessibleButton, useFinSight, useScreenContext } from '@finsight/accessibility-react-native';
 import { TYPOGRAPHY } from '@finsight/design-system';
-import { isSupabaseConfigured, PASSWORD_RECOVERY_REDIRECT, supabase } from '../../src/lib/supabase.ts';
+import { isSupabaseConfigured, PASSWORD_RECOVERY_REDIRECT, createRecoveryClient } from '../../src/lib/supabase.ts';
 import { ScreenShell } from '../../src/components/ScreenShell.tsx';
 
 export default function ForgotPasswordScreen() {
@@ -31,6 +31,7 @@ export default function ForgotPasswordScreen() {
       setError('Enter a valid email address first.');
       return;
     }
+    const supabase = createRecoveryClient();
     if (!cloudConfigured || !supabase) {
       setError('Password recovery requires a cloud account.');
       return;
@@ -51,7 +52,7 @@ export default function ForgotPasswordScreen() {
   };
 
   return (
-    <ScreenShell showAssistantBar={false} title="Recover password" subtitle="Enter your email address to receive an accessible reset link.">
+    <ScreenShell showAssistantBar={false} title="Recover password" subtitle="Request a reset link. Open the link on this phone.">
       <View style={styles.field}>
         <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiMedium }}>Email address</Text>
         <TextInput

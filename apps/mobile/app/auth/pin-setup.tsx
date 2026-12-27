@@ -12,6 +12,7 @@ export default function PinSetupScreen() {
   const { sdk, palette } = useFinSight();
   const setPinConfigured = useAppStore((s) => s.setPinConfigured);
   const [pin, setPin] = useState('');
+  const [first, setFirst] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -28,12 +29,25 @@ export default function PinSetupScreen() {
   const handleSave = async () => {
     if (pin.length !== 4 || saving) return;
     setError('');
+    if (!first) {
+      setFirst(pin);
+      setPin('');
+      return;
+    }
+    if (pin !== first) {
+      setFirst('');
+      setPin('');
+      setError('PINs did not match. Choose a PIN again.');
+      return;
+    }
     setSaving(true);
     try {
       await bankingSimulator.setupTransactionPin(pin);
       setPinConfigured(true);
       void sdk.coordinator.announce({ text: 'Transaction PIN saved securely.', priority: 'interrupt' });
-      router.push('/auth/onboarding');
+      setPin('');
+      setFirst('');
+      router.replace('/auth/onboarding');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save PIN.');
     } finally {
@@ -43,17 +57,20 @@ export default function PinSetupScreen() {
 
   return (
     <ScreenShell showAssistantBar={false}
-      title="Set transaction PIN"
-      subtitle="Choose 4 demo digits (e.g. 1234). Never use a real bank PIN."
+      title={first ? 'Confirm transaction PIN' : 'Set transaction PIN'}
+      subtitle={first ? 'Enter the same four digits again.' : 'Choose four digits for this simulation. Never use your real bank PIN.'}
       footer={
         <AccessibleButton
-          label={saving ? 'Saving PIN…' : 'Save PIN & personalise'}
+          label={saving ? 'Saving PIN…' : first ? 'Save PIN & personalise' : 'Continue'}
           disabled={pin.length !== 4 || saving}
           onPress={handleSave}
         />
       }
     >
-      <View accessible accessibilityLabel={`${pin.length} of 4 PIN digits entered`} style={styles.pinRow}>
+      <Text accessibilityLiveRegion="polite" style={{ color: palette.ink }}>
+        {first ? 'Confirm your PIN' : 'Choose your PIN'} · {pin.length} of 4 digits entered
+      </Text>
+      <View accessible={false} importantForAccessibility="no-hide-descendants" accessibilityLabel={`${pin.length} of 4 PIN digits entered`} style={styles.pinRow}>
         {[0, 1, 2, 3].map((i) => (
           <View key={i} style={[styles.pinBox, { borderColor: palette.line }]}>
             <Text style={{ color: palette.ink, fontSize: 28 }}>{pin.length > i ? '•' : ''}</Text>

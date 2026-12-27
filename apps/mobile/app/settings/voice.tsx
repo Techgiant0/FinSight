@@ -74,7 +74,7 @@ export default function VoiceSettingsScreen() {
               onPress={() => updatePreferences({ preferredLanguage: code })}
               accessible
               accessibilityRole="radio"
-              accessibilityState={{ selected: active }}
+              accessibilityState={{ checked: active }}
               accessibilityLabel={label}
               style={[
                 styles.langBtn,
@@ -126,7 +126,7 @@ export default function VoiceSettingsScreen() {
               onPress={() => updatePreferences({ speechRate: Number(rate) })}
               accessible
               accessibilityRole="radio"
-              accessibilityState={{ selected: active }}
+              accessibilityState={{ checked: active }}
               accessibilityLabel={`Speech speed ${String(label)}`}
               style={[
                 styles.langBtn,
@@ -229,7 +229,7 @@ export default function VoiceSettingsScreen() {
                 onPress={() => updatePreferences({ preferredVoiceId: v.identifier })}
                 accessible
                 accessibilityRole="radio"
-                accessibilityState={{ selected }}
+                accessibilityState={{ checked: selected }}
                 accessibilityLabel={`${v.name}, locale ${v.language}`}
                 style={[
                   styles.voiceItem,

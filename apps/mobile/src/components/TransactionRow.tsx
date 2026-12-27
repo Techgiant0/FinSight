@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ArrowDownLeft, ArrowUpRight } from 'phosphor-react-native';
 import type { Transaction } from '@finsight/banking-contracts';
 import { useFinSight, AccessibleAmountText } from '@finsight/accessibility-react-native';
@@ -23,7 +23,7 @@ export function TransactionRow({ transaction, onPress }: TransactionRowProps) {
       onPress={() => onPress(transaction)}
       accessible
       accessibilityRole="button"
-      accessibilityLabel={`${directionVerb} ${koboToSpokenNaira(transaction.amountKobo)} ${isIncoming ? 'from' : 'to'} ${transaction.counterpartyName}. ${statusLabel}.`}
+      accessibilityLabel={Platform.OS === 'web' ? undefined : `${directionVerb} ${koboToSpokenNaira(transaction.amountKobo)} ${isIncoming ? 'from' : 'to'} ${transaction.counterpartyName}. ${statusLabel}.`}
       accessibilityHint="Opens transaction details and receipt"
       style={({ pressed }) => [
         styles.row,

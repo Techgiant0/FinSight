@@ -22,6 +22,7 @@ export function NumericKeypad({ value, onChange, secure = false, maxLength }: Nu
       return;
     }
     if (key === '.' && value.includes('.')) return;
+    if (!secure && value.includes('.') && (value.split('.')[1]?.length ?? 0) >= 2) return;
     if (value.length >= limit) return;
     onChange(`${value}${key}`);
   };
@@ -65,16 +66,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 9,
+    justifyContent: 'space-between',
     marginTop: 8,
   },
   key: {
-    width: '31.3%',
+    width: '30%',
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
   keySpacer: {
-    width: '31.3%',
+    width: '30%',
     minHeight: TOUCH_TARGETS.keypadKeyHeight,
   },
   keyText: {

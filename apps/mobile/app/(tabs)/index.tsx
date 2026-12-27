@@ -31,6 +31,7 @@ import {
 } from '@finsight/accessibility-react-native';
 import { SPACING, TOUCH_TARGETS, TYPOGRAPHY, getScaledFontSizes } from '@finsight/design-system';
 import { koboToSpokenNaira } from '@finsight/shared-types';
+import { supabase } from '../../src/lib/supabase.ts';
 import { bankingSimulator } from '../../src/lib/bankingClient.ts';
 import { useAppStore } from '../../src/store/useAppStore.ts';
 import { AskFinSightPill } from '../../src/components/AskFinSightPill.tsx';
@@ -59,6 +60,17 @@ export default function HomeDashboardScreen() {
   const userFullName = useAppStore((s) => s.userFullName);
   const isDemo = useAppStore(s => s.isDemoSession);
   const revision = useAppStore(s => s.sessionRevision);
+  const pinConfigured = useAppStore(s => s.pinConfigured);
+  const { data: hasPin, isError: pinCheckFailed, refetch: checkPin } = useQuery({
+    queryKey: ['pin-status', revision],
+    enabled: !isDemo && !pinConfigured,
+    queryFn: async () => {
+      if (!supabase) throw new Error('Offline');
+      const { data, error } = await supabase.rpc('has_transaction_pin');
+      if (error || typeof data !== 'boolean') throw new Error('PIN check failed');
+      return data;
+    },
+  });
   const alerts = useAppStore(s => s.notifications);
   const { data: cloudAlerts } = useQuery({
     queryKey: ['notifications', revision],
@@ -214,6 +226,11 @@ export default function HomeDashboardScreen() {
           </View>
         ) : null}
 
+        {!isDemo && !pinConfigured && hasPin === false ? (
+          <AccessibleButton label="Finish setup. Create your transaction PIN" onPress={() => router.push('/auth/pin-setup')} />
+        ) : !isDemo && !pinConfigured && pinCheckFailed ? (
+          <AccessibleButton label="Could not check PIN setup. Retry" onPress={() => void checkPin()} />
+        ) : null}
         {/* Balance Card (Ocean Wave — simplified high-contrast background in Low-Vision) */}
         {isError && primaryAccount ? <Text accessibilityRole="alert" style={{ color: palette.errorText }}>Connection lost. Showing the last known balance.</Text> : null}
         {!primaryAccount ? isPending ? <Text style={{ color: palette.ink }}>Loading your account…</Text>
@@ -260,7 +277,7 @@ export default function HomeDashboardScreen() {
               onPress={handleCopyAccount}
               accessible
               accessibilityRole="button"
-              accessibilityLabel={`Simulated FinSight account number ${primaryAccount.accountNumber}. Tap to copy`}
+              accessibilityLabel={`FinSight Simulated · ${primaryAccount.accountNumber}. Tap to copy`}
               style={styles.accountRow}
             >
               <Text style={[styles.balanceSub, { color: palette.balanceCardSubtext, fontFamily: TYPOGRAPHY.uiRegular }]}>
@@ -283,7 +300,7 @@ export default function HomeDashboardScreen() {
                 onPress={handleSpeakBalance}
                 accessible
                 accessibilityRole="button"
-                accessibilityLabel="Read balance aloud"
+                accessibilityLabel="Speak balance aloud"
                 style={styles.speakBalBtn}
               >
                 <SpeakerHigh size={16} color={palette.balanceCardText} />

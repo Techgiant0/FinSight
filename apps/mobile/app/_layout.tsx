@@ -49,6 +49,9 @@ function ThemedStack() {
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: palette.paper } }}>
         <Stack.Protected guard={authenticated}>
           <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="assistant" />
+          <Stack.Screen name="auth/onboarding" />
+          <Stack.Screen name="settings/index" />
           <Stack.Screen name="auth/pin-setup" />
           <Stack.Screen name="notifications" />
           <Stack.Screen name="receive" />
@@ -91,6 +94,7 @@ export default function RootLayout() {
   }, [cloud, sessionRevision]);
 
   const [savedPrefs, setSavedPrefs] = useState<Partial<AccessibilityPreferences> | undefined>(undefined);
+  const [authReady, setAuthReady] = useState(!supabase);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [fontsLoaded, fontError] = useFonts({
     DMSans_400Regular,
@@ -123,14 +127,15 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    if ((fontsLoaded || fontError) && prefsLoaded) {
+    if ((fontsLoaded || fontError) && prefsLoaded && authReady) {
       SplashScreen.hideAsync().catch(() => {});
     }
-  }, [fontsLoaded, fontError, prefsLoaded]);
+  }, [fontsLoaded, fontError, prefsLoaded, authReady]);
 
   useEffect(() => {
     if (!supabase) return;
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'INITIAL_SESSION') setAuthReady(true);
       const state = useAppStore.getState();
       if (event === 'PASSWORD_RECOVERY') {
         state.clearSession();
@@ -142,12 +147,18 @@ export default function RootLayout() {
           String(session.user.user_metadata?.full_name ?? session.user.email?.split('@')[0] ?? 'FinSight User'),
           session.user.email ?? '',
           true,
+          session.user.id,
         );
       } else if (event === 'SIGNED_OUT') {
         state.clearSession();
       }
     });
-    return () => sub.subscription.unsubscribe();
+    // Avoid hanging the splash if secure storage or session refresh stalls.
+    const timeout = setTimeout(() => setAuthReady(true), 8_000);
+    return () => {
+      clearTimeout(timeout);
+      sub.subscription.unsubscribe();
+    };
   }, []);
 
   const sdkConfig = useMemo(
@@ -190,7 +201,7 @@ export default function RootLayout() {
     [router, savedPrefs],
   );
 
-  if ((!fontsLoaded && !fontError) || !prefsLoaded) {
+  if ((!fontsLoaded && !fontError) || !prefsLoaded || !authReady) {
     return null;
   }
 
