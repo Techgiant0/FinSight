@@ -11,54 +11,60 @@ interface AppPreviewItem {
 const FEATURED_PREVIEWS: AppPreviewItem[] = [
   {
     src: '/screenshots/welcome.png',
-    title: 'Voice-guided first launch',
-    caption: 'Create an account with guided or manual setup, sign in, or explore the offline demo.',
-    alt: 'FinSight welcome screen showing Voice-guided setup, Continue with standard setup, and language selector.',
+    title: 'Start your way',
+    caption: 'Choose guided setup, create an account manually, sign in or explore the offline demo.',
+    alt: 'FinSight welcome screen with Accessibility, Guide me by voice and English or Pidgin options.',
   },
   {
     src: '/screenshots/assistant.png',
-    title: 'Voice assistant',
-    caption: 'Speak or tap Nigerian English and Pidgin requests to check activity or start a demo transfer.',
-    alt: 'FinSight conversational assistant with listening orb, sample Pidgin phrases, and Start voice conversation button.',
+    title: 'Speak or type',
+    caption: 'Ask about your balance in Nigerian English or Pidgin. You decide whether to hear financial details aloud.',
+    alt: 'Ask FinSight with Start voice conversation, Switch to text and a spoken privacy control.',
   },
   {
-    src: '/screenshots/transfer-receipt-zero.png',
-    title: 'FinSight zero-fee receipt',
-    caption: 'Completed FinSight demo transfer of ₦5,000.00 with a ₦0.00 fee and updated ₦123,450.00 balance.',
-    alt: 'FinSight transfer confirmation screen showing ₦5,000.00 sent to David Adeyemi via FinSight with a ₦0.00 fee and new balance of ₦123,450.00.',
+    src: '/screenshots/notifications.png',
+    title: 'See who paid you',
+    caption: 'Open an incoming payment alert to check its receipt, even after you sign back in.',
+    alt: 'In-app notification for a simulated ₦20,000 payment from Chidi Okafor with a View receipt link.',
   },
 ];
 
 const MORE_PREVIEWS: AppPreviewItem[] = [
   {
+    src: '/screenshots/low-vision.png',
+    title: 'Low-vision mode',
+    caption: 'Find everyday actions in a single column with larger controls.',
+    alt: 'Home with full-width Send money, Receive money and Buy Airtime and Data buttons.',
+  },
+  {
+    src: '/screenshots/voice-first.png',
+    title: 'Voice-first mode',
+    caption: 'Go straight to your balance or recent activity.',
+    alt: 'Voice-first quick actions for hearing your available balance or recent transactions.',
+  },
+  {
+    src: '/screenshots/correction.png',
+    title: 'Correct an amount',
+    caption: 'Change the amount or choose between people with the same name before reviewing a transfer.',
+    alt: 'A Pidgin conversation changes ₦5,000 to ₦2,000 and selects David Okafor from two saved recipients.',
+  },
+  {
+    src: '/screenshots/incoming.png',
+    title: 'Review a receipt',
+    caption: 'Listen to transaction details or share a readable receipt.',
+    alt: 'A simulated credit of ₦20,000 with Read receipt aloud and Share accessible receipt buttons.',
+  },
+  {
     src: '/screenshots/dashboard-dark.png',
     title: 'Ocean Rhythm dark mode',
-    caption: 'High-contrast charcoal and turquoise display for light-sensitive and low-vision users.',
-    alt: 'FinSight home screen in dark mode showing turquoise buttons and ₦123,440.00 simulated balance on a charcoal background.',
+    caption: 'Switch to a dark background with turquoise controls.',
+    alt: 'Dark home screen with a ₦128,450 simulated balance and recent activity.',
   },
   {
     src: '/screenshots/accessibility.png',
     title: 'Accessibility preferences',
-    caption: 'Switch between Standard, Low-vision and Voice-first modes, larger text, high contrast and spoken privacy.',
-    alt: 'FinSight accessibility preferences screen showing interaction modes and toggle switches.',
-  },
-  {
-    src: '/screenshots/insights.png',
-    title: 'Spending overview and budgets',
-    caption: 'Hear or read monthly simulated spending breakdowns across Food, Transport and Bills.',
-    alt: 'FinSight spending overview screen showing ₦47,800.00 total monthly demo spending and category bars.',
-  },
-  {
-    src: '/screenshots/transfer-banks.png',
-    title: 'Simulated bank selection',
-    caption: 'Choose FinSight for ₦0.00 fee demo transfers or select from simulated commercial bank fixtures.',
-    alt: 'FinSight bank selection screen listing saved beneficiaries, FinSight with zero fee, and simulated Nigerian banks.',
-  },
-  {
-    src: '/screenshots/transfer-receipt.png',
-    title: 'Simulated GTBank receipt (₦10 fee example)',
-    caption: 'Separate simulated commercial-bank example showing a ₦5,000.00 GTBank transfer with a ₦10.00 demo fee.',
-    alt: 'FinSight simulated GTBank receipt showing ₦5,000.00 sent to Amina Yusuf with a ₦10.00 fee.',
+    caption: 'Choose your preferred text size, contrast, motion, vibration and speech settings.',
+    alt: 'Accessibility settings with Low-vision mode selected.',
   },
 ];
 
@@ -204,23 +210,31 @@ export function App() {
         <section id="top" className="hero">
           <div className="container hero-grid">
             <div className="hero-copy">
-              <span className="eyebrow">Android demo</span>
+              <span className="eyebrow">Android · v{RELEASE_CONFIG.version}</span>
               <h1>Banking beyond sight.</h1>
               <p className="lead hero-lead">
-                FinSight is an Android banking demo designed for blind and low-vision Nigerians. Check your balance,
-                hear your recent activity and practise sending money using Nigerian English or Pidgin.
+                Designed for blind and low-vision Nigerians. Speak or type in Nigerian English or Pidgin to check
+                your balance, send simulated money and find out who paid you.
               </p>
 
               <div className="cta-row">
-                <a href="#download" className="btn btn-primary">
-                  Download for Android
+                <a
+                  className="btn btn-primary"
+                  href={RELEASE_CONFIG.apkDownloadUrl}
+                  download={RELEASE_CONFIG.apkFileName}
+                  aria-describedby="hero-apk"
+                >
+                  Download Android APK
                 </a>
                 <a href="#how-it-works" className="btn btn-secondary">
                   See how it works
                 </a>
               </div>
 
-              <p className="hero-sim-note">All balances and transfers are simulated.</p>
+              <p id="hero-apk" className="hero-sim-note">
+                {RELEASE_CONFIG.minAndroidVersion} · {RELEASE_CONFIG.apkFileSize} · Simulated money only
+              </p>
+              <a className="install-link" href="#download">Installation guide and file details</a>
             </div>
 
             <div className="hero-visual">
@@ -228,13 +242,13 @@ export function App() {
                 <div className="device-frame">
                   <img
                     src="/screenshots/dashboard-light.png"
-                    width={780}
-                    height={1688}
+                    width={390}
+                    height={844}
                     fetchPriority="high"
-                    alt="FinSight home screen displaying a simulated ₦128,450.00 balance, FinSight demo account number, Send money, Receive money and Talk to FinSight buttons."
+                    alt="FinSight home screen displaying a simulated ₦128,450.00 balance, Send money, Receive money and Ask FinSight buttons."
                   />
                 </div>
-                <figcaption className="hero-caption">FinSight home screen</figcaption>
+                <figcaption className="hero-caption">FinSight home · Demo account</figcaption>
               </figure>
 
               <aside className="hero-voice-chip" aria-label="Sample voice prompt">
@@ -271,7 +285,7 @@ export function App() {
             <ul className="capability-list">
               <li>
                 <h3>Get started with guidance</h3>
-                <p>Choose how to register. You can use the keyboard at every step.</p>
+                <p>Use voice guidance or type your details. Always type passwords, verification codes and PINs privately.</p>
               </li>
               <li>
                 <h3>Check your balance and activity</h3>
@@ -280,17 +294,16 @@ export function App() {
               <li>
                 <h3>Practise a transfer</h3>
                 <p>
-                  Ask FinSight to prepare a transfer to another FinSight demo account. Review the recipient, amount and
-                  fee, then confirm on the keypad with your PIN.
+                  Two registered users can send and receive simulated money with no FinSight transfer fee. Check
+                  the name and amount, then confirm with your PIN.
                 </p>
               </li>
             </ul>
 
             <p className="supporting-features">
-              <strong>Also in this demo build:</strong> Share or listen to receipts, track sample budgets and savings
-              goals, check in-app notifications, and try simulated airtime or electricity flows. Voice controls appear on
-              everyday screens and stay paused on masked password and PIN screens. Any commercial bank names shown in the
-              directory are simulated.
+              <strong>New in this preview</strong> · Switch between voice and typing during setup, correct an amount
+              in Pidgin and open the matching receipt from a payment alert. You can also try simulated airtime,
+              electricity bills, budgets and savings goals.
             </p>
           </div>
         </section>
@@ -308,9 +321,9 @@ export function App() {
                 <ol className="walkthrough-steps">
                   <li>
                     <div className="step-body">
-                      <h3>Choose voice-guided setup.</h3>
+                      <h3>Choose how to get started.</h3>
                       <p>
-                        Choose Create an account, then Guide me by voice or Continue manually. You can also select Explore demo to try sample data.
+                        Select Create an account, then Guide me by voice or Continue manually. To practise with fictional data on one phone, select Explore demo.
                       </p>
                     </div>
                   </li>
@@ -318,7 +331,7 @@ export function App() {
                     <div className="step-body">
                       <h3>Ask FinSight to start a demo transfer.</h3>
                       <p>
-                        Open Ask FinSight. Start a voice conversation or type your request. For a transfer to another registered user, choose FinSight under Send money.
+                        Open Ask FinSight. Start a voice conversation or type your request. For a transfer between registered users, sign in and choose FinSight under Send money.
                       </p>
                     </div>
                   </li>
@@ -356,15 +369,15 @@ export function App() {
               <figure className="walkthrough-figure">
                 <div className="device-frame device-frame-clean">
                   <img
-                    src="/screenshots/transfer-review-zero.png"
-                    width={780}
-                    height={1688}
+                    src="/screenshots/transfer-review.png"
+                    width={390}
+                    height={844}
                     loading="lazy"
-                    alt="FinSight Review transfer screen showing recipient David Adeyemi, Bank FinSight, Amount ₦5,000.00, Transfer fee ₦0.00, and Confirm ₦5,000.00 button."
+                    alt="Transfer review for a simulated ₦2,000 payment to Amina Yusuf at GTBank with a ₦10 fee and a ₦2,010 total."
                   />
                 </div>
                 <figcaption className="figure-caption">
-                  Review transfer screen: check or hear the recipient, amount and ₦0.00 fee before entering your PIN.
+                  This simulated GTBank example includes a ₦10 fee. Transfers between FinSight accounts cost ₦0.
                 </figcaption>
               </figure>
             </div>
@@ -464,8 +477,8 @@ export function App() {
               <span className="section-kicker">App Previews</span>
               <h2>See FinSight in action</h2>
               <p className="lead">
-                Screens from the Android demo illustrate registration, conversation and zero-fee FinSight transfer
-                confirmation.
+                These web previews show how to start, ask a question and check an incoming payment.
+                The Android layout may vary by phone.
               </p>
             </div>
 
@@ -474,8 +487,8 @@ export function App() {
                 <figure key={shot.src} className="shot-card">
                   <img
                     src={shot.src}
-                    width={780}
-                    height={1688}
+                    width={390}
+                    height={844}
                     loading="lazy"
                     alt={shot.alt}
                   />
@@ -495,8 +508,8 @@ export function App() {
                     <figure key={shot.src} className="shot-card">
                       <img
                         src={shot.src}
-                        width={780}
-                        height={1688}
+                        width={390}
+                        height={844}
                         loading="lazy"
                         alt={shot.alt}
                       />
@@ -512,27 +525,36 @@ export function App() {
           </div>
         </section>
 
-        {/* Download & Judge Guide */}
+        {/* Download and testing guide */}
         <section id="download" className="section">
           <div className="container download-layout">
             <div className="download-box">
               <img src="/finsight-wave.png" alt="" aria-hidden="true" className="wave-banner" loading="lazy" />
-              <span className="section-kicker section-kicker-turquoise">Android Package</span>
-              <h2>Try FinSight on Android</h2>
+              <span className="section-kicker section-kicker-turquoise">Android · v{RELEASE_CONFIG.version}</span>
+              <h2>Get FinSight Preview</h2>
+              <p>Register online to try transfers between two phones, or explore the offline demo. No Expo Go required.</p>
 
               <div className="download-cta-block">
                 <a
                   className="btn btn-accent download-main-btn"
                   href={RELEASE_CONFIG.apkDownloadUrl}
                   download={RELEASE_CONFIG.apkFileName}
+                  aria-describedby="apk-meta"
                 >
-                  Download FinSight for Android
+                  Download FinSight Preview APK
                 </a>
-                <p className="apk-meta num">Android 7.0 or later · 107.7 MB · v{RELEASE_CONFIG.version}</p>
+                <p id="apk-meta" className="apk-meta num">
+                  {RELEASE_CONFIG.minAndroidVersion} · ARM64 or ARMv7 · {RELEASE_CONFIG.apkFileSize}
+                </p>
               </div>
 
               <p className="download-install-copy">
-                Download v{RELEASE_CONFIG.version} from the linked GitHub release. Check the file name and release details before opening it on Android. If prompted, allow installs from that source only for this installation. The two-phone demo needs internet access.
+                Open <strong>{RELEASE_CONFIG.apkFileName}</strong> from Downloads and tap Install. If Android asks,
+                allow installs for that source only, then turn the permission off after installation.
+              </p>
+              <p className="download-install-copy">
+                You can keep the regular FinSight app. If Android reports a conflict with an older offline
+                <strong> FinSight Preview</strong>, uninstall only that preview. This clears its local demo data.
               </p>
 
               <p className="alt-routes">
@@ -541,13 +563,13 @@ export function App() {
               </p>
 
               <details className="release-details">
-                <summary>Release details</summary>
+                <summary>Check file details and SHA-256</summary>
                 <dl className="release-dl">
                   <div>
                     <dt>GitHub release</dt>
                     <dd>
                       <a href={RELEASE_CONFIG.githubReleaseUrl} target="_blank" rel="noreferrer">
-                        v{RELEASE_CONFIG.version} release notes ↗
+                        v{RELEASE_CONFIG.version} on GitHub ↗
                       </a>
                     </dd>
                   </div>
@@ -557,7 +579,7 @@ export function App() {
                   </div>
                   <div>
                     <dt>Exact file size</dt>
-                    <dd className="num">107,687,515 bytes</dd>
+                    <dd className="num">{RELEASE_CONFIG.apkBytes.toLocaleString('en-US')} bytes</dd>
                   </div>
                   <div>
                     <dt>SHA-256</dt>
@@ -569,7 +591,7 @@ export function App() {
 
             <div className="judge-guide">
               <div className="one-phone-task">
-                <span className="section-kicker">Quick Single-Phone Check</span>
+                <span className="section-kicker">Offline demo</span>
                 <h3>Try with one Android phone</h3>
                 <p className="one-phone-prompt">
                   Explore demo starts with fictional data. It cannot send money to a registered FinSight user.
@@ -585,14 +607,14 @@ export function App() {
                 <ol className="judge-steps">
                   <li>
                     <div className="step-body">
-                      Install FinSight on two Android devices running <strong>Android 7.0 or later</strong> and connect
+                      Install FinSight Preview on two <strong>{RELEASE_CONFIG.minAndroidVersion}</strong> phones and connect
                       both phones to the internet.
                     </div>
                   </li>
                   <li>
                     <div className="step-body">
-                      Create <strong>two fresh FinSight demo accounts</strong> (confirm email verification if prompted)
-                      and set a 4-digit transaction PIN on each phone. Each opens with a simulated balance of{' '}
+                      Choose <strong>Create an account</strong> on each phone. Use different email addresses,
+                      verify each address when prompted and set a private 4-digit transaction PIN. Each opens with a simulated balance of{' '}
                       <strong className="num">₦128,450</strong> and a unique 10-digit FinSight demo account number.
                     </div>
                   </li>
@@ -620,7 +642,8 @@ export function App() {
                       Check both phones. Starting from fresh <strong className="num">₦128,450</strong> balances, the
                       expected balances are <strong className="num">₦123,450</strong> for the sender and{' '}
                       <strong className="num">₦133,450</strong> for the recipient, along with updated histories and
-                      in-app notifications. If activity looks stale, reopen the app and check both receipts before retrying. This demo does not send Android push alerts.
+                      in-app notifications. While open, the app checks for updates every 15 seconds. If a payment
+                      is unclear, check both histories before trying again. Android push alerts are unavailable.
                     </div>
                   </li>
                 </ol>
@@ -686,7 +709,7 @@ export function App() {
                 Accessibility docs
               </a>
               <a href={RELEASE_CONFIG.githubReleaseUrl} target="_blank" rel="noreferrer">
-                Android release ({RELEASE_CONFIG.version})
+                Android preview on GitHub (v{RELEASE_CONFIG.version})
               </a>
             </nav>
           </div>

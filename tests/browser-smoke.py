@@ -1,5 +1,6 @@
 """Optional offline checks against local builds. See REGRESSION_TEST_REPORT.md."""
 from functools import partial
+from hashlib import file_digest
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
@@ -51,6 +52,31 @@ def check_website(page):
     page.keyboard.press('Escape')
     expect(button(page, 'Open menu')).to_be_focused()
     scan(page, 'Website mobile')
+    page.locator('.install-link').click()
+    page.locator('.release-details summary').click()
+    links = page.locator('a[download]')
+    expect(links).to_have_count(2)
+    version = page.locator('.hero .eyebrow').inner_text().split(' · v')[1]
+    filename = f'FinSight-{version}.apk'
+    releases = 'https://github.com/Techgiant0/FinSight/releases'
+    for link in links.all():
+        expect(link).to_have_attribute('download', filename)
+        expect(link).to_have_attribute('href', f'{releases}/download/v{version}/{filename}')
+    expect(page.locator('.release-dl a')).to_have_attribute('href', f'{releases}/tag/v{version}')
+    size = int(page.locator('.release-dl .num').inner_text().split()[0].replace(',', ''))
+    for selector in ['#hero-apk', '#apk-meta']:
+        expect(page.locator(selector)).to_contain_text(f'{size / 1_000_000:.1f} MB')
+    if apk := os.getenv('PREVIEW_APK'):
+        assert Path(apk).stat().st_size == size
+        with open(apk, 'rb') as binary:
+            expect(page.locator('.sha-val')).to_have_text(file_digest(binary, 'sha256').hexdigest())
+    page.locator('.more-screens-box summary').click()
+    page.evaluate("""async () => Promise.all([...document.images].map(img => {
+        img.loading = "eager"; return img.decode();
+    }))""")
+    page.set_viewport_size({'width': 320, 'height': 740})
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    scan(page, 'Website download details and gallery')
     page.set_viewport_size({'width': 1440, 'height': 960})
     scan(page, 'Website desktop')
 

@@ -918,6 +918,7 @@ h3 {
 .download-main-btn {
   width: 100%;
   max-width: 340px;
+  text-align: center;
 }
 
 .apk-meta {
@@ -1154,4 +1155,19 @@ h3 {
     grid-template-columns: repeat(3, minmax(0, 316px));
     justify-content: start;
   }
+}
+
+.install-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--petrol);
+  font-weight: 700;
+  text-underline-offset: 3px;
+}
+
+.download-install-copy,
+.release-dl dd,
+.footer-grid a {
+  overflow-wrap: anywhere;
 }
