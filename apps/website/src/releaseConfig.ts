@@ -1,33 +1,18 @@
-export interface ReleaseMetadata {
-  version: string;
-  packageId: string;
-  minAndroidVersion: string;
-  minSdk: number;
-  githubRepoUrl: string;
-  githubReleaseUrl: string;
-  apkDownloadUrl: string;
-  apkFileName: string;
-  apkFileSize: string;
-  apkSha256: string;
-  apkAvailable: boolean;
-}
+// Keep the release tag, asset URL, and visible download size in sync.
+const version = '1.0.5-preview';
+const githubRepoUrl = 'https://github.com/Techgiant0/FinSight';
+const apkFileName = `FinSight-${version}.apk`;
+const apkBytes = 65_762_285;
 
-/**
- * Single source of truth for FinSight public distribution links.
- * `apkAvailable` stays false until the signed EAS release build is verified
- * and published as a public GitHub Release asset.
- */
-export const RELEASE_CONFIG: ReleaseMetadata = {
-  version: '1.0.3',
-  packageId: 'ng.finsight.mobile',
-  minAndroidVersion: 'Android 7.0+ (API 24+)',
-  minSdk: 24,
-  githubRepoUrl: 'https://github.com/Techgiant0/FinSight',
-  githubReleaseUrl: 'https://github.com/Techgiant0/FinSight/releases/tag/v1.0.3',
-  apkDownloadUrl: 'https://github.com/Techgiant0/FinSight/releases/download/v1.0.3/FinSight-v1.0.3-android.apk',
-  apkFileName: 'FinSight-v1.0.3-android.apk',
-  apkFileSize: '102.7 MB (107,695,543 bytes)',
-  apkSha256: 'e0ecc180d2c6d4874d83a3e8e5e6f3144b2a63a877a0ee4978c17e6a2677c16d',
-  apkAvailable: true,
-};
-
+export const RELEASE_CONFIG = {
+  version,
+  packageId: 'ng.finsight.mobile.voicepreview',
+  minAndroidVersion: 'Android 7.0+',
+  githubRepoUrl,
+  githubReleaseUrl: `${githubRepoUrl}/releases/tag/v${version}`,
+  apkDownloadUrl: `${githubRepoUrl}/releases/download/v${version}/${apkFileName}`,
+  apkFileName,
+  apkBytes,
+  apkFileSize: `${(apkBytes / 1_000_000).toFixed(1)} MB`,
+  apkSha256: '2534bb4ee6335709e147139e7bd123acaeb08eced18e40cbbad360c8edf6c6df',
+} as const;
