@@ -57,7 +57,7 @@ def check_website(page):
     links = page.locator('a[download]')
     expect(links).to_have_count(2)
     version = page.locator('.hero .eyebrow').inner_text().split(' · v')[1]
-    filename = f'FinSight-{version}.apk'
+    filename = f'Finsight-{version}.apk'
     releases = 'https://github.com/Techgiant0/FinSight/releases'
     for link in links.all():
         expect(link).to_have_attribute('download', filename)
