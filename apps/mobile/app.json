@@ -1,15 +1,15 @@
 {
   "expo": {
-    "name": "FinSight",
+    "name": "Finsight",
     "slug": "finsight",
     "scheme": "finsight",
-    "version": "1.0.3",
+    "version": "1.0.6",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "automatic",
     "android": {
       "package": "ng.finsight.mobile",
-      "versionCode": 4,
+      "versionCode": 7,
       "icon": "./assets/images/icon.png",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
@@ -44,20 +44,20 @@
       [
         "expo-local-authentication",
         {
-          "faceIDPermission": "Allow FinSight to verify your identity for simulated transfers."
+          "faceIDPermission": "Allow Finsight to verify your identity for simulated transfers."
         }
       ],
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow FinSight to listen to your voice commands when you tap Talk to FinSight."
+          "microphonePermission": "Allow Finsight to listen to your voice commands when you tap Talk to FinSight."
         }
       ],
       [
         "expo-speech-recognition",
         {
-          "microphonePermission": "Allow FinSight to use your microphone for voice banking.",
-          "speechRecognitionPermission": "Allow FinSight to transcribe your spoken banking commands."
+          "microphonePermission": "Allow Finsight to use your microphone for voice banking.",
+          "speechRecognitionPermission": "Allow Finsight to transcribe your spoken banking commands."
         }
       ]
     ],

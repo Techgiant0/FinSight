@@ -205,7 +205,7 @@ export function parseSpokenNairaAmount(text: string): { amountKobo?: KoboAmount;
 }
 
 export function requestsNewRecipient(text: string) {
-  return /\b(?:new (?:recipient|person|beneficiary|account|payee)|unsaved|not (?:saved|on my|in my)|not in (?:the |my )?beneficiaries|is not a beneficiary|haven't (?:paid|sent)|not on (?:the |my )?beneficiary list|outside (?:of )?my|someone (?:new|else)|never (?:paid|sent)|isn't (?:saved|in my)|no dey (?:my|for my))\b/i.test(text);
+  return /\b(?:new (?:recipient|person|beneficiary|account|payee)|unsaved|not (?:saved|on my|in my)|not in (?:the |my )?beneficiaries|is not a beneficiary|haven't (?:paid|sent)|not on (?:the |my )?beneficiary list|outside (?:of )?my|some(?:one|body) (?:new|else|i (?:haven't|have not) paid|who (?:isn't|is not) saved)|never (?:paid|sent)|isn't (?:saved|in my)|no dey (?:my|for my))\b/i.test(text);
 }
 
 export function extractRecipientQuery(text: string): string | undefined {
@@ -213,12 +213,16 @@ export function extractRecipientQuery(text: string): string | undefined {
   const cleaned = text.trim().replace(/[.!?,]+$/, '')
     .replace(/\b(please|abeg|now|quickly|new beneficiary|new person)\b/gi, '')
     .trim();
-  const prepMatch = cleaned.match(
+  // The "to" in "I want to make a transfer" introduces the action, not a payee.
+  const action = /\b(?:transfer|send|pay|wire|remit|move|payment)\b/i.exec(cleaned);
+  const destination = action ? cleaned.slice(action.index + action[0].length) : cleaned;
+  const prepMatch = destination.match(
     /\b(?:to|give|for)\s+(?:my\s+)?([a-zA-Z][a-zA-Z\s]{1,35}?)(?:\s+(?:at|on|using|via|for|naira|abeg|with|account)\b|$)/i,
   );
   if (prepMatch?.[1]) {
     const candidate = prepMatch[1].trim();
-    if (!/^(my account|account|balance|food|transport|airtime|this|that|confirm|someone|somebody|am|him|her)$/i.test(candidate)) {
+    if (extractNigerianBank(candidate) || /^(?:a |my )?(?:friend|relative|person|bank|customer|contact|brother|sister|mum|dad)$/i.test(candidate)) return undefined;
+    if (!/^(my account|account|balance|food|transport|airtime|this|that|confirm|someone|somebody|someone please|somebody please|a person|a friend|another person|another account|another user|a beneficiary|a new beneficiary|am|him|her)$/i.test(candidate)) {
       return candidate;
     }
   }
@@ -252,8 +256,12 @@ export function parseDeterministicCommand(
   rawText: string,
   _language: SupportedPrototypeLanguage = 'en-NG',
 ): DeterministicIntent {
-  const text = rawText.trim().replace(/[.!?,]+$/, '');
-  const low = text.toLowerCase();
+  // Ignore a greeting only if a concrete request follows it.
+  const text = rawText.trim().replace(/[.!?,]+$/, '').replace(
+    /^(?:(?:hello|hi|hey|good morning|good evening|good afternoon)[, ]+)?(?:fin ?sight[, ]+)?(?=(?:please|abeg|i|can you|could you|help me|send|transfer|pay|check|how much|what|who|wetin|show|tell|cancel)\b)/i,
+    '',
+  );
+  const low = text.toLowerCase().replace(/’/g, "'");
 
   if (/^(stop speaking|quiet|hush|shut up|wait,? stop talking)\b/i.test(low)) {
     return { type: 'stop_speaking' };
@@ -283,7 +291,7 @@ export function parseDeterministicCommand(
     return { type: 'follow_up_remaining_balance' };
   }
   if (
-    /^(stop|cancel|abort|never mind|forget it|leave am)\b/i.test(low) ||
+    /^(stop|cancel|abort|never mind|forget it|leave am|please cancel|abeg cancel|forget about it|cancel that|i changed my mind)\b/i.test(low) ||
     /\bcancel (?:everything|all|(?:the )?(?:transfer|transaction|action|operation))\b/i.test(low)
   ) {
     return { type: 'cancel_or_stop' };
@@ -343,7 +351,7 @@ export function parseDeterministicCommand(
   if (/\b(what should i do next|what next|wetin i go do next|help me complete this form)\b/i.test(low)) {
     return { type: 'what_next' };
   }
-  if (/\b(what can i do|wetin i fit do|help me|available actions|read (?:the )?options(?: available)?|how does this work)\b/i.test(low) && !/savings goal/i.test(low)) {
+  if (/\b(what can i do|wetin i fit do|help me|available actions|read (?:the )?options(?: available)?|how does this work)\b/i.test(low) && !/savings goal|\b(?:send|transfer|pay|payment|check|balance|receive|airtime|wire|remit)\b/i.test(low)) {
     return { type: 'what_can_i_do' };
   }
   if (/\b(read this screen|read screen|read everything)\b/i.test(low)) {
@@ -384,7 +392,7 @@ export function parseDeterministicCommand(
   }
 
   if (
-    /\b(balance|how much (?:money )?(?:do i have|i get|remain|left|dey)|wetin remain|remaining balance|check my account|available balance)\b/i.test(low) &&
+    /\b(balance|how much (?:money )?(?:do i have|i get|remain|left|dey|is in my account|have i got|do i still have)|wetin remain|remaining balance|check my account|available balance)\b/i.test(low) &&
     !/what does available balance mean/i.test(low)
   ) {
     return { type: 'check_balance' };
@@ -405,11 +413,11 @@ export function parseDeterministicCommand(
   }
 
   if (
-    /\b(who send me money|who sent me money|did i receive money|who did i send money|recent transactions|last \d+|last five|last transaction|wetin be my last transaction|transaction history|show my transaction|open transactions|money (?:i|we) received)\b/i.test(
+    /\b(who send me money|who sent me money|who paid me|who credited me|did i receive money|who did i send money|recent transactions|last \d+|last five|last transaction|wetin be my last transaction|transaction history|show my transaction|open transactions|money (?:i|we) received)\b/i.test(
       low,
     )
   ) {
-    const direction = /\b(sent me|send me|received|receive|incoming)\b/i.test(low)
+    const direction = /\b(sent me|send me|paid me|credited me|received|receive|incoming)\b/i.test(low)
       ? 'credit'
       : /\b(did i send|sent to)\b/i.test(low)
         ? 'debit'
@@ -448,7 +456,10 @@ export function parseDeterministicCommand(
     return { type: 'buy_airtime', amountKobo: parsed.amountKobo, network: netMatch?.[1]?.toUpperCase() };
   }
 
-  if (/\b(send|transfer|pay)\b/i.test(low)) {
+  if (/\b(?:send|transfer|pay|wire|remit|make (?:a )?payment|move (?:some |my )?(?:money|funds)|give (?:someone|somebody) money|(?:i wan|i want to|abeg) give .+ (?:naira|thousand))\b/i.test(low)) {
+    if (/\b(?:don't|do not|never|no wan|no need to|not ready to) (?:want to |make (?:a )?)?(?:send|transfer|pay|wire|remit|move|payment)\b/i.test(low)) {
+      return { type: 'cancel_or_stop' };
+    }
     const parsed = parseSpokenNairaAmount(low);
     const recipientQuery = extractRecipientQuery(text);
     const accountNumber = extractAccountNumber(text);

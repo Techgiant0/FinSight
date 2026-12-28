@@ -608,7 +608,7 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
           // Ignore native cleanup errors on stall recovery
         }
         if (partial) {
-          callbacks.onError('Speech stopped before completion. Please repeat.', 'NO_SPEECH');
+          callbacks.onFinalResult(partial);
         } else {
           callbacks.onError(
             'Native recognition stalled after hearing audio. Switching or retrying cleanly.',
@@ -714,10 +714,13 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
         mod.addListener('error', (event: unknown) => {
           if (this.currentCallbacks !== callbacks || this.settled) return;
           const e = event as { error?: string; message?: string; code?: number };
-          if ((e.error === 'no-speech' || e.error === 'speech-timeout') && this.lastPartial.trim()) {
+          // Android can report no-match after delivering usable interim speech.
+          // Settle once, before removing listeners or starting the next turn.
+          const partial = this.lastPartial.trim();
+          if (partial && (e.error === 'no-speech' || e.error === 'speech-timeout' || e.error === 'no-match')) {
             this.settled = true;
             this.clearListeners();
-            callbacks.onError('Speech timed out. Please repeat.', 'NO_SPEECH');
+            callbacks.onFinalResult(partial);
             return;
           }
           this.settled = true;
@@ -750,9 +753,7 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
           const fallbackPartial = this.lastPartial.trim();
           this.clearListeners();
           if (fallbackPartial) {
-            if (/\b(?:send|transfer|pay|give|to|via|using)\b|\d/i.test(fallbackPartial)) {
-              callbacks.onError('Speech ended early. Please repeat.', 'NO_SPEECH');
-            } else callbacks.onFinalResult(fallbackPartial);
+            callbacks.onFinalResult(fallbackPartial);
           } else {
             callbacks.onError(
               readyFired

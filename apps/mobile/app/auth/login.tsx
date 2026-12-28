@@ -22,7 +22,7 @@ const loginSchema = z.object({
 
 type LoginForm = z.infer<typeof loginSchema>;
 
-import { normalizeEmail } from '@finsight/accessibility-core';
+import { normalizeEmail, wantsExistingAccount } from '@finsight/accessibility-core';
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -103,7 +103,7 @@ export default function LoginScreen() {
         onTranscript: async (transcript) => {
           const text = transcript.trim();
           const low = text.toLowerCase();
-          if (/\b(create account|sign up|register|new account)\b/i.test(low)) {
+          if (/\b(create (?:an? )?account|sign ?up|register|new account|open an account)\b/i.test(low)) {
             await sdk.coordinator.announce({ text: 'Opening guided account creation.', priority: 'interrupt' });
             router.replace('/auth/register?voice=1');
             return;
@@ -123,6 +123,12 @@ export default function LoginScreen() {
           if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
             setValue('email', email, { shouldValidate: true });
             const msg = `Set email to ${email}. Now tap the masked password box and type your password securely — microphone is paused for passwords.`;
+            setVoiceNote(msg);
+            await sdk.coordinator.announce({ text: msg, priority: 'interrupt' });
+            return;
+          }
+          if (wantsExistingAccount(low)) {
+            const msg = 'You’re on Sign in. Tap the microphone to say your email, or type it below. Always type your password.';
             setVoiceNote(msg);
             await sdk.coordinator.announce({ text: msg, priority: 'interrupt' });
             return;

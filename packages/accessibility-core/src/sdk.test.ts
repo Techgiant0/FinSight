@@ -796,3 +796,31 @@ test('native pause after a preposition reopens silently and keeps the transfer t
     await sdk.dispose();
   }
 });
+
+test('natural login requests route to sign in, never into a name field', () => {
+  for (const phrase of ['I want to log in', 'Please sign me in', 'I already have an account',
+    'Abeg I wan enter my account', 'Let me access my account', 'I’m back']) {
+    for (const includeWelcomeIntro of [true, false]) {
+      const engine = new AccessibleOnboardingEngine({includeWelcomeIntro});
+      const state = engine.submitVoiceAnswer(phrase);
+      assert.equal(state.wantsSignIn, true, phrase);
+      assert.equal(state.fullName, '');
+    }
+  }
+});
+
+test('natural requests ask for details and never guess an account', async () => {
+  for (const text of ['I want to make a transfer', 'Send money to somebody', 'Hello Finsight, can you help me send money?', 'I want to move some funds']) {
+    const {sdk} = createTestSDK();
+    const first = await sdk.processUserUtterance(text);
+    assert.equal(first.voiceState, 'awaiting_clarification', text);
+    assert.match(first.replyText, /who would you like/i);
+    assert.equal(first.preview, undefined);
+    assert.match((await sdk.processUserUtterance('Someone new')).replyText, /which bank/i);
+    assert.match((await sdk.processUserUtterance('Kuda')).replyText, /10-digit/);
+    assert.match((await sdk.processUserUtterance('0678912345')).replyText, /how much/i);
+    assert.equal((await sdk.processUserUtterance('two thousand')).preview?.recipientName, 'Bola Ogunleye');
+    assert.equal((await sdk.processUserUtterance('I changed my mind')).voiceState, 'cancelled');
+    await sdk.dispose();
+  }
+});

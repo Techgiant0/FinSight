@@ -64,7 +64,7 @@ function statusCopyForState(
     case 'listening':
       return {
         heading: 'Listening…',
-        subtitle: 'Speak naturally — pause anytime, I will wait until you finish.',
+        subtitle: 'Speak naturally. You can pause briefly between phrases.',
       };
     case 'speech_detected':
       return { heading: 'Hearing you…', subtitle: 'Keep speaking naturally.' };
@@ -151,6 +151,11 @@ export default function AssistantScreen() {
   const isStarting = ['initializing', 'connecting', 'requesting_permission', 'awaiting_follow_up'].includes(voiceState);
   const isBusy = isStarting || voiceState === 'transcribing' || voiceState === 'processing' || voiceState === 'recovering';
   const isSpeaking = voiceState === 'speaking';
+
+  useEffect(() => {
+    if (!isListening) setPartialTranscript('');
+    if (isListening || isStarting) setMicWarning('');
+  }, [isListening, isStarting]);
 
   const appendTurnToHistory = useCallback(
     (userText: string | undefined, res: AssistantTurnResult) => {
@@ -265,8 +270,10 @@ export default function AssistantScreen() {
       onPartial: (partial) => {
         if (activeRef.current) setPartialTranscript(partial);
       },
-      onRecoveryNote: (note) => {
-        if (activeRef.current) setMicWarning(note);
+      onRecoveryNote: () => {
+        if (!activeRef.current) return;
+        setPartialTranscript('');
+        setMicWarning('');
       },
       onTurn: (res) => {
         if (!activeRef.current) return;
@@ -426,10 +433,10 @@ export default function AssistantScreen() {
           )}
         </VoiceOrbVisualizer> : null}
 
-        {partialTranscript ? (
+        {isListening && isConversationActive && !isMuted && partialTranscript ? (
           <View
             style={[styles.partialCard, { borderColor: palette.accent, backgroundColor: palette.soft }]}
-            accessibilityLiveRegion="polite"
+            accessibilityLiveRegion="none"
           >
             <Text style={{ color: palette.muted, fontSize: 12, fontFamily: TYPOGRAPHY.uiSemiBold }}>
               Hearing you
@@ -440,7 +447,7 @@ export default function AssistantScreen() {
           </View>
         ) : null}
 
-        {micWarning ? (
+        {micWarning && !isBusy && !isListening && !isSpeaking ? (
           <View
             style={[styles.noticeBox, { backgroundColor: palette.warningBg, borderColor: palette.line }]}
             accessibilityLiveRegion="assertive"
@@ -449,11 +456,6 @@ export default function AssistantScreen() {
               {micWarning}
             </Text>
             <View style={styles.noticeActions}>
-              <AccessibleButton
-                label="Retry microphone"
-                variant="secondary"
-                onPress={() => void handleStartVoiceSession()}
-              />
               {permissionDenied ? (
                 <AccessibleButton
                   label="Open Android Settings"
@@ -649,7 +651,7 @@ export default function AssistantScreen() {
                   ? 'Thinking…'
                   : voiceState === 'session_ended'
                     ? 'Start new conversation'
-                    : 'Start voice conversation'
+                    : micWarning ? 'Retry microphone' : 'Start voice conversation'
               }
               leftIcon={<Microphone size={20} color={palette.onBrand} weight="fill" />}
               disabled={isBusy || !isSpeechCaptureAvailable}

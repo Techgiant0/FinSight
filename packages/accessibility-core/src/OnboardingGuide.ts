@@ -1,3 +1,9 @@
+export function wantsExistingAccount(input: string): boolean {
+  const text = input.toLowerCase().replace(/[’]/g, "'").replace(/[-\s]+/g, ' ');
+  if (/\b(?:don't|do not|no longer|never|not) (?:want to |wan )?(?:log|sign|have|get)\b/.test(text)) return false;
+  return /\b(?:(?:log|sign) ?(?:me )?(?:back )?in(?:to)?|existing account|already (?:have|got|get|registered)|i (?:have|get|get my) (?:an? |my )?account|(?:access|enter|open|use|get into|go to|take me to) (?:my |my existing )account|(?:i am|i'm) (?:back|registered)|i don register|i wan enter my account)\b/.test(text);
+}
+
 export function normalizeEmail(raw: string, spoken: boolean) {
   let email = raw.trim().toLowerCase();
   if (spoken || /\s+at\s+/i.test(email)) {
@@ -127,13 +133,13 @@ export class AccessibleOnboardingEngine {
       }
     }
 
+    if ((this.state.step === 'welcome_intro' || (confirmSpokenFields && this.state.step === 'collect_name')) && wantsExistingAccount(input)) {
+      this.state.wantsSignIn = true;
+      this.state.lastPrompt = 'Opening sign in. Enter your email and masked password securely.';
+      return this.getState();
+    }
     if (this.state.step === 'welcome_intro') {
-      if (/\b(sign in|log ?in|existing account|already have)\b/i.test(low)) {
-        this.state.wantsSignIn = true;
-        this.state.lastPrompt = 'Opening sign in. Enter your email and masked password securely.';
-        return this.getState();
-      }
-      if (/\b(create|new account|register|sign up|start|yes|get started|continue)\b/i.test(low)) {
+      if (/\b(create|new account|register|sign ?up|start|yes|get started|continue|open (?:an? |new )?account|join|first time|set up (?:an? |my )?account)\b/i.test(low)) {
         this.state.step = 'collect_name';
         this.state.errorMessage = undefined;
         this.state.lastPrompt = "Great. Let's start with your name. What should I call you?";
