@@ -81,7 +81,7 @@ export default function ReceiveMoneyScreen() {
       body: `Bola Ogunleye sent ₦15,000.00 (${tx.reference}).`,
     });
     setNotice('Simulated incoming transfer of ₦15,000.00 credited!');
-    await sdk.coordinator.announce({
+    if (!sdk.getPreferences().spokenPaymentAlerts) await sdk.coordinator.announce({
       text: 'Incoming simulated transfer of fifteen thousand naira from Bola Ogunleye received.',
       priority: 'interrupt',
       containsSensitiveInfo: true,
