@@ -13,7 +13,7 @@ const FEATURED_PREVIEWS: AppPreviewItem[] = [
     src: '/screenshots/welcome.png',
     title: 'Start your way',
     caption: 'Choose guided setup, create an account manually, sign in or explore the offline demo.',
-    alt: 'FinSight welcome screen with Accessibility, Guide me by voice and English or Pidgin options.',
+    alt: 'Finsight welcome screen with Accessibility, Guide me by voice and English or Pidgin options.',
   },
   {
     src: '/screenshots/assistant.png',
@@ -146,9 +146,9 @@ export function App() {
 
       <header className="site-header">
         <div className="container nav-inner">
-          <a href="#top" className="brand-link" aria-label="FinSight home">
+          <a href="#top" className="brand-link" aria-label="Finsight home">
             <img src="/icon.png" alt="" className="brand-mark" width={34} height={34} />
-            <span className="brand-name">FinSight</span>
+            <span className="brand-name">Finsight</span>
           </a>
 
           <nav className="nav-links" aria-label="Primary">
@@ -161,7 +161,7 @@ export function App() {
             <a href="#download" className="btn btn-primary nav-cta-desktop">
               Download for Android
             </a>
-            <a href="#download" className="btn btn-primary nav-cta-mobile" aria-label="Download FinSight for Android">
+            <a href="#download" className="btn btn-primary nav-cta-mobile" aria-label="Download Finsight for Android">
               Download
             </a>
             <button
@@ -245,10 +245,10 @@ export function App() {
                     width={390}
                     height={844}
                     fetchPriority="high"
-                    alt="FinSight home screen displaying a simulated ₦128,450.00 balance, Send money, Receive money and Ask FinSight buttons."
+                    alt="Finsight home screen displaying a simulated ₦128,450.00 balance, Send money, Receive money and Ask FinSight buttons."
                   />
                 </div>
-                <figcaption className="hero-caption">FinSight home · Demo account</figcaption>
+                <figcaption className="hero-caption">Finsight home · Demo account</figcaption>
               </figure>
 
               <aside className="hero-voice-chip" aria-label="Sample voice prompt">
@@ -264,11 +264,11 @@ export function App() {
         {/* Problem */}
         <section id="problem" className="section section-compact">
           <div className="container narrow-prose">
-            <span className="section-kicker">Why FinSight</span>
+            <span className="section-kicker">Why Finsight</span>
             <h2>A simple transfer should be yours to make.</h2>
             <p className="lead prose-lead">
               When important information is only shown on screen, checking a balance or confirming who will receive a
-              transfer can mean asking someone else for help. FinSight brings those details into the conversation and
+              transfer can mean asking someone else for help. Finsight brings those details into the conversation and
               keeps the final decision with you.
             </p>
           </div>
@@ -279,7 +279,7 @@ export function App() {
           <div className="container">
             <div className="section-head">
               <span className="section-kicker">Core Capabilities</span>
-              <h2>What you can do with FinSight</h2>
+              <h2>What you can do with Finsight</h2>
             </div>
 
             <ul className="capability-list">
@@ -294,15 +294,14 @@ export function App() {
               <li>
                 <h3>Practise a transfer</h3>
                 <p>
-                  Two registered users can send and receive simulated money with no FinSight transfer fee. Check
+                  Two registered users can send and receive simulated money with no Finsight transfer fee. Check
                   the name and amount, then confirm with your PIN.
                 </p>
               </li>
             </ul>
 
             <p className="supporting-features">
-              <strong>New in this preview</strong> · Take longer pauses while speaking, send simulated money to
-              someone outside your saved beneficiaries and hear incoming payment alerts while the app is open.
+              <strong>Try it in {RELEASE_CONFIG.version}</strong> · Say “I want to log in” on the welcome screen or “I want to make a transfer” in Ask FinSight. For a new recipient, have the bank and account number ready. Spoken payment alerts are optional and work while Home is open.
             </p>
           </div>
         </section>
@@ -330,7 +329,7 @@ export function App() {
                     <div className="step-body">
                       <h3>Ask FinSight to start a demo transfer.</h3>
                       <p>
-                        Open Ask FinSight. Start a voice conversation or type your request. For a transfer between registered users, sign in and choose FinSight under Send money.
+                        Open Ask FinSight. Start a voice conversation or type your request. For a transfer between registered users, sign in and choose Finsight under Send money.
                       </p>
                     </div>
                   </li>
@@ -339,7 +338,7 @@ export function App() {
                       <h3>Review the details and confirm with your PIN.</h3>
                       <p>
                         Listen to or read the recipient name, amount and fee on the Review transfer screen. When you
-                        move to the PIN screen, FinSight pauses the microphone so you type your 4-digit PIN safely on
+                        move to the PIN screen, Finsight pauses the microphone so you type your 4-digit PIN safely on
                         the on-screen keypad.
                       </p>
                     </div>
@@ -350,10 +349,10 @@ export function App() {
                   <p className="dialogue-heading">Example conversation (illustration)</p>
                   <div className="bubble-user">
                     <span className="bubble-tag">User</span>
-                    <span lang="pcm">“Abeg, send five thousand naira to this FinSight account.”</span>
+                    <span lang="pcm">“Abeg, send five thousand naira to this Finsight account.”</span>
                   </div>
                   <div className="bubble-ai">
-                    <span className="bubble-tag">FinSight</span>
+                    <span className="bubble-tag">Finsight</span>
                     <span lang="pcm">
                       “You wan send <span className="num">₦5,000</span>. The fee na <span className="num">₦0</span>. Make
                       we continue, change the amount or cancel?”
@@ -376,7 +375,7 @@ export function App() {
                   />
                 </div>
                 <figcaption className="figure-caption">
-                  This simulated GTBank example includes a ₦10 fee. Transfers between FinSight accounts cost ₦0.
+                  This simulated GTBank example includes a ₦10 fee. Transfers between Finsight accounts cost ₦0.
                 </figcaption>
               </figure>
             </div>
@@ -388,7 +387,7 @@ export function App() {
           <div className="container access-grid">
             <div>
               <span className="section-kicker">Accessibility &amp; Comfort</span>
-              <h2>Choose how you use FinSight</h2>
+              <h2>Choose how you use Finsight</h2>
               <p className="lead">
                 Open Accessibility before signing in to adjust contrast and reading size. Voice settings include sounds and spoken privacy.
               </p>
@@ -474,7 +473,7 @@ export function App() {
           <div className="container">
             <div className="section-head">
               <span className="section-kicker">App Previews</span>
-              <h2>See FinSight in action</h2>
+              <h2>See Finsight in action</h2>
               <p className="lead">
                 These web previews show how to start, ask a question and check an incoming payment.
                 The Android layout may vary by phone.
@@ -530,7 +529,7 @@ export function App() {
             <div className="download-box">
               <img src="/finsight-wave.png" alt="" aria-hidden="true" className="wave-banner" loading="lazy" />
               <span className="section-kicker section-kicker-turquoise">Android · v{RELEASE_CONFIG.version}</span>
-              <h2>Get FinSight Voice Preview</h2>
+              <h2>Get Finsight</h2>
               <p>Register online to try transfers between two phones, or explore the offline demo. No Expo Go required.</p>
 
               <div className="download-cta-block">
@@ -540,7 +539,7 @@ export function App() {
                   download={RELEASE_CONFIG.apkFileName}
                   aria-describedby="apk-meta"
                 >
-                  Download FinSight Voice Preview APK
+                  Download Finsight APK
                 </a>
                 <p id="apk-meta" className="apk-meta num">
                   {RELEASE_CONFIG.minAndroidVersion} · ARM64 or ARMv7 · {RELEASE_CONFIG.apkFileSize}
@@ -552,7 +551,7 @@ export function App() {
                 allow installs for that source only, then turn the permission off after installation.
               </p>
               <p className="download-install-copy">
-                Open <strong>FinSight Voice Preview</strong>. It installs alongside earlier versions.
+                Open <strong>Finsight</strong>. Look for the black and gold icon. This version installs alongside earlier versions.
                 In <strong>Profile → Voice &amp; language settings</strong>, turn on Automatic follow-up listening,
                 Longer speaking pauses and Spoken payment alerts to try the new features.
               </p>
@@ -594,7 +593,7 @@ export function App() {
                 <span className="section-kicker">Offline demo</span>
                 <h3>Try with one Android phone</h3>
                 <p className="one-phone-prompt">
-                  Explore demo starts with fictional data. It cannot send money to a registered FinSight user.
+                  Explore demo starts with fictional data. It cannot send money to a registered Finsight user.
                 </p>
                 <p className="one-phone-note">
                   Choose <strong>Explore demo</strong> on the welcome screen. Open <strong>Ask FinSight</strong> and
@@ -609,7 +608,7 @@ export function App() {
                 <ol className="judge-steps">
                   <li>
                     <div className="step-body">
-                      Install FinSight Voice Preview on two <strong>{RELEASE_CONFIG.minAndroidVersion}</strong> phones and connect
+                      Install Finsight on two <strong>{RELEASE_CONFIG.minAndroidVersion}</strong> phones and connect
                       both phones to the internet.
                     </div>
                   </li>
@@ -617,19 +616,19 @@ export function App() {
                     <div className="step-body">
                       Choose <strong>Create an account</strong> on each phone. Use different email addresses,
                       verify each address when prompted and set a private 4-digit transaction PIN. Each opens with a simulated balance of{' '}
-                      <strong className="num">₦128,450</strong> and a unique 10-digit FinSight demo account number.
+                      <strong className="num">₦128,450</strong> and a unique 10-digit Finsight demo account number.
                     </div>
                   </li>
                   <li>
                     <div className="step-body">
-                      Share the second phone’s <strong>FinSight demo account number</strong> using Copy, Share, or by
-                      asking FinSight <em>“Read my account number.”</em>
+                      Share the second phone’s <strong>Finsight demo account number</strong> using Copy, Share, or by
+                      asking Finsight <em>“Read my account number.”</em>
                     </div>
                   </li>
                   <li>
                     <div className="step-body">
-                      On the first phone, open <strong>Send money</strong> (or ask FinSight), select{' '}
-                      <strong>FinSight (<span className="num">₦0</span> fee)</strong>, enter the recipient’s account
+                      On the first phone, open <strong>Send money</strong> (or ask Finsight), select{' '}
+                      <strong>Finsight (<span className="num">₦0</span> fee)</strong>, enter the recipient’s account
                       number and verify the name.
                     </div>
                   </li>
@@ -663,7 +662,7 @@ export function App() {
               <summary className="disclosure-summary">Project and technical details</summary>
               <div className="disclosure-body tech-body">
                 <p>
-                  FinSight separates accessible conversation logic and React Native components from simulated banking
+                  Finsight separates accessible conversation logic and React Native components from simulated banking
                   persistence so financial institutions can adapt the accessibility layer independently.
                 </p>
                 <div className="tech-grid">
@@ -698,7 +697,7 @@ export function App() {
         <div className="container">
           <div className="footer-grid">
             <div>
-              <p className="footer-brand">FinSight — Banking beyond sight.</p>
+              <p className="footer-brand">Finsight — Banking beyond sight.</p>
               <p className="footer-tagline">An Android banking demo designed for blind and low-vision Nigerians.</p>
             </div>
 
@@ -713,13 +712,13 @@ export function App() {
                 Accessibility docs
               </a>
               <a href={RELEASE_CONFIG.githubReleaseUrl} target="_blank" rel="noreferrer">
-                Android preview on GitHub (v{RELEASE_CONFIG.version})
+                Android release on GitHub (v{RELEASE_CONFIG.version})
               </a>
             </nav>
           </div>
 
           <p className="footer-disclaimer">
-            All account numbers, balances and transfers shown in FinSight are simulated. FinSight is not a licensed bank
+            All account numbers, balances and transfers shown in Finsight are simulated. Finsight is not a licensed bank
             and does not process real money.
           </p>
         </div>
