@@ -221,7 +221,7 @@ export function extractRecipientQuery(text: string): string | undefined {
   );
   if (prepMatch?.[1]) {
     const candidate = prepMatch[1].trim();
-    if (extractNigerianBank(candidate) || /^(?:a |my )?(?:friend|relative|person|bank|customer|contact|brother|sister|mum|dad)$/i.test(candidate)) return undefined;
+    if (extractNigerianBank(candidate) || /^(?:a |my )?(?:person|bank|customer|contact)$/i.test(candidate)) return undefined;
     if (!/^(my account|account|balance|food|transport|airtime|this|that|confirm|someone|somebody|someone please|somebody please|a person|a friend|another person|another account|another user|a beneficiary|a new beneficiary|am|him|her)$/i.test(candidate)) {
       return candidate;
     }

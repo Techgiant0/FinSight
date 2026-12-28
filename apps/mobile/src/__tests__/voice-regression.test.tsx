@@ -403,6 +403,54 @@ describe('FinSight Android Voice Blocker Regression Tests', () => {
     expect(getByText(/Passwords do not match/)).toBeTruthy();
   });
 
+  it.each(['login', 'transfer'])('recovers Android interim speech through the %s screen', async route => {
+    const handlers = new Map<string, (event: unknown) => void>();
+    let starts = 0;
+    const native = new NativeSpeechRecognitionProvider(() => ({
+      isRecognitionAvailable: () => true,
+      requestPermissionsAsync: async () => ({ granted: true }),
+      start() { starts++; handlers.get('start')?.({}); },
+      stop() {}, abort() {},
+      addListener(event, callback) {
+        handlers.set(event, callback);
+        return { remove: () => { handlers.delete(event); } };
+      },
+    }));
+    mockSearchParams = route === 'login' ? {voice: '1'} : {};
+    const view = await render(
+      <FinSightProvider config={{
+        bankingAdapter: new FinSightBankingSimulator({preset:'demo'}),
+        ttsProvider: makeSilentTts(),
+        sttProvider: new AdaptiveSpeechRecognitionProvider({nativeProvider: native}),
+      }}>
+        {route === 'login' ? <GuidedRegisterScreen /> : <AssistantScreen />}
+      </FinSightProvider>,
+    );
+    if (route === 'transfer') {
+      await waitFor(() => expect(view.getByText('Start voice conversation')).toBeTruthy());
+      await fireEvent.press(view.getByText('Start voice conversation'));
+    }
+    await waitFor(() => expect(starts).toBe(1));
+    const transcript = route === 'login' ? 'I want to log in' : 'I want to make a transfer';
+    await act(async () => {
+      handlers.get('result')!({isFinal: false, results: [{ transcript }]});
+    });
+    await act(async () => {
+      if (route === 'login') handlers.get('error')!({error:'no-speech'});
+      else handlers.get('end')!({});
+    });
+    if (route === 'login') {
+      await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith('/auth/login?voice=1'));
+    } else {
+      await waitFor(() => expect(view.getByText(/Who would you like to send money to/)).toBeTruthy());
+      await waitFor(() => expect(starts).toBe(2));
+      expect(view.queryByText('Retry microphone')).toBeNull();
+      expect(view.queryByText('Start voice conversation')).toBeNull();
+      expect(view.queryByText('Hearing you')).toBeNull();
+    }
+    await view.unmount();
+  });
+
   it('auto-triggers unified voice onboarding on ?voice=1, supports multi-turn conversation, and locks password step', async () => {
     mockSearchParams = { voice: '1' };
     let capturedHandlers: STTCallbacks | null = null;
