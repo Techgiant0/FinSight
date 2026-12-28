@@ -703,7 +703,7 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
             callbacks.onFinalResult(transcript);
           } else {
             confirmReady();
-            resetPostSpeechTimer(5500);
+            resetPostSpeechTimer((options?.silenceMs ?? 3600) + 2000);
             callbacks.onSpeechDetected?.();
             callbacks.onPartialResult?.(transcript);
           }
@@ -769,8 +769,8 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
         interimResults: true,
         continuous: false,
         androidIntentOptions: {
-          EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS: 3600,
-          EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS: 3200,
+          EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS: options?.silenceMs ?? 3600,
+          EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS: (options?.silenceMs ?? 3600) - 400,
         },
         volumeChangeEventOptions: { enabled: true, intervalMillis: 120 },
       });
@@ -1093,8 +1093,8 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
             });
           }
 
-          // Allow natural 3.6s mid-sentence pauses without letting room noise hold capture open endlessly
-          if (this.speechDetectedAtMs && now - this.lastVoiceActivityMs >= 3600 && elapsed >= 1100) {
+          // Allow natural mid-sentence pauses without letting room noise hold capture open endlessly
+          if (this.speechDetectedAtMs && now - this.lastVoiceActivityMs >= (options?.silenceMs ?? 3600) && elapsed >= 1100) {
             void this.stopListening();
           } else if (!this.speechDetectedAtMs && elapsed >= 8500) {
             void this.cancelWithNoSpeech(session);

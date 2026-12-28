@@ -69,6 +69,7 @@ export interface AccessibilityPreferences {
   headphoneOnlyAudio: boolean;
   assistantSpeechEnabled: boolean;
   hideBalancesVisually: boolean;
+  longerSpeechPauses?: boolean;
   spokenPaymentAlerts?: boolean;
   autoContinueListening: boolean;
   spokenGuidanceEnabled: boolean;

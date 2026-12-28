@@ -503,7 +503,7 @@ export class FinSightSDK {
       this.voiceStateMachine.updateRuntimeSnapshot({
         actualRecordingActive: false,
         liveAmplitude: 0,
-        lastError: 'Voice session timed out after 25s.',
+        lastError: 'Voice session timed out after 40s.',
       });
       this.voiceStateMachine.transition('error', { providerId: this.stt?.id, event: 'capture_timeout' });
       params.onError?.(
@@ -619,6 +619,7 @@ export class FinSightSDK {
         },
       },
       {
+        silenceMs: this.preferences.longerSpeechPauses || this.draft?.awaitingNewAccountDetails ? 5000 : 3600,
         playCue: this.preferences.listeningSoundsEnabled,
         purpose: params.purpose ?? 'standard',
         onDiagnostic: (patch) => {

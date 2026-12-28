@@ -100,6 +100,17 @@ export default function VoiceSettingsScreen() {
 
       <View style={[styles.switchRow, { borderBottomColor: palette.line }]}>
         <View style={{ flex: 1 }}>
+          <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiBold }}>Longer speaking pauses</Text>
+          <Text style={{ color: palette.muted, fontSize: 13 }}>
+            Allow up to five seconds between phrases. Some Android speech services stop earlier.
+          </Text>
+        </View>
+        <Switch accessibilityLabel="Longer speaking pauses" value={!!preferences.longerSpeechPauses}
+          onValueChange={longerSpeechPauses => updatePreferences({ longerSpeechPauses })} />
+      </View>
+
+      <View style={[styles.switchRow, { borderBottomColor: palette.line }]}>
+        <View style={{ flex: 1 }}>
           <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiBold }}>Spoken payment alerts</Text>
           <Text style={{ color: palette.muted, fontSize: 13 }}>
             Hear new payments on Home while the app is open. Allow spoken financial details to include the amount and sender.

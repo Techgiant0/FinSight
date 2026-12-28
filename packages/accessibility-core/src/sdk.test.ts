@@ -758,3 +758,41 @@ test('unsaved recipient collects bank and split digit words without losing the a
   assert.equal(confirmed.preview?.amountKobo, nairaToKobo('5000'));
   assert.equal((await turn('Cancel')).preview, undefined);
 });
+
+test('native pause after a preposition reopens silently and keeps the transfer together', async () => {
+  const chunks = ['Send five thousand naira to', 'Bola', 'Kuda', 'zero six seven eight nine one two three four five'];
+  const waits: number[] = [];
+  const sdk = FinSightSDK.init({
+    bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }),
+    initialPreferences: { autoContinueListening: true, speakSensitiveInfo: true },
+    ttsProvider: { id: 'tts', speak: async () => {}, stop: async () => {}, isSpeaking: async () => false },
+    sttProvider: {
+      id: 'stt', mode: 'native_streaming', isAvailable: async () => true,
+      requestPermission: async () => true, stopListening: async () => {}, abort: async () => {},
+      startListening: async (_, cb, options) => {
+        waits.push(options?.silenceMs ?? 0);
+        cb.onListeningStart?.();
+        const chunk = chunks.shift();
+        if (chunk) queueMicrotask(() => void cb.onFinalResult(chunk));
+      },
+    },
+  });
+  const replies: string[] = [];
+  try {
+    const recipient = await new Promise<string>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('No review generated')), 5000);
+      void sdk.startConversation({ onTurn: result => {
+        replies.push(result.replyText);
+        if (result.preview) {
+          clearTimeout(timeout);
+          resolve(result.preview.recipientName);
+        }
+      }});
+    });
+    assert.equal(recipient, 'Bola Ogunleye');
+    assert.equal(replies.length, 3);
+    assert.deepEqual(waits, [3600, 3600, 5000, 5000]);
+  } finally {
+    await sdk.dispose();
+  }
+});

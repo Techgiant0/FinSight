@@ -51,6 +51,10 @@ export function PaymentAnnouncements() {
         }
         const tx = await bankingSimulator.getTransactionStatus(id);
         if (cancelled) return;
+        if (!safe() || await ttsProvider.isSpeaking()) {
+          if (!cancelled) timer = setTimeout(speak, 1200);
+          return;
+        }
         if (tx && tx.id === id && tx.direction === 'credit' && tx.state === 'successful' && safe()) {
           const details = preferences.speakSensitiveInfo && !preferences.headphoneOnlyAudio;
           const pidgin = preferences.preferredLanguage === 'pcm-NG';
@@ -58,6 +62,8 @@ export function PaymentAnnouncements() {
             ? (pidgin ? 'You don receive ' : 'Payment received. ') +
               koboToSpokenNaira(tx.amountKobo) + ' from ' + tx.counterpartyName
             : (pidgin ? 'Money don enter your account.' : 'Payment received.');
+          // Consume before playback so navigating away cannot replay the same credit.
+          setPending(queue => queue.filter(item => item !== id));
           await sdk.coordinator.announce({ text: message, priority: 'polite', containsSensitiveInfo: details });
         }
       } catch {

@@ -205,7 +205,7 @@ export function parseSpokenNairaAmount(text: string): { amountKobo?: KoboAmount;
 }
 
 export function requestsNewRecipient(text: string) {
-  return /\b(?:new (?:recipient|person|beneficiary|account|payee)|unsaved|not (?:saved|on my|in my)|outside (?:of )?my|someone (?:new|else)|never (?:paid|sent)|isn't (?:saved|in my)|no dey (?:my|for my))\b/i.test(text);
+  return /\b(?:new (?:recipient|person|beneficiary|account|payee)|unsaved|not (?:saved|on my|in my)|not in (?:the |my )?beneficiaries|is not a beneficiary|haven't (?:paid|sent)|not on (?:the |my )?beneficiary list|outside (?:of )?my|someone (?:new|else)|never (?:paid|sent)|isn't (?:saved|in my)|no dey (?:my|for my))\b/i.test(text);
 }
 
 export function extractRecipientQuery(text: string): string | undefined {
