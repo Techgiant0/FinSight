@@ -301,9 +301,8 @@ export function App() {
             </ul>
 
             <p className="supporting-features">
-              <strong>New in this preview</strong> · Switch between voice and typing during setup, correct an amount
-              in Pidgin and open the matching receipt from a payment alert. You can also try simulated airtime,
-              electricity bills, budgets and savings goals.
+              <strong>New in this preview</strong> · Take longer pauses while speaking, send simulated money to
+              someone outside your saved beneficiaries and hear incoming payment alerts while the app is open.
             </p>
           </div>
         </section>
@@ -531,7 +530,7 @@ export function App() {
             <div className="download-box">
               <img src="/finsight-wave.png" alt="" aria-hidden="true" className="wave-banner" loading="lazy" />
               <span className="section-kicker section-kicker-turquoise">Android · v{RELEASE_CONFIG.version}</span>
-              <h2>Get FinSight Preview</h2>
+              <h2>Get FinSight Voice Preview</h2>
               <p>Register online to try transfers between two phones, or explore the offline demo. No Expo Go required.</p>
 
               <div className="download-cta-block">
@@ -541,7 +540,7 @@ export function App() {
                   download={RELEASE_CONFIG.apkFileName}
                   aria-describedby="apk-meta"
                 >
-                  Download FinSight Preview APK
+                  Download FinSight Voice Preview APK
                 </a>
                 <p id="apk-meta" className="apk-meta num">
                   {RELEASE_CONFIG.minAndroidVersion} · ARM64 or ARMv7 · {RELEASE_CONFIG.apkFileSize}
@@ -553,8 +552,9 @@ export function App() {
                 allow installs for that source only, then turn the permission off after installation.
               </p>
               <p className="download-install-copy">
-                You can keep the regular FinSight app. If Android reports a conflict with an older offline
-                <strong> FinSight Preview</strong>, uninstall only that preview. This clears its local demo data.
+                Open <strong>FinSight Voice Preview</strong>. It installs alongside earlier versions.
+                In <strong>Profile → Voice &amp; language settings</strong>, turn on Automatic follow-up listening,
+                Longer speaking pauses and Spoken payment alerts to try the new features.
               </p>
 
               <p className="alt-routes">
@@ -598,7 +598,9 @@ export function App() {
                 </p>
                 <p className="one-phone-note">
                   Choose <strong>Explore demo</strong> on the welcome screen. Open <strong>Ask FinSight</strong> and
-                  type or say <em>“What’s my balance?”</em> You can also read the balance on Home.
+                  type or say <em>“What’s my balance?”</em> Then try “Send five thousand to someone outside my beneficiaries.”
+                  Say “Kuda” and give the practice account number in two groups, <span className="num">0678</span> and{' '}
+                  <span className="num">912345</span>. Check for Bola Ogunleye, then say “Cancel.”
                 </p>
               </div>
 
@@ -607,7 +609,7 @@ export function App() {
                 <ol className="judge-steps">
                   <li>
                     <div className="step-body">
-                      Install FinSight Preview on two <strong>{RELEASE_CONFIG.minAndroidVersion}</strong> phones and connect
+                      Install FinSight Voice Preview on two <strong>{RELEASE_CONFIG.minAndroidVersion}</strong> phones and connect
                       both phones to the internet.
                     </div>
                   </li>
@@ -642,7 +644,9 @@ export function App() {
                       Check both phones. Starting from fresh <strong className="num">₦128,450</strong> balances, the
                       expected balances are <strong className="num">₦123,450</strong> for the sender and{' '}
                       <strong className="num">₦133,450</strong> for the recipient, along with updated histories and
-                      in-app notifications. While open, the app checks for updates every 15 seconds. If a payment
+                      in-app notifications. Keep the receiving phone on Home to hear the alert. To hear the amount
+                      and sender, enable <strong>Allow spoken financial details</strong> in Ask FinSight in private.
+                      While open, the app checks for updates every 15 seconds. If a payment
                       is unclear, check both histories before trying again. Android push alerts are unavailable.
                     </div>
                   </li>

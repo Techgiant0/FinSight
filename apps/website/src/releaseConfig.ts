@@ -1,12 +1,12 @@
 // Keep the release tag, asset URL, and visible download size in sync.
-const version = '1.0.4-preview';
+const version = '1.0.5-preview';
 const githubRepoUrl = 'https://github.com/Techgiant0/FinSight';
 const apkFileName = `FinSight-${version}.apk`;
-const apkBytes = 67_458_054;
+const apkBytes = 65_762_285;
 
 export const RELEASE_CONFIG = {
   version,
-  packageId: 'ng.finsight.mobile.preview',
+  packageId: 'ng.finsight.mobile.voicepreview',
   minAndroidVersion: 'Android 7.0+',
   githubRepoUrl,
   githubReleaseUrl: `${githubRepoUrl}/releases/tag/v${version}`,
@@ -14,5 +14,5 @@ export const RELEASE_CONFIG = {
   apkFileName,
   apkBytes,
   apkFileSize: `${(apkBytes / 1_000_000).toFixed(1)} MB`,
-  apkSha256: '53cfdaf6190430cafa5fd19168dd7d32e107cc45d7d9347198adee29ab1b9365',
+  apkSha256: '2534bb4ee6335709e147139e7bd123acaeb08eced18e40cbbad360c8edf6c6df',
 } as const;
