@@ -339,3 +339,40 @@ describe('FinSight Accessibility RN Components', () => {
   });
 });
 
+
+describe('Android partial speech regression', () => {
+  it.each(['end', 'no-speech', 'speech-timeout', 'stall', 'final'])('keeps the last usable transcript exactly once on %s', async (terminal) => {
+    jest.useFakeTimers();
+    try {
+      const handlers = new Map<string, (payload: unknown) => void>();
+      const provider = new NativeSpeechRecognitionProvider(() => ({
+        isRecognitionAvailable: () => true,
+        requestPermissionsAsync: async () => ({ granted: true }),
+        start: () => handlers.get('start')?.({}), stop: jest.fn(), abort: jest.fn(),
+        addListener(event, cb) { handlers.set(event, cb); return { remove: () => {} }; },
+      }));
+      for (const speech of ['I want to make a transfer', 'I want to log in', 'Send money to somebody', '0678912345']) {
+        const done = jest.fn();
+        const error = jest.fn();
+        await provider.startListening('en-NG', {
+          onPartialResult: jest.fn(), onFinalResult: done, onError: error,
+        });
+        const result = handlers.get('result')!;
+        const end = handlers.get('end')!;
+        result({ isFinal: false, results: [{ transcript: 'I want' }] });
+        result({ isFinal: false, results: [{ transcript: speech }] });
+        if (terminal === 'stall') jest.advanceTimersByTime(8000);
+        else if (terminal === 'final') result({ isFinal: true, results: [{ transcript: speech + ' please' }] });
+        else if (terminal === 'end') end({});
+        else handlers.get('error')!({ error: terminal });
+        end({});
+        result({ isFinal: true, results: [{ transcript: 'late callback' }] });
+        expect(done).toHaveBeenCalledTimes(1);
+        expect(done).toHaveBeenCalledWith(terminal === 'final' ? speech + ' please' : speech);
+        expect(error).not.toHaveBeenCalled();
+      }
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});

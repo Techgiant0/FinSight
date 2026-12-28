@@ -156,11 +156,13 @@ export default function GuidedRegisterScreen() {
         openingPrompt: speakIntroPrompt ? engine.getState().lastPrompt : undefined,
         onPartial: (partial) => {
           if (activeScreenRef.current) {
+            setVoiceNote('');
             setPartialSpeech(partial);
           }
         },
         onRecoveryNote: (note) => {
           if (activeScreenRef.current) {
+            setPartialSpeech('');
             setVoiceNote(note);
           }
         },
@@ -197,7 +199,7 @@ export default function GuidedRegisterScreen() {
           setVoiceNote('');
 
           if (next.wantsSignIn) {
-            void sdk.coordinator.announce({ text: next.lastPrompt, priority: 'interrupt' });
+            // The sign-in screen owns its email prompt. Do not speak across routes.
             router.replace('/auth/login?voice=1');
             return { continueListening: false };
           }
@@ -470,7 +472,7 @@ export default function GuidedRegisterScreen() {
                     {voiceCopy.title}
                   </Text>
                   <Text style={{ color: palette.muted, fontSize: 13, lineHeight: 19, fontFamily: TYPOGRAPHY.uiRegular }}>
-                    {partialSpeech ? `Hearing: "${partialSpeech}"` : voiceCopy.hint}
+                    {isListening && partialSpeech ? `Hearing: "${partialSpeech}"` : voiceCopy.hint}
                   </Text>
                 </View>
 

@@ -52,7 +52,7 @@ export default function WelcomeScreen() {
             accessibilityRole="header"
             style={[styles.wordmark, { color: palette.brand, fontFamily: TYPOGRAPHY.uiBold }]}
           >
-            FinSight
+            Finsight
           </Text>
 
           <Pressable

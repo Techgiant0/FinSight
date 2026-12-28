@@ -943,7 +943,13 @@ export class FinSightSDK {
                   : 'Connection hiccup — retrying microphone now.'
                 : pidgin
                   ? 'I still dey here. Talk wetin you wan do.'
-                  : 'Still here — go ahead whenever you are ready.';
+                  : 'I’ll listen again.';
+            // A quiet pause should not start a conversation with the recovery prompt.
+            // Re-arm silently once before offering spoken help.
+            if (this.consecutiveRecoveryErrors === 1 && err.code === 'SPEECH_RECOGNITION_FAILED') {
+              this.scheduleNextConversationTurn(convGen, 320);
+              return;
+            }
             params?.onRecoveryNote?.(recoveryText);
             await this.coordinator.announce({ text: recoveryText, priority: 'interrupt' });
             if (this.tts?.waitForIdle) {
@@ -1053,7 +1059,13 @@ export class FinSightSDK {
           const privateReply = result.containsSensitiveInfo && !this.preferences.speakSensitiveInfo;
           await this.coordinator.announce({
             text: privateReply
-              ? 'Your answer is on screen. To hear it, allow spoken financial details and ask me to repeat.'
+              ? result.clarificationOptions?.length
+                ? 'More than one recipient matches. Say the full name or turn on spoken financial details to hear the choices.'
+                : result.preview
+                  ? 'Your transfer is ready for review. Select Review transfer or say cancel.'
+                  : this.draft?.beneficiary && !this.draft.amountKobo && result.voiceState === 'awaiting_clarification'
+                    ? 'Account found. How much would you like to send? Check the recipient before confirming.'
+                    : 'Your answer is on screen. To hear it, allow spoken financial details and ask me to repeat.'
               : result.replyText,
             priority: 'interrupt',
             containsSensitiveInfo: !privateReply && result.containsSensitiveInfo,
@@ -1067,7 +1079,7 @@ export class FinSightSDK {
           }
           this.voiceStateMachine.updateRuntimeSnapshot({ ttsStatus: 'completed' });
           this.conversationTurnInFlight = false;
-          params?.onTurn?.(result);
+          params?.onTurn?.({ ...result, transcript });
 
           if (result.voiceState === 'paused') {
             this.conversationMuted = true;
@@ -1232,7 +1244,8 @@ export class FinSightSDK {
       // 4. Deterministic Nigerian English & Pidgin NLU (0ms network latency)
       if (intent.type === 'unknown' && this.draft && !this.draft.beneficiary &&
           !this.draft.candidateMatches && !this.draft.awaitingNewAccountDetails && /^[\p{L} '-]{2,50}[.!?]?$/u.test(trimmed)) {
-        return await this.resolveRecipientIntoDraft(trimmed.replace(/[.!?]$/, ''), startMs, options?.speakReply ?? true);
+        const name = trimmed.replace(/[.!?]$/, '').replace(/^(?:to|give|it is|it's|his name is|her name is|the recipient is|na)\s+/i, '');
+        return await this.resolveRecipientIntoDraft(name, startMs, options?.speakReply ?? true);
       }
       if (
         this.preferences.autoDetectLanguage &&
@@ -1962,7 +1975,7 @@ export class FinSightSDK {
         if (!intent.recipientQuery) {
           return await this.finishTurn({
             utterance,
-            replyText: 'Who would you like to send money to? You can name a saved beneficiary or give a Nigerian bank and 10-digit account number.',
+            replyText: 'Who would you like to send money to? Say their name, or say new recipient and I’ll ask for their bank.',
             nextState: 'awaiting_clarification',
             isFallback: false,
             providerLabel: 'Deterministic Core',
