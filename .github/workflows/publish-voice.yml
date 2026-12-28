@@ -1,0 +1,39 @@
+name: Publish signed voice preview
+on:
+  push:
+    branches: [publish-preview-105]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FinSight-Android-preview
+          run-id: 52310331927
+          github-token: ${{ github.token }}
+      - name: Verify and publish Android preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          apk=FinSight-1.0.5-preview.apk
+          mv FinSight-1.0.5-preview-connected.apk "$apk"
+          echo "2534bb4ee6335709e147139e7bd123acaeb08eced18e40cbbad360c8edf6c6df  $apk" > "$apk.sha256"
+          sha256sum -c "$apk.sha256"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose "$apk"
+          cat > notes.md <<'END'
+          Download **FinSight-1.0.5-preview.apk** for Android 7.0+ ARM phones. Open **FinSight Voice Preview**. This installs alongside previous versions and runs without Expo Go.
+
+          - Open Profile → Voice & language settings to try Longer speaking pauses and Automatic follow-up listening. Timing varies by phone.
+          - Try sending simulated money to someone outside your saved beneficiaries. Give the bank, then the ten account digits in groups. Verify the name and fee before entering your PIN privately.
+          - Enable Spoken payment alerts to hear new payments while the app is open on Home. Amounts and names require spoken financial details. Background push is unavailable.
+
+          Simulated money only. FinSight is not a licensed bank. Physical microphone and TalkBack testing remain pending.
+
+          65,762,285 bytes · ng.finsight.mobile.voicepreview · SHA-256 2534bb4ee6335709e147139e7bd123acaeb08eced18e40cbbad360c8edf6c6df
+          END
+          gh release create v1.0.5-preview --repo "$GITHUB_REPOSITORY" --target d08b73b6594b89d08d10e448d5e8c6d07d7419a6 --prerelease --title "FinSight Voice Preview 1.0.5 for Android" --notes-file notes.md "$apk" "$apk.sha256"
