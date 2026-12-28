@@ -31,6 +31,7 @@ export interface ExpoSpeechRecognitionLike {
     lang: string;
     interimResults: boolean;
     continuous?: boolean;
+    androidIntentOptions?: Record<string, number>;
     volumeChangeEventOptions?: { enabled: boolean; intervalMillis?: number };
   }) => void;
   stop: () => void;
@@ -607,7 +608,7 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
           // Ignore native cleanup errors on stall recovery
         }
         if (partial) {
-          callbacks.onFinalResult(partial);
+          callbacks.onError('Speech stopped before completion. Please repeat.', 'NO_SPEECH');
         } else {
           callbacks.onError(
             'Native recognition stalled after hearing audio. Switching or retrying cleanly.',
@@ -702,7 +703,7 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
             callbacks.onFinalResult(transcript);
           } else {
             confirmReady();
-            resetPostSpeechTimer(5500);
+            resetPostSpeechTimer((options?.silenceMs ?? 3600) + 2000);
             callbacks.onSpeechDetected?.();
             callbacks.onPartialResult?.(transcript);
           }
@@ -715,9 +716,8 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
           const e = event as { error?: string; message?: string; code?: number };
           if ((e.error === 'no-speech' || e.error === 'speech-timeout') && this.lastPartial.trim()) {
             this.settled = true;
-            const text = this.lastPartial.trim();
             this.clearListeners();
-            callbacks.onFinalResult(text);
+            callbacks.onError('Speech timed out. Please repeat.', 'NO_SPEECH');
             return;
           }
           this.settled = true;
@@ -750,7 +750,9 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
           const fallbackPartial = this.lastPartial.trim();
           this.clearListeners();
           if (fallbackPartial) {
-            callbacks.onFinalResult(fallbackPartial);
+            if (/\b(?:send|transfer|pay|give|to|via|using)\b|\d/i.test(fallbackPartial)) {
+              callbacks.onError('Speech ended early. Please repeat.', 'NO_SPEECH');
+            } else callbacks.onFinalResult(fallbackPartial);
           } else {
             callbacks.onError(
               readyFired
@@ -766,6 +768,10 @@ export class NativeSpeechRecognitionProvider implements STTProvider {
         lang: LANGUAGE_REGISTRY[language].sttLocale,
         interimResults: true,
         continuous: false,
+        androidIntentOptions: {
+          EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS: options?.silenceMs ?? 3600,
+          EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS: (options?.silenceMs ?? 3600) - 400,
+        },
         volumeChangeEventOptions: { enabled: true, intervalMillis: 120 },
       });
     } catch (err) {
@@ -1087,14 +1093,14 @@ export class ExpoAudioRecordingSTTProvider implements STTProvider {
             });
           }
 
-          // Allow natural 2.2s mid-sentence pauses without letting room noise hold capture open endlessly
-          if (this.speechDetectedAtMs && now - this.lastVoiceActivityMs >= 2200 && elapsed >= 1100) {
+          // Allow natural mid-sentence pauses without letting room noise hold capture open endlessly
+          if (this.speechDetectedAtMs && now - this.lastVoiceActivityMs >= (options?.silenceMs ?? 3600) && elapsed >= 1100) {
             void this.stopListening();
           } else if (!this.speechDetectedAtMs && elapsed >= 8500) {
             void this.cancelWithNoSpeech(session);
           } else if (
-            (this.speechDetectedAtMs && now - this.speechDetectedAtMs >= 12_500) ||
-            elapsed >= 17_000
+            (this.speechDetectedAtMs && now - this.speechDetectedAtMs >= 18_000) ||
+            elapsed >= 22_000
           ) {
             void this.stopListening();
           }

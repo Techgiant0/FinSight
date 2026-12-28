@@ -81,6 +81,7 @@ export interface STTCallbacks {
 }
 
 export interface STTListenOptions {
+  silenceMs?: number;
   playCue?: boolean;
   purpose?: 'standard' | 'onboarding';
   onDiagnostic?: (patch: Partial<VoiceRuntimeSnapshot>) => void;

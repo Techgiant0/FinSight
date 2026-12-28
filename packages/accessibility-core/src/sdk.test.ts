@@ -746,3 +746,53 @@ test('voice confirmation stops automatic capture before the secure review', asyn
   assert.doesNotMatch(confirm.replyText, /Amina|5,000/);
   await sdk.dispose();
 });
+
+test('unsaved recipient collects bank and split digit words without losing the amount', async () => {
+  const { sdk } = createTestSDK('demo');
+  const turn = (s: string) => sdk.processUserUtterance(s);
+  assert.match((await turn('Send five thousand to someone outside my beneficiaries')).replyText, /which bank/i);
+  assert.match((await turn('Kuda')).replyText, /10-digit/);
+  assert.match((await turn('zero six seven eight')).replyText, /4 digits/);
+  const confirmed = await turn('nine one two three four five');
+  assert.equal(confirmed.preview?.recipientName, 'Bola Ogunleye');
+  assert.equal(confirmed.preview?.amountKobo, nairaToKobo('5000'));
+  assert.equal((await turn('Cancel')).preview, undefined);
+});
+
+test('native pause after a preposition reopens silently and keeps the transfer together', async () => {
+  const chunks = ['Send five thousand naira to', 'Bola', 'Kuda', 'zero six seven eight nine one two three four five'];
+  const waits: number[] = [];
+  const sdk = FinSightSDK.init({
+    bankingAdapter: new FinSightBankingSimulator({ preset: 'demo' }),
+    initialPreferences: { autoContinueListening: true, speakSensitiveInfo: true },
+    ttsProvider: { id: 'tts', speak: async () => {}, stop: async () => {}, isSpeaking: async () => false },
+    sttProvider: {
+      id: 'stt', mode: 'native_streaming', isAvailable: async () => true,
+      requestPermission: async () => true, stopListening: async () => {}, abort: async () => {},
+      startListening: async (_, cb, options) => {
+        waits.push(options?.silenceMs ?? 0);
+        cb.onListeningStart?.();
+        const chunk = chunks.shift();
+        if (chunk) queueMicrotask(() => void cb.onFinalResult(chunk));
+      },
+    },
+  });
+  const replies: string[] = [];
+  try {
+    const recipient = await new Promise<string>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('No review generated')), 5000);
+      void sdk.startConversation({ onTurn: result => {
+        replies.push(result.replyText);
+        if (result.preview) {
+          clearTimeout(timeout);
+          resolve(result.preview.recipientName);
+        }
+      }});
+    });
+    assert.equal(recipient, 'Bola Ogunleye');
+    assert.equal(replies.length, 3);
+    assert.deepEqual(waits, [3600, 3600, 5000, 5000]);
+  } finally {
+    await sdk.dispose();
+  }
+});
