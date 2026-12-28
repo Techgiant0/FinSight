@@ -1,3 +1,4 @@
+import { PaymentAnnouncements } from '../src/components/PaymentAnnouncements.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppState } from 'react-native';
 import { refreshAccount, watchAccount } from '../src/lib/accountSync.ts';
@@ -42,9 +43,11 @@ const queryClient = new QueryClient({
 
 function ThemedStack() {
   const { palette, preferences } = useFinSight();
+  const revision = useAppStore(s => s.sessionRevision);
   const authenticated = useAppStore((state) => state.isAuthenticated);
   return (
     <>
+      {authenticated && preferences.spokenPaymentAlerts && <PaymentAnnouncements key={revision} />}
       <StatusBar style={palette.mode === 'dark' ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false, animation: preferences.reducedMotion ? 'none' : 'default', contentStyle: { backgroundColor: palette.paper } }}>
         <Stack.Protected guard={authenticated}>

@@ -128,7 +128,24 @@ export function extractNigerianBank(text: string): { bankCode: string; bankName:
   return undefined;
 }
 
+// Only interpret digit words as an account when the whole reply is a digit sequence.
+export function accountDigits(text: string): string | undefined {
+  const words = ['zero','one','two','three','four','five','six','seven','eight','nine'];
+  const parts = text.toLowerCase().trim().replace(/^(?:the |their )?account(?: number)?(?: is)?\s+/, '')
+    .split(/[\s,.-]+/).filter(Boolean);
+  let digits = '';
+  for (const part of parts) {
+    if (/^\d+$/.test(part)) digits += part;
+    else if (part === 'oh') digits += '0';
+    else if (words.includes(part)) digits += String(words.indexOf(part));
+    else return undefined;
+  }
+  return digits || undefined;
+}
+
 export function extractAccountNumber(text: string): string | undefined {
+  const digits = accountDigits(text);
+  if (digits) return digits.length === 10 ? digits : undefined;
   const match = text.match(/\b\d{10}\b/) ?? text.match(/\b(?:\d[ -]?){9}\d\b/);
   return match?.[0].replace(/\D/g, '');
 }
@@ -187,7 +204,12 @@ export function parseSpokenNairaAmount(text: string): { amountKobo?: KoboAmount;
   return {};
 }
 
+export function requestsNewRecipient(text: string) {
+  return /\b(?:new (?:recipient|person|beneficiary|account|payee)|unsaved|not (?:saved|on my|in my)|outside (?:of )?my|someone (?:new|else)|never (?:paid|sent)|isn't (?:saved|in my)|no dey (?:my|for my))\b/i.test(text);
+}
+
 export function extractRecipientQuery(text: string): string | undefined {
+  if (requestsNewRecipient(text)) return undefined;
   const cleaned = text.trim().replace(/[.!?,]+$/, '')
     .replace(/\b(please|abeg|now|quickly|new beneficiary|new person)\b/gi, '')
     .trim();

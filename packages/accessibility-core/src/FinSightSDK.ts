@@ -28,6 +28,8 @@ import {
   type VoiceState,
   VoiceStateMachine,
   detectNigerianPidgin,
+  accountDigits,
+  requestsNewRecipient,
   extractAccountNumber,
   extractNigerianBank,
   getPublicFinanceTopic,
@@ -88,6 +90,7 @@ interface PendingTransferDraft {
   narration?: string;
   preview?: TransferPreview;
   awaitingNewAccountDetails?: boolean;
+  accountPrefix?: string;
 }
 
 export interface AssistantTurnResult {
@@ -155,6 +158,7 @@ export class FinSightSDK {
   private conversationMuted = false;
   private conversationGeneration = 0;
   private conversationTurnInFlight = false;
+  private unfinished?: { generation: number; text: string };
   private conversationFollowUpTimer: ReturnType<typeof setTimeout> | undefined;
   private consecutiveRecoveryErrors = 0;
   private sessionTurnCount = 0;
@@ -491,7 +495,7 @@ export class FinSightSDK {
     });
 
     // Timeout protection so no STT failure can leave UI stuck in listening/transcribing
-    this.voiceStateMachine.setTimeoutWatchdog(25_000, sessionId, () => {
+    this.voiceStateMachine.setTimeoutWatchdog(40_000, sessionId, () => {
       if (generation !== this.listeningGeneration) return;
       this.listeningGeneration += 1;
       void this.stt?.abort();
@@ -920,6 +924,7 @@ export class FinSightSDK {
             return;
           }
 
+          this.unfinished = undefined;
           this.consecutiveRecoveryErrors += 1;
           this.voiceStateMachine.updateRuntimeSnapshot({
             consecutiveErrorCount: this.consecutiveRecoveryErrors,
@@ -967,6 +972,22 @@ export class FinSightSDK {
             return;
           }
           this.consecutiveRecoveryErrors = 0;
+          // Some Android services finalise a turn even after a short hesitation.
+          // Reopen silently once for a dangling preposition, never on credential routes.
+          const prefix = this.unfinished;
+          this.unfinished = undefined;
+          if (!params?.onCustomTranscript && this.preferences.autoContinueListening) {
+            if (prefix?.generation === convGen) {
+              if (!/\b(?:cancel|stop|pause|start again|send|pay|transfer|balance|never mind)\b/i.test(transcript))
+                transcript = prefix.text + ' ' + transcript;
+            } else if (/\b(send|pay|transfer)\b.*\b(to|give|at|via|using)[,.!? ]*$/i.test(transcript)) {
+              this.unfinished = { generation: convGen, text: transcript.replace(/[,.!? ]+$/, '') };
+              this.conversationTurnInFlight = false;
+              this.voiceStateMachine.transition('awaiting_follow_up');
+              this.scheduleNextConversationTurn(convGen, 180);
+              return;
+            }
+          }
           this.sessionTurnCount += 1;
           this.voiceStateMachine.updateRuntimeSnapshot({
             consecutiveErrorCount: 0,
@@ -1149,6 +1170,14 @@ export class FinSightSDK {
       if (intent.type !== 'unknown' && ['cancel_or_stop', 'start_again', 'repeat_last', 'update_draft_amount', 'update_draft_recipient'].includes(intent.type)) {
         return await this.handleDeterministicIntent(intent, trimmed, startMs, options?.speakReply ?? true);
       }
+      // A new payee must never fall through to a similarly named saved contact.
+      if (requestsNewRecipient(trimmed) && intent.type !== 'initiate_transfer' &&
+          (this.draft || /send|transfer|pay/i.test(trimmed))) {
+        const amountKobo = this.draft?.amountKobo;
+        await this.clearTransferDraft();
+        this.draft = { amountKobo, awaitingNewAccountDetails: true };
+        return this.advanceNewBeneficiaryDraft(startMs, options?.speakReply ?? true);
+      }
       // 1. Handle active ambiguity pick (e.g. "David Adeyemi" or "1")
       if (this.draft?.candidateMatches && this.draft.candidateMatches.length > 1) {
         const picked = this.matchClarificationChoice(trimmed, this.draft.candidateMatches);
@@ -1164,7 +1193,21 @@ export class FinSightSDK {
 
       // 2. Handle active new-beneficiary bank / account number capture across turns
       if (this.draft?.awaitingNewAccountDetails) {
-        const acc = extractAccountNumber(trimmed);
+        const fragment = accountDigits(trimmed);
+        const combined = fragment && fragment.length < 10
+          ? (this.draft.accountPrefix ?? '') + fragment : fragment;
+        if (combined && combined.length !== 10) {
+          this.draft.accountPrefix = combined.length < 10 ? combined : undefined;
+          return this.finishTurn({
+            utterance: '', replyText: combined.length < 10
+              ? `I have ${combined.length} digits. Please continue or repeat all ten.`
+              : 'Too many digits. Please repeat all ten.',
+            nextState: 'awaiting_clarification', isFallback: false,
+            providerLabel: 'Deterministic Core', startMs, speakReply: options?.speakReply ?? true,
+          });
+        }
+        const acc = combined ?? extractAccountNumber(trimmed);
+        if (acc) this.draft.accountPrefix = undefined;
         const bank = extractNigerianBank(trimmed);
         if (acc || bank) {
           if (acc) this.draft.accountNumber = acc;
@@ -1911,7 +1954,7 @@ export class FinSightSDK {
           bankCode: intent.bankCode,
           bankName: intent.bankName,
         };
-        if (intent.accountNumber || (intent.bankCode && !intent.recipientQuery)) {
+        if (requestsNewRecipient(utterance) || intent.accountNumber || (intent.bankCode && !intent.recipientQuery)) {
           this.draft.awaitingNewAccountDetails = true;
           return await this.advanceNewBeneficiaryDraft(startMs, speakReply, intent.confusableWarning);
         }
@@ -2035,7 +2078,7 @@ export class FinSightSDK {
     if (!this.draft?.bankCode) {
       return await this.finishTurn({
         utterance: '',
-        replyText: 'Which Nigerian bank does this recipient use? For example, GTBank, Access Bank, FirstBank, UBA, Zenith, Kuda, or OPay.',
+        replyText: 'Which bank? Say FinSight for another registered user, or name a simulated bank.',
         nextState: 'awaiting_clarification',
         isFallback: false,
         providerLabel: 'Deterministic Core',

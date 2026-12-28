@@ -100,6 +100,17 @@ export default function VoiceSettingsScreen() {
 
       <View style={[styles.switchRow, { borderBottomColor: palette.line }]}>
         <View style={{ flex: 1 }}>
+          <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiBold }}>Spoken payment alerts</Text>
+          <Text style={{ color: palette.muted, fontSize: 13 }}>
+            Hear new payments on Home while the app is open. Allow spoken financial details to include the amount and sender.
+          </Text>
+        </View>
+        <Switch accessibilityLabel="Spoken payment alerts" value={!!preferences.spokenPaymentAlerts}
+          onValueChange={spokenPaymentAlerts => updatePreferences({ spokenPaymentAlerts })} />
+      </View>
+
+      <View style={[styles.switchRow, { borderBottomColor: palette.line }]}>
+        <View style={{ flex: 1 }}>
           <Text style={{ color: palette.ink, fontFamily: TYPOGRAPHY.uiBold }}>Automatic language detection</Text>
           <Text style={{ color: palette.muted, fontSize: 13 }}>
             Switch automatically when you speak clear Nigerian Pidgin or English
