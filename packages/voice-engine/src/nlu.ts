@@ -110,18 +110,19 @@ const CONFUSABLE_PAIRS: Record<number, string> = {
 
 const BANK_MATCHERS: Array<{ pattern: RegExp; code: string; name: string }> = [
   { pattern: /\b(finsight|fin sight)\b/i, code: '999001', name: 'FinSight' },
-  { pattern: /\b(gtbank|gtb|gt bank|guaranty trust)\b/i, code: '058', name: 'GTBank' },
+  { pattern: /\b(g\s*t\s*(?:bank|b)|gee tee bank|guarant(?:y|ee) trust)\b/i, code: '058', name: 'GTBank' },
   { pattern: /\b(access bank|access)\b/i, code: '044', name: 'Access Bank' },
   { pattern: /\b(firstbank|first bank)\b/i, code: '011', name: 'FirstBank' },
-  { pattern: /\b(uba|united bank for africa)\b/i, code: '033', name: 'UBA' },
+  { pattern: /\b(u\s*b\s*a|you bee ay|united bank for africa)\b/i, code: '033', name: 'UBA' },
   { pattern: /\b(zenith bank|zenith)\b/i, code: '057', name: 'Zenith Bank' },
   { pattern: /\b(kuda)\b/i, code: '50211', name: 'Kuda' },
-  { pattern: /\b(opay|o pay)\b/i, code: '999992', name: 'OPay' },
+  { pattern: /\b((?:o|oh)\s*pay|o\s+p\s+a\s+y)\b/i, code: '999992', name: 'OPay' },
 ];
 
 export function extractNigerianBank(text: string): { bankCode: string; bankName: string } | undefined {
+  const normalized = text.replace(/[.,-]+/g, ' ').replace(/\s+/g, ' ');
   for (const m of BANK_MATCHERS) {
-    if (m.pattern.test(text)) {
+    if (m.pattern.test(normalized)) {
       return { bankCode: m.code, bankName: m.name };
     }
   }
@@ -131,7 +132,10 @@ export function extractNigerianBank(text: string): { bankCode: string; bankName:
 // Only interpret digit words as an account when the whole reply is a digit sequence.
 export function accountDigits(text: string): string | undefined {
   const words = ['zero','one','two','three','four','five','six','seven','eight','nine'];
-  const parts = text.toLowerCase().trim().replace(/^(?:the |their )?account(?: number)?(?: is)?\s+/, '')
+  // A bank and the first group of digits can arrive in the same utterance.
+  const bank = BANK_MATCHERS.find(m => m.pattern.test(text));
+  const numberText = bank ? text.replace(bank.pattern, '') : text;
+  const parts = numberText.toLowerCase().replace(/^[\s,.-]+/, '').trim().replace(/^(?:the |their )?account(?: number)?(?: is)?\s+/, '')
     .split(/[\s,.-]+/).filter(Boolean);
   let digits = '';
   for (const part of parts) {
@@ -456,7 +460,9 @@ export function parseDeterministicCommand(
     return { type: 'buy_airtime', amountKobo: parsed.amountKobo, network: netMatch?.[1]?.toUpperCase() };
   }
 
-  if (/\b(?:send|transfer|pay|wire|remit|make (?:a )?payment|move (?:some |my )?(?:money|funds)|give (?:someone|somebody) money|(?:i wan|i want to|abeg) give .+ (?:naira|thousand))\b/i.test(low)) {
+  // A split OPay is a bank name, not a new payment verb.
+  const commandWords = low.replace(/\b(?:o|oh)[\s.,-]+pay\b/g, 'opay');
+  if (/\b(?:send|transfer|pay|wire|remit|make (?:a )?payment|move (?:some |my )?(?:money|funds)|give (?:someone|somebody) money|(?:i wan|i want to|abeg) give .+ (?:naira|thousand))\b/i.test(commandWords)) {
     if (/\b(?:don't|do not|never|no wan|no need to|not ready to) (?:want to |make (?:a )?)?(?:send|transfer|pay|wire|remit|move|payment)\b/i.test(low)) {
       return { type: 'cancel_or_stop' };
     }

@@ -824,3 +824,29 @@ test('natural requests ask for details and never guess an account', async () => 
     await sdk.dispose();
   }
 });
+
+test('UPI requires clarification and preserves the amount across bank and number turns', async () => {
+  for (const answer of ['Yes', 'No, Kuda']) {
+    const { sdk } = createTestSDK('demo');
+    const turn = (s: string) => sdk.processUserUtterance(s);
+    await turn('Send five thousand to someone outside my beneficiaries');
+    assert.match((await turn('PalmPay')).replyText, /Which bank.*OPay/);
+    assert.match((await turn('Upi')).replyText, /Did you mean OPay/);
+    const opay = answer === 'Yes';
+    assert.match((await turn(answer)).replyText, opay ? /Got OPay/ : /Got Kuda/);
+    const result = await turn(opay ? '0789123456' : '0678912345');
+    assert.equal(result.preview?.recipientName, opay ? 'Ibrahim Musa' : 'Bola Ogunleye');
+    assert.equal(result.preview?.amountKobo, nairaToKobo('5000'));
+    await sdk.dispose();
+  }
+});
+
+test('bank and partial number in one reply retain both fields', async () => {
+  const { sdk } = createTestSDK('demo');
+  await sdk.processUserUtterance('Send five thousand to someone outside my beneficiaries');
+  assert.match((await sdk.processUserUtterance('Oh Pay, zero seven eight')).replyText, /3 digits/);
+  const result = await sdk.processUserUtterance('nine one two three four five six');
+  assert.equal(result.preview?.recipientName, 'Ibrahim Musa');
+  assert.equal(result.preview?.amountKobo, nairaToKobo('5000'));
+  await sdk.dispose();
+});

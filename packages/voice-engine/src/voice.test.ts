@@ -215,3 +215,16 @@ test('punctuated requests preserve amount and intent, rejecting ambiguous figure
   assert.ok(incoming.type === 'transaction_history' && incoming.direction === 'credit');
   assert.equal(parseDeterministicCommand('How much I don spend this week?').type, 'spending_summary');
 });
+
+test('spoken bank replies are details, not new payments', () => {
+  for (const [phrase, code] of Object.entries({
+    'Oh Pay please': '999992', 'O Pay': '999992', 'O P A Y': '999992',
+    'G.T. Bank': '058', 'G T B': '058', 'U. B. A.': '033',
+    'First Bank': '011', 'Access Bank': '044', 'Zenith': '057', 'Kuda': '50211', 'Fin Sight': '999001',
+  })) {
+    const intent = parseDeterministicCommand(phrase);
+    assert.equal(intent.type, 'provide_account_details', phrase);
+    assert.equal(intent.bankCode, code);
+  }
+  assert.equal(parseDeterministicCommand('Send five thousand to O Pay').type, 'initiate_transfer');
+});
