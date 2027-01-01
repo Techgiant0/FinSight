@@ -1,0 +1,83 @@
+name: Android device preview
+on:
+  push:
+    branches: [android-finsight-108]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CI: "1"
+      EXPO_NO_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci --no-audit --no-fund
+      - name: Prepare a separate installation for phone testing
+        working-directory: apps/mobile
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs')
+          const app = require('./app.json')
+          Object.assign(app.expo, {name:'Finsight', scheme:'finsight-test108', version:'1.0.8'})
+          Object.assign(app.expo.android, {package:'ng.finsight.mobile.test108', versionCode:9})
+          fs.writeFileSync('app.json', JSON.stringify(app))
+          NODE
+          sed -i 's|finsight://auth/reset-password|finsight-test108://auth/reset-password|' src/lib/supabase.ts
+          npx --no-install expo prebuild --platform android --no-install
+          # The preview must not be signed with either a public template key or release credentials.
+          keytool -genkeypair -keystore "$RUNNER_TEMP/preview.jks" -storetype JKS -storepass android -keypass android -alias androiddebugkey -dname "CN=FinSight Device Preview" -keyalg RSA -keysize 3072 -validity 365
+          mv "$RUNNER_TEMP/preview.jks" android/app/debug.keystore
+      - name: Assemble standalone Android APK
+        working-directory: apps/mobile/android
+        env:
+          NODE_ENV: production
+        run: |
+          # Reuse only the public mobile settings of the verified connected preview.
+          curl -fsSL --retry 3 https://github.com/Techgiant0/FinSight/releases/download/v1.0.4-preview/FinSight-1.0.4-preview.apk -o "$RUNNER_TEMP/base.apk"
+          echo "53cfdaf6190430cafa5fd19168dd7d32e107cc45d7d9347198adee29ab1b9365  $RUNNER_TEMP/base.apk" | sha256sum -c -
+          python3 - <<'PY'
+          import base64,json,os,re,zipfile
+          with zipfile.ZipFile(os.environ['RUNNER_TEMP']+'/base.apk') as apk:
+              bundle = apk.read('assets/index.android.bundle')
+          [key] = set(re.findall(rb'eyJ[\w-]+\.eyJ[\w-]+\.[\w-]{43}',bundle))
+          claims = json.loads(base64.urlsafe_b64decode(key.split(b'.')[1]+b'==='))
+          assert claims['role']=='anon' and re.fullmatch('[a-z]{20}',claims['ref'])
+          url = 'https://' + claims['ref'] + '.supabase.co'
+          assert url.encode() in bundle
+          print('::add-mask::'+key.decode())
+          with open(os.environ['RUNNER_TEMP']+'/mobile.env','w') as env:
+              print('export EXPO_PUBLIC_SUPABASE_URL='+url,file=env)
+              print('export EXPO_PUBLIC_SUPABASE_ANON_KEY='+key.decode(),file=env)
+          PY
+          source "$RUNNER_TEMP/mobile.env"
+          ./gradlew :app:assembleRelease --no-daemon --max-workers=3 -PreactNativeArchitectures=arm64-v8a,armeabi-v7a -Pandroid.enableMinifyInReleaseBuilds=false '-Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m'
+          mode=offline
+          if [[ -n "$EXPO_PUBLIC_SUPABASE_URL" && -n "$EXPO_PUBLIC_SUPABASE_ANON_KEY" ]]; then mode=connected; fi
+          file="Finsight-1.0.8-$mode.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/$file"
+          cd "$GITHUB_WORKSPACE"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose "$file"
+          "$tools/aapt" dump badging "$file" | grep -E '^package:|^native-code:|^sdkVersion:'
+          sha256sum "$file" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FinSight-Android-preview
+          path: Finsight-1.0.8-*.apk
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
