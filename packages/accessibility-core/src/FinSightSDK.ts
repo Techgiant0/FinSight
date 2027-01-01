@@ -91,6 +91,7 @@ interface PendingTransferDraft {
   preview?: TransferPreview;
   awaitingNewAccountDetails?: boolean;
   accountPrefix?: string;
+  confirmOPay?: boolean;
 }
 
 export interface AssistantTurnResult {
@@ -1204,8 +1205,31 @@ export class FinSightSDK {
         }
       }
 
+      // UPI is ambiguous. Only suggest OPay while collecting transfer details.
+      if (this.draft && !this.draft.beneficiary && !this.draft.preview && !this.draft.candidateMatches) {
+        const answer = trimmed.toLowerCase().replace(/[.,!?-]+/g, ' ').trim();
+        if (/^(?:(?:it is|it's|na|the bank is|please)\s+)?u\s*p\s*i(?:\s+bank)?(?:\s+please)?$/.test(answer)) {
+          this.draft.confirmOPay = true;
+          return this.finishTurn({
+            utterance: '', replyText: 'Did you mean OPay? Say yes or tell me another bank.',
+            nextState: 'awaiting_clarification', isFallback: false,
+            providerLabel: 'Deterministic Core', startMs, speakReply: options?.speakReply ?? true,
+          });
+        }
+        if (this.draft.confirmOPay) {
+          this.draft.confirmOPay = false;
+          this.draft.awaitingNewAccountDetails = true;
+          if (/^(yes|yeah|yes please|correct|na so)$/.test(answer)) {
+            Object.assign(this.draft, extractNigerianBank('OPay'));
+            return this.advanceNewBeneficiaryDraft(startMs, options?.speakReply ?? true);
+          }
+        }
+      }
+
       // 2. Handle active new-beneficiary bank / account number capture across turns
       if (this.draft?.awaitingNewAccountDetails) {
+        const bank = extractNigerianBank(trimmed);
+        if (bank) Object.assign(this.draft, bank);
         const fragment = accountDigits(trimmed);
         const combined = fragment && fragment.length < 10
           ? (this.draft.accountPrefix ?? '') + fragment : fragment;
@@ -1221,13 +1245,8 @@ export class FinSightSDK {
         }
         const acc = combined ?? extractAccountNumber(trimmed);
         if (acc) this.draft.accountPrefix = undefined;
-        const bank = extractNigerianBank(trimmed);
-        if (acc || bank) {
+        if (acc || bank || (!this.draft.bankCode && intent.type === 'unknown')) {
           if (acc) this.draft.accountNumber = acc;
-          if (bank) {
-            this.draft.bankCode = bank.bankCode;
-            this.draft.bankName = bank.bankName;
-          }
           return await this.advanceNewBeneficiaryDraft(startMs, options?.speakReply ?? true);
         }
       }
@@ -2092,7 +2111,7 @@ export class FinSightSDK {
     if (!this.draft?.bankCode) {
       return await this.finishTurn({
         utterance: '',
-        replyText: 'Which bank? Say FinSight for another registered user, or name a simulated bank.',
+        replyText: 'Which bank? Say FinSight, OPay, Kuda, GTBank, Access Bank, FirstBank, UBA or Zenith Bank.',
         nextState: 'awaiting_clarification',
         isFallback: false,
         providerLabel: 'Deterministic Core',
