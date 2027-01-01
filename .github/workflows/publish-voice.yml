@@ -1,0 +1,40 @@
+name: Publish signed voice preview
+on:
+  push:
+    branches: [publish-finsight-108]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FinSight-Android-preview
+          run-id: 53116346669
+          github-token: ${{ github.token }}
+      - name: Verify and publish Android preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          apk=Finsight-1.0.8.apk
+          mv Finsight-1.0.8-connected.apk "$apk"
+          echo "e9a6e99457b5c05b7ce8dec09a31900e96eae88c87e17ba9e8d4104ccac3d7cf  $apk" > "$apk.sha256"
+          sha256sum -c "$apk.sha256"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose "$apk"
+          cat > notes.md <<'END'
+          Download **Finsight-1.0.8.apk** for Android 7.0+ ARM phones. Open **Finsight**. This installs alongside previous versions and runs without Expo Go.
+
+          - Try O Pay, G T B or U B A when asked for the bank. If the transcript says Upi, confirm OPay or say a different bank.
+          - Open Profile → Voice & language settings to try Longer speaking pauses and Automatic follow-up listening. Timing varies by phone.
+          - Try sending simulated money to someone outside your saved beneficiaries. Give the bank, then the ten account digits in groups. Verify the name and fee before entering your PIN privately.
+          - Enable Spoken payment alerts to hear new payments while the app is open on Home. Amounts and names require spoken financial details. Background push is unavailable.
+
+          Simulated money only. FinSight is not a licensed bank. Physical microphone and TalkBack testing remain pending.
+
+          65,885,169 bytes · ng.finsight.mobile.test108 · SHA-256 e9a6e99457b5c05b7ce8dec09a31900e96eae88c87e17ba9e8d4104ccac3d7cf
+          END
+          gh release create v1.0.8 --repo "$GITHUB_REPOSITORY" --target 679fc73cd2a432b591f1a2d6f8a10180a113a204 --prerelease --title "Finsight 1.0.8 for Android" --notes-file notes.md "$apk" "$apk.sha256"
