@@ -128,8 +128,10 @@ def demo():
             find('^Guide me by voice')
             shot('guided-welcome')
             tap('^Accessibility options')
+    before = find('^High-contrast mode').get('checked')
     tap('^High-contrast mode')
     expected = find('^High-contrast mode').get('checked')
+    assert expected != before
     launch(False)
     tap('^Accessibility options')
     assert find('^High-contrast mode').get('checked') == expected
@@ -190,6 +192,15 @@ def registration(connected):
     find('^Send money', scroll=True)
     launch(False)
     find('^Send money', scroll=True)
+    print('Verified authenticated restart')
+    tap('^Profile tab')
+    tap('^Log out')
+    tap('^Sign in')
+    fill('^Email address', 'ada@example.com')
+    fill('^Password', password)
+    tap('^Sign in')
+    find('^Send money', scroll=True)
+    print('Verified sign out and fresh sign in')
     transfer(True)
 
 
@@ -201,8 +212,10 @@ if __name__ == '__main__':
         try:
             case()
         except Exception as error:
-            import traceback
-            traceback.print_exc()
+            # Do not include input command arguments in CI logs.
+            if not isinstance(error, AssertionError):
+                error = RuntimeError(type(error).__name__)
+            print('Journey error:', error)
             failures.append(str(error))
     if failures:
         raise SystemExit('Failed journeys: ' + str(failures))

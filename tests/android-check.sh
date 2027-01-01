@@ -5,6 +5,7 @@ adb -e install -r app-release.apk
 adb -e shell wm size 1080x2400
 adb -e shell wm density 340
 adb -e shell settings put secure show_ime_with_hard_keyboard 0
+: "${EXPO_PUBLIC_SUPABASE_ANON_KEY:?Missing disposable backend}"
 if [[ -n "${EXPO_PUBLIC_SUPABASE_ANON_KEY:-}" ]]; then
   adb -e reverse tcp:54321 tcp:54321
   sql() {
