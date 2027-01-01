@@ -16,7 +16,8 @@ if [[ -n "${EXPO_PUBLIC_SUPABASE_ANON_KEY:-}" ]]; then
     sql -c "select account_number from accounts where account_name='Bola Test'")
   [[ "$CI_RECIPIENT" =~ ^[0-9]{10}$ ]]
 fi
-python3 -u tests/android.py
+result=0
+python3 -u tests/android.py || result=$?
 if [[ -n "${CI_RECIPIENT:-}" ]]; then
   sql <<'SQL'
 DO $$
@@ -34,3 +35,4 @@ END $$;
 SQL
   echo "Verified both balances, transaction pair, four ledger entries and incoming alert."
 fi
+exit "$result"
