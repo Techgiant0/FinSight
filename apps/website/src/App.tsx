@@ -301,7 +301,7 @@ export function App() {
             </ul>
 
             <p className="supporting-features">
-              <strong>Try it in {RELEASE_CONFIG.version}</strong> · Say “I want to log in” on the welcome screen or “I want to make a transfer” in Ask FinSight. For a new recipient, have the bank and account number ready. Spoken payment alerts are optional and work while Home is open.
+              <strong>Try it in {RELEASE_CONFIG.version}</strong> · Say “Send five thousand to a new recipient.” When asked for the bank, try “O Pay” or “G T B.” If Finsight hears “Upi,” it asks whether you meant OPay. Say yes or name another bank.
             </p>
           </div>
         </section>
