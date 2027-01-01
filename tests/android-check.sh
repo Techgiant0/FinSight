@@ -16,7 +16,8 @@ if [[ -n "${EXPO_PUBLIC_SUPABASE_ANON_KEY:-}" ]]; then
     sql -c "select account_number from accounts where account_name='Bola Test'")
   [[ "$CI_RECIPIENT" =~ ^[0-9]{10}$ ]]
 fi
-python3 -u tests/android.py
+result=0
+python3 -u tests/android.py || result=$?
 if [[ -n "${CI_RECIPIENT:-}" ]]; then
   sql <<'SQL'
 DO $$
@@ -27,10 +28,11 @@ BEGIN
      OR (SELECT count(*) FROM transactions WHERE counterparty_bank_code='999001' AND amount_kobo=200000) <> 2
      OR (SELECT count(*) FROM ledger_entries l JOIN transactions t ON t.id=l.transaction_id
          WHERE t.counterparty_bank_code='999001') <> 4
-     OR NOT EXISTS (SELECT FROM notifications n JOIN transactions t ON t.user_id=n.user_id
+     OR NOT EXISTS (SELECT FROM notifications n JOIN transactions t ON t.user_id=n.user_id AND t.id=n.transaction_id
          WHERE t.direction='credit' AND t.counterparty_bank_code='999001' AND n.body LIKE '%'||t.reference||'%')
   THEN RAISE EXCEPTION 'Internal transfer did not reconcile'; END IF;
 END $$;
 SQL
   echo "Verified both balances, transaction pair, four ledger entries and incoming alert."
 fi
+exit "$result"

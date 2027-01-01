@@ -48,11 +48,13 @@ def shot(name):
     print('Verified', name, flush=True)
 
 
-def find(pattern, click=False, scroll=False):
+def find(pattern, click=False, scroll=False, checkable=False):
     for attempt in range(7):
         nodes = screen()
         for n in nodes:
             if n.get('package') != APP or not re.search(pattern, label(n), re.I):
+                continue
+            if checkable and n.get('checkable') != 'true':
                 continue
             if click and (n.get('enabled') != 'true' or n.get('clickable') != 'true'):
                 continue
@@ -128,13 +130,15 @@ def demo():
             find('^Guide me by voice')
             shot('guided-welcome')
             tap('^Accessibility options')
-    before = find('^High-contrast mode').get('checked')
+    before = find('^High-contrast mode', checkable=True).get('checked')
     tap('^High-contrast mode')
-    expected = find('^High-contrast mode').get('checked')
-    assert expected != before
+    expected = find('^High-contrast mode', checkable=True).get('checked')
+    assert expected != before, 'Contrast switch did not toggle'
+    shot('contrast-changed')
     launch(False)
     tap('^Accessibility options')
-    assert find('^High-contrast mode').get('checked') == expected
+    assert find('^High-contrast mode', checkable=True).get('checked') == expected, 'Contrast lost on relaunch'
+    shot('contrast-restored')
     tap('^Back')
     tap('^Sign in')
     find('^Password')
