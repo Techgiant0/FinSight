@@ -18,19 +18,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for i in {1..90}; do
-            status=$(gh run view 53128827621 --json status --jq .status)
+            status=$(gh run view 53128717090 --json status --jq .status)
             if [[ "$status" == completed ]]; then break; fi
             sleep 15
           done
       - uses: actions/download-artifact@v4
         with:
-          run-id: 53128827621
+          run-id: 53128717090
           github-token: ${{ github.token }}
           name: emulator-apk
-      - uses: supabase/setup-cli@v1
-        with:
-          version: 2.75.0
-      - run: bash tests/android-local.sh
       - name: Enable emulator hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

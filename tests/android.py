@@ -116,13 +116,18 @@ def transfer(internal=False):
 def demo():
     launch()
     find('^Accessibility options')
-    find('^Guide me by voice')
+    find('^Create an account')
     shot('welcome')
     tap('^Accessibility options')
     for mode in ['Low-vision', 'Voice-first', 'Standard']:
         tap('^' + mode)
         assert find('^' + mode).get('checked') == 'true', mode
         shot(mode)
+        if mode == 'Voice-first':
+            tap('^Back')
+            find('^Guide me by voice')
+            shot('guided-welcome')
+            tap('^Accessibility options')
     tap('^High-contrast mode')
     expected = find('^High-contrast mode').get('checked')
     launch(False)
@@ -133,6 +138,9 @@ def demo():
     find('^Password')
     find('^Forgot password', scroll=True)
     shot('sign-in')
+
+
+def external():
     launch()
     tap('^Explore demo')
     transfer()
@@ -153,6 +161,7 @@ def mail_code():
 def registration(connected):
     launch()
     tap('^Create an account')
+    find('^Guide me by voice')
     tap('^Continue manually')
     fill('^Full name input', 'Ada Test')
     tap('^Continue')
@@ -188,7 +197,7 @@ if __name__ == '__main__':
     recipient = os.getenv('CI_RECIPIENT')
     pin = '5742'
     failures = []
-    for case in [demo, lambda: registration(bool(recipient))]:
+    for case in [demo, external, lambda: registration(bool(recipient))]:
         try:
             case()
         except Exception as error:
